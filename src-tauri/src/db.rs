@@ -80,7 +80,11 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.cache_put("k", "v").unwrap();
         assert_eq!(db.cache_get("k", 60).unwrap().as_deref(), Some("v"));
-        db.conn.lock().unwrap().execute("UPDATE cache SET stored_at = stored_at - 120", []).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE cache SET stored_at = stored_at - 120", [])
+            .unwrap();
         assert_eq!(db.cache_get("k", 60).unwrap(), None);
     }
 }
