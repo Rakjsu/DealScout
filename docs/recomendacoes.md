@@ -99,7 +99,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 - **13:** a saída de erro do processo de conferência é descartada, e o SteamID não aparece mais no terminal.
 - Parte do **11**: um lote que falha é tentado de novo depois de 5 s e, se falhar outra vez, o app mostra erro em vez de uma lista incompleta. Falta a mensagem "N itens não puderam ser checados".
 - Novo detalhe: o tipo dos itens agora vem do GetItems (game, dlc, music, demo; o resto vira "other") e a imagem de capa não vem mais. Nenhuma tela usa esses campos hoje. Se precisar de imagem: `https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`.
-- **15, 16, 17:** DLCs agrupadas por jogo ("N faltando · total · até -X%"); jogos com mais de 20 itens começam recolhidos; "Ocultar jogo" lembrado entre aberturas. Filtros: trilhas e sem preço ocultos por padrão, desconto (qualquer / em promoção / ≥ 50% / ≥ 75%) e preço máximo (aceita "0,50"). Ordenar por maior desconto, maior economia, menor preço ou nome — também na lista de desejos. Revisado por 3 revisores + céticos; 16 testes.
+- **15, 16, 17:** DLCs agrupadas por jogo ("N faltando · total · até -X%"); jogos com mais de 20 itens começam recolhidos; "Ocultar jogo" lembrado entre aberturas. Filtros: trilhas e sem preço ocultos por padrão, desconto (qualquer / em promoção / ≥ 50% / ≥ 75%) e preço máximo (aceita "0,50"). Ordenar por maior desconto, maior economia, menor preço ou nome — também na lista de desejos. Revisado por 3 revisores + céticos; 16 testes. Confirmado no app pelo dono.
 - **6 (parcial):** a mesma DLC repetida dentro de um jogo já aparece uma vez só; a DLC compartilhada por dois jogos continua nos dois.
 
 ## ✅ Já conferido
