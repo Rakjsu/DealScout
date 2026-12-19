@@ -1,9 +1,27 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
+import { formatPrice } from "../lib/format";
+import {
+  buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
+} from "../lib/dlcView";
+import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
+
+const FILTERS_KEY = "dealscout_dlc_filters";
+const SORT_KEY = "dealscout_dlc_sort";
+const HIDDEN_KEY = "dealscout_hidden_games";
+
+function initialSort(): SortKey {
+  const s = loadPref(SORT_KEY, { sort: "discount" as SortKey }).sort;
+  return isSortKey(s) ? s : "discount";
+}
+function initialHidden(): Set<number> {
+  const ids = loadPref(HIDDEN_KEY, { ids: [] as number[] }).ids;
+  return new Set(Array.isArray(ids) ? ids.filter((n) => Number.isInteger(n)) : []);
+}
 
 export default function MissingDlcs() {
   const { t, lang } = useI18n();
@@ -11,6 +29,15 @@ export default function MissingDlcs() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
+  const [filters, setFilters] = useState<Filters>(() => loadPref(FILTERS_KEY, DEFAULT_FILTERS));
+  const [sort, setSort] = useState<SortKey>(initialSort);
+  const [hidden, setHidden] = useState<Set<number>>(initialHidden);
+  // Per-game expand/collapse chosen by the user; otherwise big groups start collapsed.
+  const [open, setOpen] = useState<Map<number, boolean>>(new Map());
+
+  useEffect(() => savePref(FILTERS_KEY, filters), [filters]);
+  useEffect(() => savePref(SORT_KEY, { sort }), [sort]);
+  useEffect(() => savePref(HIDDEN_KEY, { ids: [...hidden] }), [hidden]);
 
   // The backend owns the outcome: load the last stored result (also after a remount).
   async function loadLast() {
@@ -43,13 +70,11 @@ export default function MissingDlcs() {
     }
   }
 
-  const groups = new Map<number, { name: string; list: MissingDlc[] }>();
-  for (const m of items ?? []) {
-    const g = groups.get(m.gameAppid) ?? { name: m.gameName, list: [] };
-    g.list.push(m);
-    groups.set(m.gameAppid, g);
-  }
-  const sorted = [...groups.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name, lang));
+  const view = useMemo(() => buildDlcView(items ?? [], filters, sort, hidden, lang), [items, filters, sort, hidden, lang]);
+  const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
+  const isOpen = (g: GameGroup) => open.get(g.appid) ?? g.size <= COLLAPSE_OVER;
+  const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
+  const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
 
   return (
     <section>
@@ -57,23 +82,69 @@ export default function MissingDlcs() {
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {err && <p className="error">{err}</p>}
       {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
-      {sorted.map(([appid, { name, list }]) => (
-        <div key={appid}>
-          <h3>{name}</h3>
-          <table>
-            <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
-            <tbody>
-              {list.map((m) => (
-                <tr key={m.dlc.appid}>
-                  <td>{m.dlc.name}</td>
-                  <PriceCells d={m.dlc} />
-                  <td><button onClick={() => openUrl("https://store.steampowered.com/app/" + m.dlc.appid)}>{t("action.openStore")}</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+
+      {items && items.length > 0 && (
+        <>
+          <div className="controls">
+            <SortSelect value={sort} onChange={setSort} />
+            <DiscountSelect value={filters.minDiscount} onChange={(n) => set({ minDiscount: n })} />
+            <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
+            <label className="check"><input type="checkbox" checked={filters.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
+            <label className="check"><input type="checkbox" checked={filters.showNoPrice} onChange={(e) => set({ showNoPrice: e.target.checked })} />{t("filter.showNoPrice")}</label>
+          </div>
+
+          <p className="help">
+            {t("dlc.summary", {
+              dlcs: plural(t, view.shown, "count.dlcOne", "count.dlcs"),
+              games: plural(t, view.groups.length, "count.gameOne", "count.games"),
+            })}
+            {view.filteredOut > 0 && <> · {plural(t, view.filteredOut, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+            {view.hiddenPresent > 0 && (
+              <> · {t("dlc.hiddenGames", {
+                games: plural(t, view.hiddenPresent, "count.hiddenGameOne", "count.hiddenGames"),
+                items: plural(t, view.inHiddenGames, "count.itemOne", "count.items"),
+              })}{" "}
+                <button className="link" onClick={() => setHidden(new Set())}>{t("action.showHiddenGames")}</button>
+              </>
+            )}
+          </p>
+          {view.shown === 0 && <p>{t("filter.noMatch")}</p>}
+
+          {view.groups.map((g) => (
+            <div key={g.appid} className="group">
+              <div className="group-head">
+                <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
+                  <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
+                </button>
+                <span className="help">
+                  {t("group.count", { count: g.items.length })}
+                  {g.currency && g.total > 0 && <> · {t("group.total", { total: formatPrice(g.total, g.currency, lang) })}</>}
+                  {g.bestDiscount > 0 && <> · {t("group.bestDiscount", { discount: g.bestDiscount })}</>}
+                </span>
+                <span className="spacer" />
+                <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
+                  {isOpen(g) ? t("action.collapse") : t("action.expand")}
+                </button>
+                <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
+              </div>
+              {isOpen(g) && (
+                <table>
+                  <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
+                  <tbody>
+                    {g.items.map((d) => (
+                      <tr key={d.appid}>
+                        <td>{d.name}</td>
+                        <PriceCells d={d} />
+                        <td><button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ))}
+        </>
+      )}
     </section>
   );
 }

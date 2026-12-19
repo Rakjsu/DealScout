@@ -1,0 +1,127 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import type { AppDetails, MissingDlc } from "./api";
+import { buildDlcView, DEFAULT_FILTERS, loadPref, parseAmount, passes, savePref, sortItems, type Filters } from "./dlcView";
+
+const item = (appid: number, name: string, o: Partial<AppDetails> = {}): AppDetails => ({
+  appid, name, kind: "dlc", isFree: false, dlc: [], price: null, headerImage: null, ...o,
+});
+const price = (initial: number, final: number, discountPercent: number) => ({ currency: "BRL", initial, final, discountPercent });
+const m = (gameAppid: number, gameName: string, dlc: AppDetails): MissingDlc => ({ gameAppid, gameName, dlc });
+
+const paid = item(1, "Paid", { price: price(1000, 1000, 0) });
+const sale50 = item(2, "Sale 50", { price: price(2000, 1000, 50) });
+const sale80 = item(3, "Sale 80", { price: price(5000, 1000, 80) });
+const free = item(4, "Free pack", { isFree: true });
+const noPrice = item(5, "Bundle only");
+const music = item(6, "Soundtrack", { kind: "music", price: price(500, 500, 0) });
+const all: Filters = { showMusic: true, showNoPrice: true, minDiscount: 0, maxPrice: 0 };
+
+describe("passes", () => {
+  it("hides music and no-price items by default, keeps free ones", () => {
+    expect(passes(music, DEFAULT_FILTERS)).toBe(false);
+    expect(passes(noPrice, DEFAULT_FILTERS)).toBe(false);
+    expect(passes(free, DEFAULT_FILTERS)).toBe(true);
+    expect(passes(paid, DEFAULT_FILTERS)).toBe(true);
+  });
+  it("applies minimum discount", () => {
+    const f = { ...all, minDiscount: 50 };
+    expect([paid, sale50, sale80].map((d) => passes(d, f))).toEqual([false, true, true]);
+  });
+  it("applies max price, free always passes, no-price never does", () => {
+    const f = { ...all, maxPrice: 1000 };
+    expect(passes(sale80, f)).toBe(true);
+    expect(passes(item(9, "Pricey", { price: price(1001, 1001, 0) }), f)).toBe(false);
+    expect(passes(free, f)).toBe(true);
+    expect(passes(noPrice, f)).toBe(false);
+  });
+});
+
+describe("sortItems", () => {
+  it("sorts by discount, savings and price with name as tie-break", () => {
+    const list = [paid, sale50, sale80, free, noPrice];
+    expect(sortItems(list, "discount", "en").map((d) => d.appid)).toEqual([3, 2, 5, 4, 1]);
+    expect(sortItems(list, "savings", "en").map((d) => d.appid)).toEqual([3, 2, 5, 4, 1]);
+    // Free first, unpriced last.
+    expect(sortItems(list, "price", "en").map((d) => d.appid)).toEqual([4, 1, 2, 3, 5]);
+    expect(sortItems(list, "name", "en").map((d) => d.name)).toEqual(["Bundle only", "Free pack", "Paid", "Sale 50", "Sale 80"]);
+  });
+});
+
+describe("buildDlcView", () => {
+  const scan = [
+    m(10, "Zeta", paid), m(10, "Zeta", sale80), m(10, "Zeta", sale80), // duplicate inside one game
+    m(20, "Alpha", sale50), m(20, "Alpha", music), m(20, "Alpha", noPrice),
+    m(30, "Hidden", free),
+  ];
+  it("groups by game, dedupes, counts filtered and hidden items", () => {
+    const v = buildDlcView(scan, DEFAULT_FILTERS, "name", new Set([30]), "en");
+    expect(v.groups.map((g) => g.name)).toEqual(["Alpha", "Zeta"]);
+    expect(v.groups[1].items.map((d) => d.appid)).toEqual([1, 3]);
+    expect(v.filteredOut).toBe(2); // music + no price
+    expect(v.inHiddenGames).toBe(1);
+    expect(v.shown).toBe(3);
+  });
+  it("sums totals and savings per group and orders groups by the sort key", () => {
+    const v = buildDlcView(scan, DEFAULT_FILTERS, "discount", new Set(), "en");
+    const zeta = v.groups.find((g) => g.appid === 10)!;
+    expect(zeta.total).toBe(2000);
+    expect(zeta.currency).toBe("BRL");
+    expect(zeta.savings).toBe(4000);
+    expect(zeta.bestDiscount).toBe(80);
+    expect(v.groups[0].appid).toBe(10);
+  });
+  it("drops a game whose items are all filtered out", () => {
+    const v = buildDlcView([m(40, "Only music", music)], DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(v.groups).toEqual([]);
+    expect(v.filteredOut).toBe(1);
+  });
+});
+
+describe("group details", () => {
+  it("sorts groups by cheapest item, unpriced-only groups last", () => {
+    const list = [m(1, "Only unpriced", noPrice), m(2, "Cheap", sale80), m(3, "Free", free), m(4, "Big", item(8, "Big", { price: price(500, 500, 0) }))];
+    const v = buildDlcView(list, all, "price", new Set(), "en");
+    expect(v.groups.map((g) => g.appid)).toEqual([3, 4, 2, 1]);
+  });
+  it("keeps the unfiltered size for the collapse default", () => {
+    const list = [m(1, "G", paid), m(1, "G", music), m(1, "G", noPrice)];
+    const g = buildDlcView(list, DEFAULT_FILTERS, "name", new Set(), "en").groups[0];
+    expect(g.items.length).toBe(1);
+    expect(g.size).toBe(3);
+  });
+  it("counts only hidden games present in the list", () => {
+    const v = buildDlcView([m(1, "G", paid)], DEFAULT_FILTERS, "name", new Set([1, 999]), "en");
+    expect(v.hiddenPresent).toBe(1);
+    expect(v.inHiddenGames).toBe(1);
+    expect(buildDlcView([m(1, "G", paid)], DEFAULT_FILTERS, "name", new Set([999]), "en").hiddenPresent).toBe(0);
+  });
+});
+
+describe("parseAmount", () => {
+  it("accepts comma or dot and treats empty/invalid/zero as no limit", () => {
+    expect(parseAmount("0,50")).toBe(50);
+    expect(parseAmount("1.99")).toBe(199);
+    expect(parseAmount(" 12 ")).toBe(1200);
+    expect(parseAmount("")).toBe(0);
+    expect(parseAmount("0")).toBe(0);
+    expect(parseAmount("0,")).toBe(0);
+    expect(parseAmount("abc")).toBe(0);
+    expect(parseAmount("-5")).toBe(0);
+  });
+});
+
+describe("prefs", () => {
+  beforeEach(() => localStorage.clear());
+  it("round-trips and ignores unknown or wrongly typed keys", () => {
+    savePref("k", { ...DEFAULT_FILTERS, minDiscount: 50, junk: 1 });
+    expect(loadPref("k", DEFAULT_FILTERS)).toEqual({ ...DEFAULT_FILTERS, minDiscount: 50 });
+    localStorage.setItem("k", JSON.stringify({ showMusic: "yes", maxPrice: 500 }));
+    expect(loadPref("k", DEFAULT_FILTERS)).toEqual({ ...DEFAULT_FILTERS, maxPrice: 500 });
+  });
+  it("falls back on corrupt or non-object values", () => {
+    localStorage.setItem("k", "{not json");
+    expect(loadPref("k", DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS);
+    localStorage.setItem("k", "[1,2]");
+    expect(loadPref("k", DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS);
+  });
+});

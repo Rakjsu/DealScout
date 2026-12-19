@@ -33,7 +33,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 6 | ⬜ | Remove DLCs repetidas: a mesma DLC duas vezes no mesmo jogo (7 Days to Die) ou em dois jogos (Life is Strange Remastered). | Lista e soma de preços sem itens contados duas vezes. |
+| 6 | 🟡 | Remove DLCs repetidas: a mesma DLC duas vezes no mesmo jogo (7 Days to Die) ou em dois jogos (Life is Strange Remastered). | Lista e soma de preços sem itens contados duas vezes. |
 | 7 | ⬜ | Tira da lista os itens `type=game`, que não são DLC (uma segunda listagem do Dying Light, o pacote 4K do FFXV), ou leva para um grupo "apps extras". | Menos itens falsos. |
 | 8 | ⬜ | Marca como "provavelmente coberto" os Season Pass, Upgrade, Deluxe e "Digital Content" de jogos em que você já tem outras DLCs. Não esconde automaticamente, e tem botão "marcar como meu". | Some o falso "faltando", como o Season Pass do Far Cry 4 quando você já tem as 4 DLCs dele. |
 | 9 | ⬜ | Quando a loja BR falha para um jogo (`success:false`), tenta de novo com `cc=us` só para pegar a lista de DLCs, e não guarda a falha por 7 dias. | Recupera DLCs perdidas: 90 do Naruto to Boruto e 1 do FM26. |
@@ -52,9 +52,9 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 15 | ⬜ | Agrupa por jogo, mostrando "N faltando / total em R$ / maior desconto". Jogos com mais de 20 itens começam recolhidos, e há a opção "ocultar jogo". | Rocksmith (749 itens) e Monster Hunter (595) deixam de afogar o resto. |
-| 16 | ⬜ | Filtros: trilhas sonoras (`type=music`, 163), "sem preço na loja" (62) em seção própria, gratuitas (20) com badge, "em promoção", "≥ 50%" e faixa de preço. | Você vê só o que dá para comprar e vale a pena. |
-| 17 | ⬜ | Ordenar por desconto (%) e por economia em R$. | As melhores promoções vêm primeiro. |
+| 15 | ✅ | Agrupa por jogo, mostrando "N faltando / total em R$ / maior desconto". Jogos com mais de 20 itens começam recolhidos, e há a opção "ocultar jogo". | Rocksmith (749 itens) e Monster Hunter (595) deixam de afogar o resto. |
+| 16 | ✅ | Filtros: trilhas sonoras (`type=music`, 163), "sem preço na loja" (62) em seção própria, gratuitas (20) com badge, "em promoção", "≥ 50%" e faixa de preço. | Você vê só o que dá para comprar e vale a pena. |
+| 17 | ✅ | Ordenar por desconto (%) e por economia em R$. | As melhores promoções vêm primeiro. |
 | 18 | ⬜ | Botão "atualizar" para forçar busca nova (biblioteca, desejos, preços). | Não depende do tempo do cache para ver uma promoção nova. |
 | 19 | ⬜ | Mensagens de erro 100% traduzidas (hoje alguns erros técnicos vêm em inglês). | App todo no idioma escolhido. |
 
@@ -92,13 +92,15 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 ---
 
-## ✅ Feito em 19/12/2026 (itens 1, 3, 10, 13)
+## ✅ Feito em 19/12/2026 (itens 1, 3, 10, 13, 15, 16, 17)
 - **1:** lista de desejos e preços das DLCs em lotes de 100 (`IStoreBrowseService/GetItems` + `appdetails` com `filters=price_overview`). Teste ao vivo: 5 itens em 1,8 s. Confirmado no app: a lista de desejos de 689 itens carregou rápido. O preço vem **só** do preço avulso da loja; o "melhor preço" do GetItems pode ser um bundle (ex.: R$ 65,30 da Deluxe Edition no lugar da DLC) e não é usado. Itens fora da loja ficam marcados no cache.
 - **3:** com o lote, a disputa entre lista e scan virou poucos segundos.
 - **10:** o progresso fica guardado no app e volta na hora ao trocar de aba; não vaza de um scan para o outro.
 - **13:** a saída de erro do processo de conferência é descartada, e o SteamID não aparece mais no terminal.
 - Parte do **11**: um lote que falha é tentado de novo depois de 5 s e, se falhar outra vez, o app mostra erro em vez de uma lista incompleta. Falta a mensagem "N itens não puderam ser checados".
 - Novo detalhe: o tipo dos itens agora vem do GetItems (game, dlc, music, demo; o resto vira "other") e a imagem de capa não vem mais. Nenhuma tela usa esses campos hoje. Se precisar de imagem: `https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`.
+- **15, 16, 17:** DLCs agrupadas por jogo ("N faltando · total · até -X%"); jogos com mais de 20 itens começam recolhidos; "Ocultar jogo" lembrado entre aberturas. Filtros: trilhas e sem preço ocultos por padrão, desconto (qualquer / em promoção / ≥ 50% / ≥ 75%) e preço máximo (aceita "0,50"). Ordenar por maior desconto, maior economia, menor preço ou nome — também na lista de desejos. Revisado por 3 revisores + céticos; 16 testes.
+- **6 (parcial):** a mesma DLC repetida dentro de um jogo já aparece uma vez só; a DLC compartilhada por dois jogos continua nos dois.
 
 ## ✅ Já conferido
 - Scan de DLCs com o Steam aberto: terminou sem erro. A posse está certa: das DLCs instaladas, as que também estão na lista aparecem como suas, e nenhuma está como faltando.
