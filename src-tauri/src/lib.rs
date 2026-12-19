@@ -16,7 +16,12 @@ pub fn run() {
             use tauri::Manager;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            app.manage(db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?);
+            let db = db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?;
+            // One-time shrink of the old cache format; on failure the app still works with it.
+            if let Err(e) = sources::steam::compact_cache(&db) {
+                eprintln!("cache compaction skipped: {e}");
+            }
+            app.manage(db);
             app.manage(sources::steam::Steam::new());
             app.manage(scan::ScanState::default());
             Ok(())

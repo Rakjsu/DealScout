@@ -11,6 +11,7 @@ const VIEW_KEY = "dealscout_wishlist_view";
 export default function Wishlist() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<AppDetails[] | null>(null);
+  const [failed, setFailed] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [view, setView] = useState(() => {
@@ -20,8 +21,11 @@ export default function Wishlist() {
   useEffect(() => savePref(VIEW_KEY, view), [view]);
 
   async function load() {
-    setLoading(true); setErr("");
-    try { setItems(await api.getWishlist(steamLanguage(lang))); }
+    setLoading(true); setErr(""); setFailed(0);
+    try {
+      const r = await api.getWishlist(steamLanguage(lang));
+      setItems(r.items); setFailed(r.failed);
+    }
     catch (e) { setErr(errorText(e, t)); }
     finally { setLoading(false); }
   }
@@ -35,6 +39,12 @@ export default function Wishlist() {
     <section>
       <button onClick={load} disabled={loading}>{t("wishlist.load")}</button>
       {err && <p className="error">{err}</p>}
+      {!loading && failed > 0 && (
+        <p className="error">
+          {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
+          <button className="link" onClick={load}>{t("action.retry")}</button>
+        </p>
+      )}
       {items && items.length === 0 && <p>{t("wishlist.empty")}</p>}
       {items && items.length > 0 && (
         <>

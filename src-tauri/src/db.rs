@@ -55,6 +55,53 @@ impl Db {
             )
             .optional()?)
     }
+    /// The cached value and its age in seconds, however old; callers choose what is fresh.
+    pub fn cache_get_aged(&self, key: &str) -> AppResult<Option<(String, i64)>> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value, unixepoch() - stored_at FROM cache WHERE key = ?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+    /// Every entry whose key starts with `prefix` (no `%`/`_` in prefixes: they are LIKE wildcards).
+    pub fn cache_scan(&self, prefix: &str) -> AppResult<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare("SELECT key, value FROM cache WHERE key LIKE ?1 || '%'")?;
+        let rows = st
+            .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+    /// Rewrites a value but keeps its age (format migrations must not make old data look fresh).
+    pub fn cache_replace(&self, key: &str, value: &str) -> AppResult<()> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE cache SET value = ?2 WHERE key = ?1",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+    pub fn cache_delete(&self, key: &str) -> AppResult<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM cache WHERE key = ?1", [key])?;
+        Ok(())
+    }
+    /// Runs raw SQL (BEGIN/COMMIT around a bulk rewrite: one fsync instead of one per row).
+    pub fn exec(&self, sql: &str) -> AppResult<()> {
+        self.conn.lock().unwrap().execute_batch(sql)?;
+        Ok(())
+    }
+    /// Returns freed pages to the OS (SQLite keeps them in the file otherwise).
+    pub fn vacuum(&self) -> AppResult<()> {
+        self.conn.lock().unwrap().execute_batch("VACUUM")?;
+        Ok(())
+    }
     pub fn cache_put(&self, key: &str, value: &str) -> AppResult<()> {
         self.conn.lock().unwrap().execute(
             "INSERT INTO cache(key,value,stored_at) VALUES(?1,?2,unixepoch())
@@ -87,5 +134,38 @@ mod tests {
             .execute("UPDATE cache SET stored_at = stored_at - 120", [])
             .unwrap();
         assert_eq!(db.cache_get("k", 60).unwrap(), None);
+    }
+    #[test]
+    fn aged_scan_replace_delete() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("a:1", "x").unwrap();
+        db.cache_put("a:2", "y").unwrap();
+        db.cache_put("b:1", "z").unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE cache SET stored_at = stored_at - 500 WHERE key = 'a:1'",
+                [],
+            )
+            .unwrap();
+        let (v, age) = db.cache_get_aged("a:1").unwrap().unwrap();
+        assert_eq!(v, "x");
+        assert!((500..510).contains(&age));
+        let mut keys: Vec<String> = db
+            .cache_scan("a:")
+            .unwrap()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, vec!["a:1", "a:2"]);
+        db.cache_replace("a:1", "new").unwrap();
+        let (v, age) = db.cache_get_aged("a:1").unwrap().unwrap();
+        assert_eq!(v, "new");
+        assert!(age >= 500, "replace keeps the age");
+        db.cache_delete("a:2").unwrap();
+        assert_eq!(db.cache_get_aged("a:2").unwrap(), None);
+        db.vacuum().unwrap();
     }
 }

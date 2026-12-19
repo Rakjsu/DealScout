@@ -83,20 +83,30 @@ fn steam_id(db: &Db) -> AppResult<String> {
     db.get_setting("steam_id")?.ok_or(AppError::MissingKey)
 }
 
+/// The wishlist in its own order, plus how many items could not be checked (network, rate limit).
+#[derive(serde::Serialize)]
+pub struct WishlistResult {
+    items: Vec<AppDetails>,
+    failed: u32,
+}
+
 #[tauri::command]
 pub async fn get_wishlist(
     db: State<'_, Db>,
     steam: State<'_, Steam>,
     lang: String,
-) -> AppResult<Vec<AppDetails>> {
+) -> AppResult<WishlistResult> {
     let lang = valid_lang(&lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     let ids = steam.wishlist(&db, &id).await?;
     let mut found = steam
         .items_details(&db, &ids, &cc, lang, 24 * 3600, |_, _| {})
         .await?;
-    // Keep the wishlist's own order; an id listed twice shows once.
-    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+    Ok(WishlistResult {
+        // Keep the wishlist's own order; an id listed twice shows once.
+        items: ids.iter().filter_map(|id| found.items.remove(id)).collect(),
+        failed: found.failed.len() as u32,
+    })
 }
 
 #[tauri::command]
@@ -129,7 +139,7 @@ pub async fn scan_missing_dlcs(
 }
 
 #[tauri::command]
-pub fn last_scan(state: State<'_, scan::ScanState>) -> AppResult<Option<Vec<scan::MissingDlc>>> {
+pub fn last_scan(state: State<'_, scan::ScanState>) -> AppResult<Option<scan::ScanResult>> {
     state.last().transpose()
 }
 

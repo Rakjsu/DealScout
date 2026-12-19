@@ -26,6 +26,7 @@ function initialHidden(): Set<number> {
 export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
+  const [failed, setFailed] = useState(0);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
@@ -44,8 +45,8 @@ export default function MissingDlcs() {
     setScanning(false); setProgress(null);
     try {
       const r = await api.lastScan();
-      if (r) { setItems(r); setErr(""); }
-    } catch (e) { setItems(null); setErr(errorText(e, t)); }
+      if (r) { setItems(r.items); setFailed(r.failedGames + r.failedItems); setErr(""); }
+    } catch (e) { setItems(null); setFailed(0); setErr(errorText(e, t)); }
   }
 
   useEffect(() => {
@@ -61,7 +62,7 @@ export default function MissingDlcs() {
   }, []);
 
   async function scan() {
-    setScanning(true); setErr(""); setProgress(null);
+    setScanning(true); setErr(""); setFailed(0); setProgress(null);
     try { await api.scanMissingDlcs(steamLanguage(lang)); }
     catch (e) {
       setErr(errorText(e, t));
@@ -81,6 +82,12 @@ export default function MissingDlcs() {
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {err && <p className="error">{err}</p>}
+      {!scanning && failed > 0 && (
+        <p className="error">
+          {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
+          <button className="link" onClick={scan}>{t("action.retry")}</button>
+        </p>
+      )}
       {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
 
       {items && items.length > 0 && (
@@ -138,6 +145,7 @@ export default function MissingDlcs() {
                       <tr key={d.appid}>
                         <td>
                           {d.name}
+                          {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
                           )}

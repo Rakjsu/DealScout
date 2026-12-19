@@ -2,10 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n/en";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
-export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null };
+export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
 export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; total: number };
 /** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). */
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
+/** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */
+export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number };
+export type WishlistResult = { items: AppDetails[]; failed: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean };
 export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput"; message: string };
 
@@ -13,10 +16,10 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
   saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
-  getWishlist: (lang: string) => invoke<AppDetails[]>("get_wishlist", { lang }),
+  getWishlist: (lang: string) => invoke<WishlistResult>("get_wishlist", { lang }),
   isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
-  lastScan: () => invoke<MissingDlc[] | null>("last_scan"),
+  lastScan: () => invoke<ScanResult | null>("last_scan"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;

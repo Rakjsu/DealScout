@@ -6,6 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -38,6 +39,9 @@ pub struct AppDetails {
     /// Base game of a DLC (store `fullgame` / `parent_appid`); None for games and old cache entries.
     #[serde(default)]
     pub parent: Option<u32>,
+    /// Not sold in the user's store region; name and type came from the US store, no price shown.
+    #[serde(default)]
+    pub region_locked: bool,
 }
 
 pub fn parse_owned(json: &str) -> AppResult<Vec<OwnedGame>> {
@@ -126,6 +130,7 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
                     .as_u64()
                     .and_then(|n| u32::try_from(n).ok())
             }),
+        region_locked: false,
     }))
 }
 
@@ -134,7 +139,103 @@ pub const BATCH: usize = 100;
 /// Cache value for an id the store did not return.
 const NOT_LISTED: &str = "null";
 const RETRY_DELAY: Duration = Duration::from_secs(5);
-const WEEK_SECS: i64 = 7 * 24 * 3600;
+/// Failed calls in a row after which retries stop waiting (see `appdetails_page`).
+const FAIL_STREAK: u32 = 5;
+const DAY_SECS: i64 = 24 * 3600;
+const WEEK_SECS: i64 = 7 * DAY_SECS;
+/// Name, type, base game and a game's DLC list rarely change: kept a month (prices are separate).
+const META_TTL: i64 = 30 * DAY_SECS;
+/// Cache value for an item with no price (free, bundle-only or not sold alone).
+const NO_PRICE: &str = "none";
+/// Max app ids per GetDLCForAppsSolr call (500 tested).
+const INDEX_BATCH: usize = 500;
+
+/// A game's DLC list is kept 30 to 59 days, spread by appid so a library cached in one scan does not
+/// expire all on the same day (3,000 games would take over an hour to refetch).
+pub fn game_ttl(appid: u32) -> i64 {
+    META_TTL + i64::from(appid % 30) * DAY_SECS
+}
+
+/// Result of a batched lookup: what was found, plus ids that could not be checked (network error,
+/// rate limit). Failed ids with an older cached copy are still in `items`, with that copy's data.
+#[derive(Debug, Default)]
+pub struct Fetched {
+    pub items: HashMap<u32, AppDetails>,
+    pub failed: Vec<u32>,
+}
+
+fn cached_price(v: &str) -> Option<Price> {
+    if v == NO_PRICE {
+        return None;
+    }
+    serde_json::from_str(v).ok()
+}
+
+/// `IStoreBrowseService/GetDLCForAppsSolr`: game appid -> DLC ids from Steam's search index.
+/// One call covers hundreds of games; it can list DLCs the game's page leaves out, and misses some.
+pub fn parse_dlc_index(json: &str) -> AppResult<HashMap<u32, Vec<u32>>> {
+    let v: Value = serde_json::from_str(json)?;
+    let lists = v["response"]["dlc_lists"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok(lists
+        .iter()
+        .filter_map(|l| {
+            let game = u32::try_from(l["parent_appid"].as_u64()?).ok()?;
+            let ids = l["dlc_appids"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_u64().and_then(|n| u32::try_from(n).ok()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some((game, ids))
+        })
+        .collect())
+}
+
+/// Shrinks game entries cached in the old format (the whole appdetails response, ~6 KB each, 20 MB
+/// for a big library) to the fields the app uses, then VACUUMs. Runs once; keeps each entry's age.
+/// Old "not listed" answers are dropped so they get the US fallback on the next scan.
+pub fn compact_cache(db: &Db) -> AppResult<()> {
+    if db.get_setting("cache_format")?.as_deref() == Some("2") {
+        return Ok(());
+    }
+    db.exec("BEGIN")?;
+    let rewritten = (|| -> AppResult<()> {
+        for (key, value) in db.cache_scan("appdetails:")? {
+            if value == NOT_LISTED || serde_json::from_str::<AppDetails>(&value).is_ok() {
+                continue;
+            }
+            let appid = key.split(':').nth(1).and_then(|a| a.parse::<u32>().ok());
+            match appid.map(|a| parse_appdetails(&value, a)) {
+                Some(Ok(Some(mut d))) => {
+                    d.price = None;
+                    db.cache_replace(&key, &serde_json::to_string(&d)?)?;
+                }
+                _ => db.cache_delete(&key)?,
+            }
+        }
+        Ok(())
+    })();
+    match rewritten {
+        Ok(()) => {
+            if let Err(e) = db.exec("COMMIT") {
+                // Never leave the connection inside an open transaction.
+                let _ = db.exec("ROLLBACK");
+                return Err(e);
+            }
+        }
+        Err(e) => {
+            db.exec("ROLLBACK")?;
+            return Err(e);
+        }
+    }
+    db.vacuum()?;
+    db.set_setting("cache_format", "2")
+}
 const DESC_BATCH: usize = 25;
 
 /// Basic info for one app from IStoreBrowseService/GetItems. Its best_purchase_option is not
@@ -220,6 +321,7 @@ pub fn merge_items(items: Vec<StoreItem>, prices: &HashMap<u32, Price>) -> Vec<A
             dlc: Vec::new(),
             header_image: None,
             parent: i.parent,
+            region_locked: false,
         })
         .collect()
 }
@@ -245,6 +347,8 @@ pub fn parse_descriptions(json: &str) -> AppResult<HashMap<u32, String>> {
 pub struct Steam {
     http: reqwest::Client,
     store_limit: RateLimiter,
+    /// Consecutive failed appdetails calls (see `appdetails_page`).
+    fail_streak: AtomicU32,
 }
 
 impl Steam {
@@ -256,6 +360,7 @@ impl Steam {
                 .build()
                 .expect("http client"),
             store_limit: RateLimiter::new(Duration::from_millis(1500)),
+            fail_streak: AtomicU32::new(0),
         }
     }
 
@@ -303,68 +408,259 @@ impl Steam {
     }
 
     /// Cached per (appid, cc, lang). Only cache-misses wait on the store limiter.
-    pub async fn app_details(
+    /// DLC ids of one game, from its store page (cached `game_ttl`). Refetched early when `known`
+    /// (the batched DLC index) has an id the cached list lacks: a new DLC. Index ids are merged in.
+    /// A page missing in this region is read from the US store (region-locked games, e.g. some
+    /// anime titles in BR). `None`: no page anywhere and nothing in the index.
+    pub async fn game_dlcs(
         &self,
         db: &Db,
         appid: u32,
         cc: &str,
         lang: &str,
-        max_age_secs: i64,
-    ) -> AppResult<Option<AppDetails>> {
+        known: &[u32],
+    ) -> AppResult<Option<Vec<u32>>> {
         let ck = format!("appdetails:{appid}:{cc}:{lang}");
-        if let Some(c) = db.cache_get(&ck, max_age_secs)? {
-            return parse_appdetails(&c, appid);
+        let cached = db.cache_get_aged(&ck)?;
+        let old: Option<AppDetails> = cached
+            .as_ref()
+            .and_then(|(c, _)| serde_json::from_str(c).ok());
+        match (&cached, &old) {
+            (Some((_, age)), Some(d))
+                if *age <= game_ttl(appid) && known.iter().all(|k| d.dlc.contains(k)) =>
+            {
+                return Ok(Some(d.dlc.clone()));
+            }
+            // No page in this region nor in the US: usually delisted for good.
+            (Some((c, age)), None) if c == NOT_LISTED && *age <= META_TTL && known.is_empty() => {
+                return Ok(None);
+            }
+            _ => {}
         }
-        self.store_limit.wait().await;
+        let merged = |mut dlc: Vec<u32>| {
+            for k in known {
+                if !dlc.contains(k) {
+                    dlc.push(*k);
+                }
+            }
+            dlc
+        };
+        match self.fetch_game(appid, cc, lang).await {
+            Ok(page) => {
+                // A page that vanished (or a passing store hiccup) must not erase a known list.
+                if page.is_none()
+                    && let Some(d) = &old
+                    && !d.dlc.is_empty()
+                {
+                    // Re-stored as is: restarts its age, so it is not refetched every scan.
+                    if let Some((c, _)) = &cached {
+                        db.cache_put(&ck, c)?;
+                    }
+                    return Ok(Some(merged(d.dlc.clone())));
+                }
+                if page.is_none() && known.is_empty() {
+                    db.cache_put(&ck, NOT_LISTED)?;
+                    return Ok(None);
+                }
+                // No page but the index knows DLCs: keep those (and stop refetching every scan).
+                let mut d = page.unwrap_or_else(|| AppDetails {
+                    appid,
+                    name: String::new(),
+                    kind: "game".into(),
+                    is_free: false,
+                    dlc: Vec::new(),
+                    price: None,
+                    header_image: None,
+                    parent: None,
+                    region_locked: false,
+                });
+                d.dlc = merged(d.dlc);
+                d.price = None;
+                db.cache_put(&ck, &serde_json::to_string(&d)?)?;
+                Ok(Some(d.dlc))
+            }
+            // An older list beats none; the caller counts only games with no list at all.
+            // Not cached, so the next scan asks the store again.
+            Err(e) => match old {
+                Some(d) => Ok(Some(merged(d.dlc))),
+                None if !known.is_empty() => Ok(Some(known.to_vec())),
+                None => Err(e),
+            },
+        }
+    }
+
+    async fn fetch_game(&self, appid: u32, cc: &str, lang: &str) -> AppResult<Option<AppDetails>> {
+        if let Some(d) = self.appdetails_page(appid, cc, lang).await? {
+            return Ok(Some(d));
+        }
+        if cc == "us" {
+            return Ok(None);
+        }
+        self.appdetails_page(appid, "us", lang).await
+    }
+
+    /// One appdetails call, retried once after `RETRY_DELAY` (rate limit, timeout). After
+    /// `FAIL_STREAK` failures in a row (outage, long rate limit) calls fail fast without the
+    /// retry wait, so a scan of thousands of games does not stall for hours; a success resets it.
+    async fn appdetails_page(
+        &self,
+        appid: u32,
+        cc: &str,
+        lang: &str,
+    ) -> AppResult<Option<AppDetails>> {
         let url = format!(
             "https://store.steampowered.com/api/appdetails?appids={appid}&cc={cc}&l={lang}&filters=basic,price_overview"
         );
-        let body = self.get_text(&url).await?;
-        let d = parse_appdetails(&body, appid)?;
-        db.cache_put(&ck, &body)?;
-        Ok(d)
+        self.store_limit.wait().await;
+        let mut res = self.get_text(&url).await;
+        if res.is_err() && self.fail_streak.load(Ordering::Relaxed) < FAIL_STREAK {
+            tokio::time::sleep(RETRY_DELAY).await;
+            self.store_limit.wait().await;
+            res = self.get_text(&url).await;
+        }
+        match res {
+            Ok(body) => {
+                self.fail_streak.store(0, Ordering::Relaxed);
+                parse_appdetails(&body, appid)
+            }
+            Err(e) => {
+                self.fail_streak.fetch_add(1, Ordering::Relaxed);
+                Err(e)
+            }
+        }
     }
 
-    /// Name, type and price for many apps, `BATCH` ids per call (two calls per batch, both on the
-    /// store limiter). Cached per app as a small JSON; ids the store does not return (delisted,
-    /// region-locked) are cached as `NOT_LISTED` so they are not refetched every time. A batch is
-    /// retried once; if it still fails, the other batches are kept (and cached) and the first error
-    /// is returned, so a partial list is never reported as complete.
-    /// `on_progress(done, total)` fires after each batch.
+    /// Starts a scan with retries enabled even if the last one ended during an outage.
+    pub fn reset_failures(&self) {
+        self.fail_streak.store(0, Ordering::Relaxed);
+    }
+
+    /// DLC ids per game from Steam's search index, `INDEX_BATCH` games per call. Best effort: a
+    /// batch that fails twice is skipped (its games just get no early refresh).
+    pub async fn dlc_index(&self, appids: &[u32], cc: &str) -> HashMap<u32, Vec<u32>> {
+        let mut out = HashMap::new();
+        for chunk in appids.chunks(INDEX_BATCH) {
+            let input = serde_json::json!({
+                "appids": chunk,
+                "context": { "language": "english", "country_code": cc.to_uppercase() },
+            })
+            .to_string();
+            let mut got = None;
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                }
+                self.store_limit.wait().await;
+                let r = self
+                    .get_query(
+                        "https://api.steampowered.com/IStoreBrowseService/GetDLCForAppsSolr/v1/",
+                        &[("input_json", input.clone())],
+                    )
+                    .await
+                    .and_then(|b| parse_dlc_index(&b));
+                match r {
+                    Ok(m) => {
+                        got = Some(m);
+                        break;
+                    }
+                    Err(e) if attempt > 0 => eprintln!("dlc index batch skipped: {e}"),
+                    Err(_) => {}
+                }
+            }
+            out.extend(got.unwrap_or_default());
+        }
+        out
+    }
+
+    /// Name, type and price for many apps, `BATCH` ids per call. Name/type/base game are cached
+    /// `META_TTL` (`item:` keys) and prices `price_max_age` (`price:` keys), so a daily rescan only
+    /// refetches prices: one call per batch instead of two. Ids the store does not return
+    /// (delisted, region-locked) are cached as `NOT_LISTED` for a week. A batch is retried once;
+    /// if it still fails its ids go to `failed` and the other batches are kept.
     pub async fn items_details(
         &self,
         db: &Db,
         ids: &[u32],
         cc: &str,
         lang: &str,
-        max_age_secs: i64,
+        price_max_age: i64,
         mut on_progress: impl FnMut(u32, u32),
-    ) -> AppResult<HashMap<u32, AppDetails>> {
+    ) -> AppResult<Fetched> {
         let mut unique = ids.to_vec();
         unique.sort_unstable();
         unique.dedup();
         let total = unique.len() as u32;
-        let key = |id: u32| format!("item:{id}:{cc}:{lang}");
-        let mut out = HashMap::new();
-        let mut todo = Vec::new();
+        let meta_key = |id: u32| format!("item:{id}:{cc}:{lang}");
+        let price_key = |id: u32| format!("price:{id}:{cc}");
+        let mut out = Fetched::default();
+        let mut full = Vec::new();
+        let mut reprice = Vec::new();
+        let mut settled = 0;
         for id in unique {
-            match db.cache_get(&key(id), max_age_secs)? {
-                Some(c) if c == NOT_LISTED => {}
-                Some(c) => match serde_json::from_str::<AppDetails>(&c) {
-                    Ok(d) => {
-                        out.insert(id, d);
+            let meta = match db.cache_get_aged(&meta_key(id))? {
+                Some((c, age)) if c == NOT_LISTED && age <= WEEK_SECS => {
+                    settled += 1;
+                    continue;
+                }
+                Some((c, age)) if age <= META_TTL => serde_json::from_str::<AppDetails>(&c).ok(),
+                _ => None,
+            };
+            match meta {
+                // Free items have no price to refresh.
+                Some(d) if d.is_free => {
+                    out.items.insert(id, d);
+                }
+                Some(mut d) => match db.cache_get(&price_key(id), price_max_age)? {
+                    Some(p) => {
+                        d.price = cached_price(&p);
+                        out.items.insert(id, d);
                     }
-                    Err(_) => todo.push(id),
+                    None => reprice.push(d),
                 },
-                None => todo.push(id),
+                None => full.push(id),
             }
         }
-        let mut done = total - todo.len() as u32;
+        let mut done = settled + out.items.len() as u32;
         if total > 0 {
             on_progress(done, total);
         }
-        let mut first_err = None;
-        for chunk in todo.chunks(BATCH) {
+        let put_price = |id: u32, p: Option<&Price>| -> AppResult<()> {
+            let v = match p {
+                Some(p) => serde_json::to_string(p)?,
+                None => NO_PRICE.to_string(),
+            };
+            db.cache_put(&price_key(id), &v)
+        };
+        for chunk in reprice.chunks(BATCH) {
+            let ids: Vec<u32> = chunk.iter().map(|d| d.appid).collect();
+            let prices = match self.fetch_prices(&ids, cc).await {
+                Ok(p) => Ok(p),
+                Err(_) => {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.fetch_prices(&ids, cc).await
+                }
+            };
+            for d in chunk {
+                let mut d = d.clone();
+                match &prices {
+                    Ok(p) => {
+                        d.price = p.get(&d.appid).cloned();
+                        put_price(d.appid, d.price.as_ref())?;
+                    }
+                    // Keep the item with its last fetched price, but report it as not checked.
+                    Err(_) => {
+                        if let Some((p, _)) = db.cache_get_aged(&price_key(d.appid))? {
+                            d.price = cached_price(&p);
+                        }
+                        out.failed.push(d.appid);
+                    }
+                }
+                out.items.insert(d.appid, d);
+            }
+            done += chunk.len() as u32;
+            on_progress(done, total);
+        }
+        for chunk in full.chunks(BATCH) {
             let fetched = match self.fetch_batch(chunk, cc, lang).await {
                 Ok(list) => Ok(list),
                 Err(_) => {
@@ -376,28 +672,25 @@ impl Steam {
                 Ok(list) => {
                     let returned: HashSet<u32> = list.iter().map(|d| d.appid).collect();
                     for d in list {
-                        db.cache_put(&key(d.appid), &serde_json::to_string(&d)?)?;
-                        out.insert(d.appid, d);
+                        db.cache_put(&meta_key(d.appid), &serde_json::to_string(&d)?)?;
+                        put_price(d.appid, d.price.as_ref())?;
+                        out.items.insert(d.appid, d);
                     }
                     for &id in chunk.iter().filter(|id| !returned.contains(id)) {
-                        db.cache_put(&key(id), NOT_LISTED)?;
+                        db.cache_put(&meta_key(id), NOT_LISTED)?;
                     }
                 }
                 Err(e) => {
-                    first_err.get_or_insert(e);
+                    eprintln!("store batch of {} apps failed: {e}", chunk.len());
+                    out.failed.extend_from_slice(chunk);
                 }
             }
             done += chunk.len() as u32;
             on_progress(done, total);
         }
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(out),
-        }
+        Ok(out)
     }
 
-    /// English store descriptions, cached a week per app (`desc:{id}`). Used only to check which
-    /// DLCs a season pass names, so English keeps the description and DLC names in one language.
     /// A chunk that fails twice is skipped (its ids get no description, so no verdict) instead of
     /// discarding the others; `on_progress(done, total)` fires after each chunk.
     pub async fn descriptions(
@@ -487,9 +780,14 @@ impl Steam {
                 )
                 .await?,
         )?;
+        let prices = self.fetch_prices(ids, cc).await?;
+        Ok(merge_items(items, &prices))
+    }
+
+    async fn fetch_prices(&self, ids: &[u32], cc: &str) -> AppResult<HashMap<u32, Price>> {
         let appids = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         self.store_limit.wait().await;
-        let prices = parse_prices(
+        parse_prices(
             &self
                 .get_query(
                     "https://store.steampowered.com/api/appdetails",
@@ -500,8 +798,7 @@ impl Steam {
                     ],
                 )
                 .await?,
-        )?;
-        Ok(merge_items(items, &prices))
+        )
     }
 
     async fn get_query(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
@@ -688,6 +985,8 @@ mod tests {
         .remove(0);
         db.cache_put("item:620:br:brazilian", &serde_json::to_string(&d).unwrap())
             .unwrap();
+        db.cache_put("price:620:br", &serde_json::to_string(&d.price).unwrap())
+            .unwrap();
         db.cache_put("item:999999:br:brazilian", NOT_LISTED)
             .unwrap();
         let mut seen = Vec::new();
@@ -697,9 +996,173 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[&620], d);
+        assert_eq!(out.items.len(), 1);
+        assert_eq!(out.items[&620], d);
+        assert!(out.failed.is_empty());
+        // Cached and not-listed ids are both settled: progress is complete with no batch.
         assert_eq!(seen, vec![(2, 2)]);
+    }
+
+    #[tokio::test]
+    async fn items_details_takes_the_price_from_its_own_cache_and_skips_free_items() {
+        let db = Db::open_in_memory().unwrap();
+        let mut d = merge_items(
+            parse_store_items(ITEMS).unwrap(),
+            &parse_prices(PRICES).unwrap(),
+        )
+        .remove(0);
+        // Name/type cached with an old price; the price cache has today's price.
+        db.cache_put("item:620:br:brazilian", &serde_json::to_string(&d).unwrap())
+            .unwrap();
+        let today = Price {
+            currency: "BRL".into(),
+            initial: 3399,
+            final_: 3399,
+            discount_percent: 0,
+        };
+        db.cache_put("price:620:br", &serde_json::to_string(&today).unwrap())
+            .unwrap();
+        let mut free = d.clone();
+        free.appid = 621;
+        free.is_free = true;
+        free.price = None;
+        db.cache_put(
+            "item:621:br:brazilian",
+            &serde_json::to_string(&free).unwrap(),
+        )
+        .unwrap();
+        // An item whose price is cached as "none" (bundle-only).
+        let mut none = d.clone();
+        none.appid = 622;
+        db.cache_put(
+            "item:622:br:brazilian",
+            &serde_json::to_string(&none).unwrap(),
+        )
+        .unwrap();
+        db.cache_put("price:622:br", NO_PRICE).unwrap();
+        let out = Steam::new()
+            .items_details(&db, &[620, 621, 622], "br", "brazilian", 3600, |_, _| {})
+            .await
+            .unwrap();
+        d.price = Some(today);
+        assert_eq!(out.items[&620], d);
+        assert_eq!(out.items[&621], free);
+        assert_eq!(out.items[&622].price, None);
+    }
+
+    #[test]
+    fn game_ttl_spreads_between_30_and_59_days() {
+        assert_eq!(game_ttl(30), META_TTL);
+        assert_eq!(game_ttl(31), META_TTL + DAY_SECS);
+        assert_eq!(game_ttl(59), META_TTL + 29 * DAY_SECS);
+    }
+
+    #[test]
+    fn dlc_index_parses_lists_and_empty_games() {
+        let m = parse_dlc_index(
+            r#"{"response":{"dlc_lists":[{"parent_appid":298110,"dlc_appids":[324344,324342]},{"parent_appid":620}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(m[&298110], vec![324344, 324342]);
+        assert!(m[&620].is_empty());
+        assert!(parse_dlc_index(r#"{"response":{}}"#).unwrap().is_empty());
+    }
+
+    #[test]
+    fn compact_cache_shrinks_old_entries_once_and_keeps_their_age() {
+        let db = Db::open_in_memory().unwrap();
+        let old = fx("steam_appdetails_game.json");
+        db.cache_put("appdetails:292030:br:brazilian", &old)
+            .unwrap();
+        db.cache_put(
+            "appdetails:999999:br:brazilian",
+            &fx("steam_appdetails_fail.json"),
+        )
+        .unwrap();
+        db.cache_put("appdetails:1:br:brazilian", NOT_LISTED)
+            .unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE cache SET stored_at = stored_at - 1000", [])
+            .unwrap();
+        compact_cache(&db).unwrap();
+        let (v, age) = db
+            .cache_get_aged("appdetails:292030:br:brazilian")
+            .unwrap()
+            .unwrap();
+        let d: AppDetails = serde_json::from_str(&v).unwrap();
+        assert_eq!(d.dlc, vec![355880, 378648]);
+        assert_eq!(d.price, None);
+        // The fixture is a trimmed response; real ones (~6 KB) shrink far more.
+        assert!(v.len() < old.len(), "{} vs {}", v.len(), old.len());
+        assert!(age >= 1000);
+        // An old "not listed" answer is dropped so the next scan tries the US store.
+        assert_eq!(
+            db.cache_get_aged("appdetails:999999:br:brazilian").unwrap(),
+            None
+        );
+        // Already-compact values are left alone.
+        assert!(
+            db.cache_get_aged("appdetails:1:br:brazilian")
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            db.get_setting("cache_format").unwrap().as_deref(),
+            Some("2")
+        );
+        // Second run is a no-op even if an old-format value shows up again.
+        db.cache_put("appdetails:292030:br:brazilian", &old)
+            .unwrap();
+        compact_cache(&db).unwrap();
+        assert_eq!(
+            db.cache_get("appdetails:292030:br:brazilian", 60)
+                .unwrap()
+                .as_deref(),
+            Some(old.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn game_dlcs_uses_the_cache_unless_the_index_has_a_new_dlc() {
+        let db = Db::open_in_memory().unwrap();
+        let mut d = parse_appdetails(&fx("steam_appdetails_game.json"), 292030)
+            .unwrap()
+            .unwrap();
+        d.price = None;
+        db.cache_put(
+            "appdetails:292030:br:brazilian",
+            &serde_json::to_string(&d).unwrap(),
+        )
+        .unwrap();
+        db.cache_put("appdetails:7:br:brazilian", NOT_LISTED)
+            .unwrap();
+        let s = Steam::new();
+        // Index ids already in the list: answered from cache, no network.
+        assert_eq!(
+            s.game_dlcs(&db, 292030, "br", "brazilian", &[378648])
+                .await
+                .unwrap(),
+            Some(vec![355880, 378648])
+        );
+        assert_eq!(
+            s.game_dlcs(&db, 7, "br", "brazilian", &[]).await.unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn cached_price_reads_none_and_json() {
+        assert_eq!(cached_price(NO_PRICE), None);
+        assert_eq!(cached_price("garbage"), None);
+        let p = Price {
+            currency: "BRL".into(),
+            initial: 1,
+            final_: 1,
+            discount_percent: 0,
+        };
+        assert_eq!(cached_price(&serde_json::to_string(&p).unwrap()), Some(p));
     }
 
     #[tokio::test]
@@ -710,7 +1173,7 @@ mod tests {
             .items_details(&db, &[], "br", "brazilian", 3600, |_, _| calls += 1)
             .await
             .unwrap();
-        assert!(out.is_empty());
+        assert!(out.items.is_empty());
         assert_eq!(calls, 0);
     }
 
@@ -726,6 +1189,7 @@ mod tests {
             .items_details(&db, &ids, "br", "brazilian", 3600, |_, _| {})
             .await
             .unwrap();
+        let out = out.items;
         assert_eq!(out[&620].kind, "game");
         assert_eq!(out[&620].price.as_ref().unwrap().currency, "BRL");
         assert_eq!(out[&378648].kind, "dlc");
