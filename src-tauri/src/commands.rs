@@ -26,17 +26,46 @@ pub fn get_settings(db: State<'_, Db>) -> AppResult<Settings> {
 
 #[tauri::command]
 pub fn save_settings(db: State<'_, Db>, steam_id: String, region: String) -> AppResult<()> {
-    let id = steam_id.trim();
+    let id = valid_steam_id(&steam_id)?;
+    let region = valid_region(&region)?;
+    db.set_setting("steam_id", &id)?;
+    db.set_setting("region", &region)
+}
+
+/// Keep in sync with REGIONS in src/lib/api.ts.
+const REGIONS: [&str; 12] = [
+    "br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp",
+];
+
+fn valid_steam_id(s: &str) -> AppResult<String> {
+    let id = s.trim();
     if id.len() != 17 || !id.chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::Other("SteamID64 must be 17 digits".into()));
+        return Err(AppError::InvalidSteamId);
     }
-    db.set_setting("steam_id", id)?;
-    db.set_setting("region", &region.trim().to_lowercase())
+    Ok(id.to_string())
+}
+
+fn valid_region(s: &str) -> AppResult<String> {
+    let r = s.trim().to_lowercase();
+    if REGIONS.contains(&r.as_str()) {
+        Ok(r)
+    } else {
+        Err(AppError::InvalidInput)
+    }
+}
+
+fn valid_key(s: &str) -> AppResult<&str> {
+    let k = s.trim();
+    if k.is_empty() {
+        Err(AppError::InvalidInput)
+    } else {
+        Ok(k)
+    }
 }
 
 #[tauri::command]
 pub fn save_steam_key(key: String) -> AppResult<()> {
-    secrets::set(secrets::STEAM_KEY, key.trim())
+    secrets::set(secrets::STEAM_KEY, valid_key(&key)?)
 }
 
 fn region(db: &Db) -> AppResult<String> {
@@ -67,12 +96,37 @@ pub async fn scan_missing_dlcs(
     app: tauri::AppHandle,
     db: State<'_, Db>,
     steam: State<'_, Steam>,
+    state: State<'_, scan::ScanState>,
     lang: String,
 ) -> AppResult<Vec<scan::MissingDlc>> {
+    let _guard = state.try_start().ok_or(AppError::ScanInProgress)?;
     let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     scan::run(&steam, &db, &key, &id, &cc, &lang, |p| {
         let _ = app.emit("scan-progress", p);
     })
     .await
+}
+
+#[tauri::command]
+pub fn is_scanning(state: State<'_, scan::ScanState>) -> bool {
+    state.is_running()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_inputs() {
+        assert!(valid_steam_id(" 12345678901234567 ").is_ok());
+        assert!(matches!(
+            valid_steam_id("123"),
+            Err(AppError::InvalidSteamId)
+        ));
+        assert_eq!(valid_region(" BR ").unwrap(), "br");
+        assert!(valid_region("").is_err());
+        assert!(valid_region("zz").is_err());
+        assert!(valid_key("  ").is_err());
+        assert_eq!(valid_key(" k ").unwrap(), "k");
+    }
 }

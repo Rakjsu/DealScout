@@ -14,6 +14,12 @@ pub enum AppError {
     Parse(String),
     #[error("{0}")]
     Other(String),
+    #[error("a scan is already running")]
+    ScanInProgress,
+    #[error("SteamID64 must be 17 digits")]
+    InvalidSteamId,
+    #[error("invalid input")]
+    InvalidInput,
 }
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -27,6 +33,9 @@ impl Serialize for AppError {
             AppError::SteamNotRunning => "steamNotRunning",
             AppError::Parse(_) => "parse",
             AppError::Other(_) => "other",
+            AppError::ScanInProgress => "scanInProgress",
+            AppError::InvalidSteamId => "invalidSteamId",
+            AppError::InvalidInput => "invalidInput",
         };
         let mut st = s.serialize_struct("AppError", 2)?;
         st.serialize_field("kind", kind)?;

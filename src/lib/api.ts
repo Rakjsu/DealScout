@@ -5,13 +5,14 @@ export type Price = { currency: string; initial: number; final: number; discount
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null };
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean };
-export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other"; message: string };
+export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput"; message: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
   saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
   getWishlist: (lang: string) => invoke<AppDetails[]>("get_wishlist", { lang }),
+  isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<MissingDlc[]>("scan_missing_dlcs", { lang }),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;
@@ -21,5 +22,8 @@ export function errorText(e: unknown, t: (k: TranslationKey, p?: Record<string, 
   const err = e as Partial<AppError> | null;
   if (err?.kind === "missingKey") return t("error.missingKey");
   if (err?.kind === "steamNotRunning") return t("dlc.needSteam");
+  if (err?.kind === "scanInProgress") return t("error.scanInProgress");
+  if (err?.kind === "invalidSteamId") return t("error.invalidSteamId");
+  if (err?.kind === "invalidInput") return t("error.invalidInput");
   return t("error.generic", { message: err?.message ?? String(e) });
 }

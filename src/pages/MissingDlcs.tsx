@@ -9,11 +9,12 @@ export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{ phase: string; done: number; total: number } | null>(null);
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    const un = listen<{ done: number; total: number }>("scan-progress", (e) => setProgress(e.payload));
+    const un = listen<{ phase: string; done: number; total: number }>("scan-progress", (e) => setProgress(e.payload));
+    api.isScanning().then((r) => { if (r) setScanning(true); }).catch(() => {});
     return () => { un.then((f) => f()); };
   }, []);
 
@@ -24,19 +25,23 @@ export default function MissingDlcs() {
     finally { setScanning(false); }
   }
 
-  const groups = new Map<string, MissingDlc[]>();
-  for (const m of items ?? []) groups.set(m.gameName, [...(groups.get(m.gameName) ?? []), m]);
-  const sorted = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, lang));
+  const groups = new Map<number, { name: string; list: MissingDlc[] }>();
+  for (const m of items ?? []) {
+    const g = groups.get(m.gameAppid) ?? { name: m.gameName, list: [] };
+    g.list.push(m);
+    groups.set(m.gameAppid, g);
+  }
+  const sorted = [...groups.entries()].sort(([, a], [, b]) => a.name.localeCompare(b.name, lang));
 
   return (
     <section>
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
-      {scanning && progress && <p>{t("scan.progress", { done: progress.done, total: progress.total })}</p>}
+      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {err && <p className="error">{err}</p>}
       {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
-      {sorted.map(([game, list]) => (
-        <div key={game}>
-          <h3>{game}</h3>
+      {sorted.map(([appid, { name, list }]) => (
+        <div key={appid}>
+          <h3>{name}</h3>
           <table>
             <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
             <tbody>

@@ -17,6 +17,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             app.manage(db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?);
             app.manage(sources::steam::Steam::new());
+            app.manage(scan::ScanState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -24,7 +25,8 @@ pub fn run() {
             commands::save_settings,
             commands::save_steam_key,
             commands::get_wishlist,
-            commands::scan_missing_dlcs
+            commands::scan_missing_dlcs,
+            commands::is_scanning
         ])
         .run(tauri::generate_context!())
         .expect("error while running DealScout");

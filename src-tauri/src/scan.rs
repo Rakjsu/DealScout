@@ -5,6 +5,7 @@ use crate::{
     sources::steam::{AppDetails, OwnedGame, Steam},
 };
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +17,7 @@ pub struct MissingDlc {
 
 #[derive(Serialize, Clone)]
 pub struct Progress {
+    pub phase: &'static str,
     pub done: u32,
     pub total: u32,
 }
@@ -29,6 +31,31 @@ pub fn missing(dlc_by_game: &[(OwnedGame, Vec<u32>)], owned: &[u32]) -> Vec<(Own
                 .map(move |&id| (g.clone(), id))
         })
         .collect()
+}
+
+/// Shared flag: true while a scan runs. Managed as Tauri state.
+#[derive(Default)]
+pub struct ScanState(AtomicBool);
+
+pub struct ScanGuard<'a>(&'a AtomicBool);
+
+impl ScanState {
+    /// Claims the scan slot; the returned guard releases it on drop (every exit path).
+    pub fn try_start(&self) -> Option<ScanGuard<'_>> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| ScanGuard(&self.0))
+    }
+    pub fn is_running(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for ScanGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 const WEEK: i64 = 7 * 24 * 3600;
@@ -54,6 +81,7 @@ pub async fn run(
             dlc_by_game.push((g, d.dlc));
         }
         on_progress(Progress {
+            phase: "games",
             done: i as u32 + 1,
             total,
         });
@@ -64,7 +92,9 @@ pub async fn run(
         .collect();
     let owned = ownership::owned_subset(&all).await?;
     let mut out = Vec::new();
-    for (g, dlc_id) in missing(&dlc_by_game, &owned) {
+    let todo = missing(&dlc_by_game, &owned);
+    let total = todo.len() as u32;
+    for (i, (g, dlc_id)) in todo.into_iter().enumerate() {
         if let Ok(Some(d)) = steam.app_details(db, dlc_id, cc, lang, DAY).await {
             out.push(MissingDlc {
                 game_appid: g.appid,
@@ -72,6 +102,11 @@ pub async fn run(
                 dlc: d,
             });
         }
+        on_progress(Progress {
+            phase: "dlcs",
+            done: i as u32 + 1,
+            total,
+        });
     }
     Ok(out)
 }
@@ -80,6 +115,17 @@ pub async fn run(
 mod tests {
     use super::*;
     use crate::sources::steam::OwnedGame;
+    #[test]
+    fn scan_guard_blocks_second_and_releases_on_drop() {
+        let st = ScanState::default();
+        {
+            let _g = st.try_start().expect("first start");
+            assert!(st.is_running());
+            assert!(st.try_start().is_none());
+        }
+        assert!(!st.is_running());
+        assert!(st.try_start().is_some());
+    }
     #[test]
     fn keeps_only_unowned_in_game_order() {
         let g = |id, n: &str| OwnedGame {
