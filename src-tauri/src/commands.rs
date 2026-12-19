@@ -54,6 +54,14 @@ fn valid_region(s: &str) -> AppResult<String> {
     }
 }
 
+/// Store API languages the UI may request.
+fn valid_lang(s: &str) -> AppResult<&str> {
+    match s {
+        "english" | "brazilian" => Ok(s),
+        _ => Err(AppError::InvalidInput),
+    }
+}
+
 fn valid_key(s: &str) -> AppResult<&str> {
     let k = s.trim();
     if k.is_empty() {
@@ -81,10 +89,11 @@ pub async fn get_wishlist(
     steam: State<'_, Steam>,
     lang: String,
 ) -> AppResult<Vec<AppDetails>> {
+    let lang = valid_lang(&lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     let mut out = Vec::new();
     for appid in steam.wishlist(&db, &id).await? {
-        if let Ok(Some(d)) = steam.app_details(&db, appid, &cc, &lang, 24 * 3600).await {
+        if let Ok(Some(d)) = steam.app_details(&db, appid, &cc, lang, 24 * 3600).await {
             out.push(d);
         }
     }
@@ -99,11 +108,12 @@ pub async fn scan_missing_dlcs(
     state: State<'_, scan::ScanState>,
     lang: String,
 ) -> AppResult<()> {
-    let _guard = state.try_start().ok_or(AppError::ScanInProgress)?;
+    let lang = valid_lang(&lang)?;
+    let guard = state.try_start().ok_or(AppError::ScanInProgress)?;
     let outcome = async {
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
         let (id, cc) = (steam_id(&db)?, region(&db)?);
-        scan::run(&steam, &db, &key, &id, &cc, &lang, |p| {
+        scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
             let _ = app.emit("scan-progress", p);
         })
         .await
@@ -111,6 +121,8 @@ pub async fn scan_missing_dlcs(
     .await;
     // The outcome is delivered via state + event, so a remounted page gets it too.
     state.store(outcome);
+    // Release the slot first so a page remounting on "scan-done" never sees is_scanning() == true.
+    drop(guard);
     let _ = app.emit("scan-done", ());
     Ok(())
 }
@@ -140,5 +152,12 @@ mod tests {
         assert!(valid_region("zz").is_err());
         assert!(valid_key("  ").is_err());
         assert_eq!(valid_key(" k ").unwrap(), "k");
+    }
+    #[test]
+    fn validates_lang() {
+        assert_eq!(valid_lang("english").unwrap(), "english");
+        assert_eq!(valid_lang("brazilian").unwrap(), "brazilian");
+        assert!(valid_lang("").is_err());
+        assert!(valid_lang("english&x=1").is_err());
     }
 }

@@ -83,6 +83,8 @@ pub async fn run(
     lang: &str,
     on_progress: impl Fn(Progress),
 ) -> AppResult<Vec<MissingDlc>> {
+    // Fail fast (seconds) if Steam isn't running, before the long games phase.
+    ownership::owned_subset(&[]).await?;
     let games = steam.owned_games(db, key, steamid).await?;
     let total = games.len() as u32;
     let mut dlc_by_game = Vec::new();

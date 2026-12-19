@@ -153,7 +153,10 @@ impl Steam {
         );
         let body = self.get_text(&url).await?;
         let games = parse_owned(&body)?;
-        db.cache_put(&ck, &body)?;
+        // Empty usually means a private profile: don't pin that for the whole TTL.
+        if !games.is_empty() {
+            db.cache_put(&ck, &body)?;
+        }
         Ok(games)
     }
 
@@ -167,7 +170,9 @@ impl Steam {
         );
         let body = self.get_text(&url).await?;
         let ids = parse_wishlist(&body)?;
-        db.cache_put(&ck, &body)?;
+        if !ids.is_empty() {
+            db.cache_put(&ck, &body)?;
+        }
         Ok(ids)
     }
 

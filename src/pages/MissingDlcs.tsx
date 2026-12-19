@@ -18,7 +18,7 @@ export default function MissingDlcs() {
     try {
       const r = await api.lastScan();
       if (r) { setItems(r); setErr(""); }
-    } catch (e) { setErr(errorText(e, t)); }
+    } catch (e) { setItems(null); setErr(errorText(e, t)); }
   }
 
   useEffect(() => {
@@ -31,7 +31,11 @@ export default function MissingDlcs() {
   async function scan() {
     setScanning(true); setErr(""); setProgress(null);
     try { await api.scanMissingDlcs(steamLanguage(lang)); }
-    catch (e) { setErr(errorText(e, t)); setScanning(false); }
+    catch (e) {
+      setErr(errorText(e, t));
+      // A scan already running elsewhere keeps the spinner; anything else ends it.
+      if ((e as { kind?: string } | null)?.kind !== "scanInProgress") setScanning(false);
+    }
   }
 
   const groups = new Map<number, { name: string; list: MissingDlc[] }>();

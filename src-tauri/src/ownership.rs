@@ -5,6 +5,8 @@ use tokio::io::AsyncWriteExt;
 /// AppID 480 (Spacewar) is Valve's public test app: lets us init the SDK without owning a specific game.
 const PROBE_APP: u32 = 480;
 pub const FLAG: &str = "--owncheck";
+/// Prefix of the single result line printed by the child.
+const MARKER: &str = "DEALSCOUT_OWNED:";
 const EXIT_NO_STEAM: i32 = 3;
 const EXIT_BAD_INPUT: i32 = 2;
 const OWNCHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -32,11 +34,24 @@ pub fn run_child() -> i32 {
     };
     let apps = client.apps();
     let owned = filter_owned(&ids, |id| apps.is_subscribed_app(steamworks::AppId(id)));
+    // The Steam DLL may print its own lines to stdout; the marker lets the parent find ours.
     println!(
-        "{}",
+        "{MARKER}{}",
         serde_json::to_string(&owned).unwrap_or_else(|_| "[]".into())
     );
     0
+}
+
+/// Takes the LAST marker line from the child's stdout. Never echoes raw stdout in errors.
+pub fn parse_child_stdout(stdout: &[u8]) -> AppResult<Vec<u32>> {
+    let text = String::from_utf8_lossy(stdout);
+    let payload = text
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix(MARKER))
+        .ok_or_else(|| AppError::Other("ownership check returned no result".into()))?;
+    serde_json::from_str(payload.trim())
+        .map_err(|_| AppError::Other("ownership check returned an invalid result".into()))
 }
 
 pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
@@ -64,7 +79,7 @@ pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
         .map_err(|_| AppError::Other("Steam ownership check timed out".into()))?
         .map_err(|e| AppError::Other(e.to_string()))?;
     match out.status.code() {
-        Some(0) => Ok(serde_json::from_slice(&out.stdout)?),
+        Some(0) => parse_child_stdout(&out.stdout),
         Some(EXIT_NO_STEAM) => Err(AppError::SteamNotRunning),
         c => Err(AppError::Other(format!("ownership check failed ({c:?})"))),
     }
@@ -76,5 +91,31 @@ mod tests {
     #[test]
     fn filters_and_dedups() {
         assert_eq!(filter_owned(&[3, 1, 2, 3], |id| id != 2), vec![1, 3]);
+    }
+    #[test]
+    fn parses_marker_line_clean() {
+        assert_eq!(
+            parse_child_stdout(b"DEALSCOUT_OWNED:[1,2]\n").unwrap(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            parse_child_stdout(b"DEALSCOUT_OWNED:[]\r\n").unwrap(),
+            Vec::<u32>::new()
+        );
+    }
+    #[test]
+    fn parses_marker_amid_noise() {
+        let out = b"Setting breakpad minidump AppID = 480\nDEALSCOUT_OWNED:[5,7]\nSteamInternal_SetMinidumpSteamID: Caching Steam ID: 1\n";
+        assert_eq!(parse_child_stdout(out).unwrap(), vec![5, 7]);
+        let two = b"DEALSCOUT_OWNED:[1]\nnoise\nDEALSCOUT_OWNED:[2]\n";
+        assert_eq!(parse_child_stdout(two).unwrap(), vec![2]);
+    }
+    #[test]
+    fn missing_or_bad_marker_errors_without_leaking_stdout() {
+        let e = parse_child_stdout(b"secret 76561198000000000\n").unwrap_err();
+        assert!(!e.to_string().contains("76561198"));
+        let e = parse_child_stdout(b"DEALSCOUT_OWNED:76561198000000000\n").unwrap_err();
+        assert!(!e.to_string().contains("76561198"));
+        assert!(parse_child_stdout(b"").is_err());
     }
 }
