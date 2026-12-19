@@ -18,7 +18,7 @@ pub struct MissingDlc {
     pub dlc: AppDetails,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Progress {
     pub phase: &'static str,
     pub done: u32,
@@ -41,9 +41,10 @@ pub fn missing(dlc_by_game: &[(OwnedGame, Vec<u32>)], owned: &[u32]) -> Vec<(Own
 pub struct ScanState {
     running: AtomicBool,
     last: Mutex<Option<AppResult<Vec<MissingDlc>>>>,
+    progress: Mutex<Option<Progress>>,
 }
 
-pub struct ScanGuard<'a>(&'a AtomicBool);
+pub struct ScanGuard<'a>(&'a ScanState);
 
 impl ScanState {
     /// Claims the scan slot; the returned guard releases it on drop (every exit path).
@@ -51,7 +52,24 @@ impl ScanState {
         self.running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| ScanGuard(&self.running))
+            .map(|_| {
+                // Progress is also cleared when a scan ends (guard drop); this covers a panic path.
+                *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                ScanGuard(self)
+            })
+    }
+    pub fn set_progress(&self, p: Progress) {
+        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+    }
+    /// Last progress of the running scan; None when no scan runs.
+    pub fn progress(&self) -> Option<Progress> {
+        if !self.is_running() {
+            return None;
+        }
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
@@ -67,7 +85,10 @@ impl ScanState {
 
 impl Drop for ScanGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        // Clear first: the next scan must never report this scan's last progress, even in the
+        // instant between its start and its first progress event.
+        *self.0.progress.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.running.store(false, Ordering::Release);
     }
 }
 
@@ -106,23 +127,27 @@ pub async fn run(
         .flat_map(|(_, ids)| ids.clone())
         .collect();
     let owned = ownership::owned_subset(&all).await?;
-    let mut out = Vec::new();
     let todo = missing(&dlc_by_game, &owned);
-    let total = todo.len() as u32;
-    for (i, (g, dlc_id)) in todo.into_iter().enumerate() {
-        if let Ok(Some(d)) = steam.app_details(db, dlc_id, cc, lang, DAY).await {
-            out.push(MissingDlc {
+    let ids: Vec<u32> = todo.iter().map(|(_, id)| *id).collect();
+    let details = steam
+        .items_details(db, &ids, cc, lang, DAY, |done, total| {
+            on_progress(Progress {
+                phase: "dlcs",
+                done,
+                total,
+            })
+        })
+        .await?;
+    let out = todo
+        .into_iter()
+        .filter_map(|(g, dlc_id)| {
+            Some(MissingDlc {
                 game_appid: g.appid,
-                game_name: g.name.clone(),
-                dlc: d,
-            });
-        }
-        on_progress(Progress {
-            phase: "dlcs",
-            done: i as u32 + 1,
-            total,
-        });
-    }
+                game_name: g.name,
+                dlc: details.get(&dlc_id)?.clone(),
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(out)
 }
 
@@ -152,6 +177,26 @@ mod tests {
         ));
         st.store(Ok(vec![]));
         assert!(matches!(st.last(), Some(Ok(v)) if v.is_empty()));
+    }
+    #[test]
+    fn progress_survives_for_remount_and_resets_between_scans() {
+        let st = ScanState::default();
+        let p = |done| Progress {
+            phase: "games",
+            done,
+            total: 10,
+        };
+        {
+            let _g = st.try_start().unwrap();
+            assert_eq!(st.progress(), None);
+            st.set_progress(p(3));
+            assert_eq!(st.progress(), Some(p(3)));
+        }
+        // Not running: no stale progress is reported, and the slot itself was cleared.
+        assert_eq!(st.progress(), None);
+        assert_eq!(*st.progress.lock().unwrap(), None);
+        let _g = st.try_start().unwrap();
+        assert_eq!(st.progress(), None);
     }
     #[test]
     fn keeps_only_unowned_in_game_order() {

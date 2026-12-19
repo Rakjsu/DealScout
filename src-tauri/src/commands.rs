@@ -91,13 +91,12 @@ pub async fn get_wishlist(
 ) -> AppResult<Vec<AppDetails>> {
     let lang = valid_lang(&lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
-    let mut out = Vec::new();
-    for appid in steam.wishlist(&db, &id).await? {
-        if let Ok(Some(d)) = steam.app_details(&db, appid, &cc, lang, 24 * 3600).await {
-            out.push(d);
-        }
-    }
-    Ok(out)
+    let ids = steam.wishlist(&db, &id).await?;
+    let mut found = steam
+        .items_details(&db, &ids, &cc, lang, 24 * 3600, |_, _| {})
+        .await?;
+    // Keep the wishlist's own order; an id listed twice shows once.
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
 
 #[tauri::command]
@@ -114,6 +113,8 @@ pub async fn scan_missing_dlcs(
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
         let (id, cc) = (steam_id(&db)?, region(&db)?);
         scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
+            // Kept in state so a page that remounts mid-scan can show it at once.
+            state.set_progress(p.clone());
             let _ = app.emit("scan-progress", p);
         })
         .await
@@ -130,6 +131,11 @@ pub async fn scan_missing_dlcs(
 #[tauri::command]
 pub fn last_scan(state: State<'_, scan::ScanState>) -> AppResult<Option<Vec<scan::MissingDlc>>> {
     state.last().transpose()
+}
+
+#[tauri::command]
+pub fn scan_progress(state: State<'_, scan::ScanState>) -> Option<scan::Progress> {
+    state.progress()
 }
 
 #[tauri::command]

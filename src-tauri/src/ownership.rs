@@ -61,6 +61,8 @@ pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
         .arg(FLAG)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
+        // steam_api64.dll writes the user's SteamID to stderr; never let it reach our console/logs.
+        .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| AppError::Other(e.to_string()))?;

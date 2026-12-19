@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -116,6 +117,92 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
     }))
 }
 
+/// Max ids per batched Store call (GetItems and multi-appid price_overview both accept 100).
+pub const BATCH: usize = 100;
+/// Cache value for an id the store did not return.
+const NOT_LISTED: &str = "null";
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// Basic info for one app from IStoreBrowseService/GetItems. Its best_purchase_option is not
+/// used: it can be a bundle (e.g. a Deluxe Edition), which is not the item's own price.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoreItem {
+    pub appid: u32,
+    pub name: String,
+    pub kind: String,
+    pub is_free: bool,
+}
+
+fn item_kind(code: u64) -> &'static str {
+    match code {
+        0 => "game",
+        1 => "demo",
+        4 => "dlc",
+        11 => "music",
+        _ => "other",
+    }
+}
+
+pub fn parse_store_items(json: &str) -> AppResult<Vec<StoreItem>> {
+    let v: Value = serde_json::from_str(json)?;
+    let items = v["response"]["store_items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|i| i["success"].as_u64() == Some(1))
+        .filter_map(|i| {
+            let appid = u32::try_from(i["appid"].as_u64()?).ok()?;
+            Some(StoreItem {
+                appid,
+                name: i["name"].as_str().unwrap_or_default().to_string(),
+                kind: item_kind(i["type"].as_u64().unwrap_or(u64::MAX)).to_string(),
+                is_free: i["is_free"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect())
+}
+
+/// Multi-appid `appdetails?filters=price_overview`: apps without a price come back as `"data": []`.
+pub fn parse_prices(json: &str) -> AppResult<HashMap<u32, Price>> {
+    let v: Value = serde_json::from_str(json)?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| AppError::Parse("prices: not an object".into()))?;
+    Ok(obj
+        .iter()
+        .filter_map(|(k, e)| {
+            let p = e.get("data")?.get("price_overview")?;
+            Some((
+                k.parse().ok()?,
+                Price {
+                    currency: p["currency"].as_str()?.to_string(),
+                    initial: p["initial"].as_i64()?,
+                    final_: p["final"].as_i64()?,
+                    discount_percent: p["discount_percent"].as_u64().unwrap_or(0) as u32,
+                },
+            ))
+        })
+        .collect())
+}
+
+/// Combines GetItems basics with price_overview prices (same source of price as before batching).
+pub fn merge_items(items: Vec<StoreItem>, prices: &HashMap<u32, Price>) -> Vec<AppDetails> {
+    items
+        .into_iter()
+        .map(|i| AppDetails {
+            price: prices.get(&i.appid).cloned(),
+            appid: i.appid,
+            name: i.name,
+            kind: i.kind,
+            is_free: i.is_free,
+            dlc: Vec::new(),
+            header_image: None,
+        })
+        .collect()
+}
+
 pub struct Steam {
     http: reqwest::Client,
     store_limit: RateLimiter,
@@ -198,6 +285,120 @@ impl Steam {
         db.cache_put(&ck, &body)?;
         Ok(d)
     }
+
+    /// Name, type and price for many apps, `BATCH` ids per call (two calls per batch, both on the
+    /// store limiter). Cached per app as a small JSON; ids the store does not return (delisted,
+    /// region-locked) are cached as `NOT_LISTED` so they are not refetched every time. A batch is
+    /// retried once; if it still fails, the other batches are kept (and cached) and the first error
+    /// is returned, so a partial list is never reported as complete.
+    /// `on_progress(done, total)` fires after each batch.
+    pub async fn items_details(
+        &self,
+        db: &Db,
+        ids: &[u32],
+        cc: &str,
+        lang: &str,
+        max_age_secs: i64,
+        mut on_progress: impl FnMut(u32, u32),
+    ) -> AppResult<HashMap<u32, AppDetails>> {
+        let mut unique = ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let total = unique.len() as u32;
+        let key = |id: u32| format!("item:{id}:{cc}:{lang}");
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        for id in unique {
+            match db.cache_get(&key(id), max_age_secs)? {
+                Some(c) if c == NOT_LISTED => {}
+                Some(c) => match serde_json::from_str::<AppDetails>(&c) {
+                    Ok(d) => {
+                        out.insert(id, d);
+                    }
+                    Err(_) => todo.push(id),
+                },
+                None => todo.push(id),
+            }
+        }
+        let mut done = total - todo.len() as u32;
+        if total > 0 {
+            on_progress(done, total);
+        }
+        let mut first_err = None;
+        for chunk in todo.chunks(BATCH) {
+            let fetched = match self.fetch_batch(chunk, cc, lang).await {
+                Ok(list) => Ok(list),
+                Err(_) => {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.fetch_batch(chunk, cc, lang).await
+                }
+            };
+            match fetched {
+                Ok(list) => {
+                    let returned: HashSet<u32> = list.iter().map(|d| d.appid).collect();
+                    for d in list {
+                        db.cache_put(&key(d.appid), &serde_json::to_string(&d)?)?;
+                        out.insert(d.appid, d);
+                    }
+                    for &id in chunk.iter().filter(|id| !returned.contains(id)) {
+                        db.cache_put(&key(id), NOT_LISTED)?;
+                    }
+                }
+                Err(e) => {
+                    first_err.get_or_insert(e);
+                }
+            }
+            done += chunk.len() as u32;
+            on_progress(done, total);
+        }
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
+    async fn fetch_batch(&self, ids: &[u32], cc: &str, lang: &str) -> AppResult<Vec<AppDetails>> {
+        let input = serde_json::json!({
+            "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+            "context": { "language": lang, "country_code": cc.to_uppercase() },
+            "data_request": { "include_basic_info": true },
+        });
+        self.store_limit.wait().await;
+        let items = parse_store_items(
+            &self
+                .get_query(
+                    "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+                    &[("input_json", input.to_string())],
+                )
+                .await?,
+        )?;
+        let appids = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        self.store_limit.wait().await;
+        let prices = parse_prices(
+            &self
+                .get_query(
+                    "https://store.steampowered.com/api/appdetails",
+                    &[
+                        ("appids", appids),
+                        ("cc", cc.to_string()),
+                        ("filters", "price_overview".to_string()),
+                    ],
+                )
+                .await?,
+        )?;
+        Ok(merge_items(items, &prices))
+    }
+
+    async fn get_query(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
+        let r = self
+            .http
+            .get(url)
+            .query(query)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(r.text().await?)
+    }
 }
 
 #[cfg(test)]
@@ -268,6 +469,137 @@ mod tests {
                 .is_none()
         );
     }
+    const ITEMS: &str = r#"{"response":{"store_items":[
+        {"appid":620,"success":1,"name":"Portal 2","type":0,"best_purchase_option":{"final_price_in_cents":"679","original_price_in_cents":"3399","discount_pct":80}},
+        {"appid":378648,"success":1,"name":"Blood and Wine","type":4},
+        {"appid":652960,"success":1,"name":"Deluxe Upgrade","type":4,"best_purchase_option":{"bundleid":4418,"purchase_option_name":"Deluxe Edition","final_price_in_cents":"6530","price_before_bundle_discount":"7098"}},
+        {"appid":2956320,"success":1,"name":"Toolkit","type":4,"is_free":true},
+        {"appid":1229370,"success":1,"name":"Soundtrack","type":11},
+        {"appid":1697640,"success":1,"name":"Standard Edition","type":14},
+        {"appid":999999,"success":2}
+    ]}}"#;
+    const PRICES: &str = r#"{"620":{"success":true,"data":{"price_overview":{"currency":"BRL","initial":3399,"final":679,"discount_percent":80}}},"378648":{"success":true,"data":[]},"652960":{"success":true,"data":[]}}"#;
+
+    #[test]
+    fn store_items_parse_kinds_free_and_skip_failures() {
+        let items = parse_store_items(ITEMS).unwrap();
+        let kinds: Vec<(u32, &str)> = items.iter().map(|i| (i.appid, i.kind.as_str())).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (620, "game"),
+                (378648, "dlc"),
+                (652960, "dlc"),
+                (2956320, "dlc"),
+                (1229370, "music"),
+                (1697640, "other")
+            ]
+        );
+        assert!(items[3].is_free);
+        assert!(!items[0].is_free);
+    }
+
+    #[test]
+    fn prices_skip_apps_without_price() {
+        let p = parse_prices(PRICES).unwrap();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[&620].final_, 679);
+        assert_eq!(p[&620].currency, "BRL");
+    }
+
+    #[test]
+    fn merge_uses_price_overview_only_never_a_bundle_price() {
+        let out = merge_items(
+            parse_store_items(ITEMS).unwrap(),
+            &parse_prices(PRICES).unwrap(),
+        );
+        let by: HashMap<u32, &AppDetails> = out.iter().map(|d| (d.appid, d)).collect();
+        assert_eq!(by[&620].price.as_ref().unwrap().final_, 679);
+        assert_eq!(by[&620].name, "Portal 2");
+        assert!(by[&378648].price.is_none());
+        // 652960's best purchase option is a bundle (R$65,30): not the DLC's price.
+        assert!(by[&652960].price.is_none());
+    }
+
+    #[test]
+    fn items_without_price_overview_stay_unpriced() {
+        let out = merge_items(parse_store_items(ITEMS).unwrap(), &HashMap::new());
+        assert!(out.iter().all(|d| d.price.is_none()));
+    }
+
+    #[test]
+    fn details_round_trip_through_cache_json() {
+        let d = merge_items(
+            parse_store_items(ITEMS).unwrap(),
+            &parse_prices(PRICES).unwrap(),
+        )
+        .remove(0);
+        let back: AppDetails = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+    }
+
+    #[tokio::test]
+    async fn items_details_reads_cache_and_not_listed_marks_without_network() {
+        let db = Db::open_in_memory().unwrap();
+        let d = merge_items(
+            parse_store_items(ITEMS).unwrap(),
+            &parse_prices(PRICES).unwrap(),
+        )
+        .remove(0);
+        db.cache_put("item:620:br:brazilian", &serde_json::to_string(&d).unwrap())
+            .unwrap();
+        db.cache_put("item:999999:br:brazilian", NOT_LISTED)
+            .unwrap();
+        let mut seen = Vec::new();
+        let out = Steam::new()
+            .items_details(&db, &[620, 999999, 620], "br", "brazilian", 3600, |a, b| {
+                seen.push((a, b))
+            })
+            .await
+            .unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[&620], d);
+        assert_eq!(seen, vec![(2, 2)]);
+    }
+
+    #[tokio::test]
+    async fn items_details_with_no_ids_reports_no_progress() {
+        let db = Db::open_in_memory().unwrap();
+        let mut calls = 0;
+        let out = Steam::new()
+            .items_details(&db, &[], "br", "brazilian", 3600, |_, _| calls += 1)
+            .await
+            .unwrap();
+        assert!(out.is_empty());
+        assert_eq!(calls, 0);
+    }
+
+    /// Live check against the real Store (public app ids only). Run with `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_batch_matches_store() {
+        let db = Db::open_in_memory().unwrap();
+        // Portal 2 (game, priced), Blood and Wine (DLC, no standalone price in BR),
+        // a bundle-only Deluxe Upgrade, a soundtrack, and an id that does not exist.
+        let ids = [620, 378648, 652960, 1229370, 4_000_000_000];
+        let out = Steam::new()
+            .items_details(&db, &ids, "br", "brazilian", 3600, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out[&620].kind, "game");
+        assert_eq!(out[&620].price.as_ref().unwrap().currency, "BRL");
+        assert_eq!(out[&378648].kind, "dlc");
+        assert!(out[&652960].price.is_none());
+        assert_eq!(out[&1229370].kind, "music");
+        assert!(!out.contains_key(&4_000_000_000));
+        assert_eq!(
+            db.cache_get("item:4000000000:br:brazilian", 3600)
+                .unwrap()
+                .as_deref(),
+            Some(NOT_LISTED)
+        );
+    }
+
     #[test]
     fn empty_wishlist_has_no_items_field() {
         assert!(parse_wishlist(r#"{"response":{}}"#).unwrap().is_empty());

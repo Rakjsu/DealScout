@@ -7,9 +7,9 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Ordem | Nº | O quê | Por que primeiro |
 |---|---|---|---|
-| 1º | **1** | Busca de nome e preço em lote | É o maior problema que você sentiu: a lista de desejos demora uns 17 min e o scan uns 76 min. Resolve também o 2 e o 3. |
-| 2º | **13** | Esconder a saída da DLL (SteamID no terminal) | Correção de uma linha, e é privacidade. Tem que estar feita antes de o repositório virar público. |
-| 3º | **10** | Progresso que não some ao trocar de aba | Correção pequena para um defeito que você viu no primeiro uso. |
+| ✅ | **1** | Busca de nome e preço em lote | É o maior problema que você sentiu: a lista de desejos demora uns 17 min e o scan uns 76 min. Resolve também o 2 e o 3. |
+| ✅ | **13** | Esconder a saída da DLL (SteamID no terminal) | Correção de uma linha, e é privacidade. Tem que estar feita antes de o repositório virar público. |
+| ✅ | **10** | Progresso que não some ao trocar de aba | Correção pequena para um defeito que você viu no primeiro uso. |
 | 4º | **15, 16, 17** | Agrupar por jogo, filtros e ordenar por desconto | Hoje a lista tem 2.443 itens, 61% deles de 4 jogos. Sem isso ela não serve para caçar promoção. |
 | 5º | **6, 7, 8** | Tirar duplicatas e o que não é DLC, marcar passes já cobertos | Tira itens errados da lista. São mudanças pequenas. |
 | 6º | **4, 5** | Cache enxuto e cache longo para o que não muda | Scans seguintes ficam rápidos e o banco cai de 23 MB para uns 2 MB. |
@@ -23,9 +23,9 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 1 | ⬜ | Busca nome e preço de vários jogos por chamada (`IStoreBrowseService/GetItems`, ou `appdetails` com `filters=price_overview` e vários appids), em vez de um jogo a cada 1,5 s. A lista aparece na hora e os preços vão sendo preenchidos. | Lista de desejos de uns 17 min para segundos, e a fase de preços do scan bem mais rápida. |
+| 1 | ✅ | Busca nome e preço de vários jogos por chamada (`IStoreBrowseService/GetItems`, ou `appdetails` com `filters=price_overview` e vários appids), em vez de um jogo a cada 1,5 s. A lista aparece na hora e os preços vão sendo preenchidos. | Lista de desejos de uns 17 min para segundos, e a fase de preços do scan bem mais rápida. |
 | 2 | ⬜ | Barra de progresso no carregamento da lista de desejos. | Você vê que está carregando, em vez de achar que "não pegou nada". |
-| 3 | ⬜ | Se a lista de desejos e o scan rodarem juntos, mostrar "na fila atrás do scan" (com o 1 feito, a disputa quase some). | Explica a espera em vez de parecer travado. |
+| 3 | ✅ | Se a lista de desejos e o scan rodarem juntos, mostrar "na fila atrás do scan" (com o 1 feito, a disputa quase some). | Explica a espera em vez de parecer travado. |
 | 4 | ⬜ | Guarda no cache só os campos que o app usa (nome, tipo, preço, DLCs, jogo-base) e roda `VACUUM`. | Banco de uns 20 MB para uns 1,7 MB. Leitura do cache mais rápida. |
 | 5 | ⬜ | Nome, tipo e jogo-base ficam em cache por 30 dias ou mais. Só o preço é atualizado todo dia, em lote. | Os scans depois do primeiro deixam de refazer as 2.443 DLCs (uns 61 min) só para atualizar preço. |
 
@@ -37,7 +37,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | 7 | ⬜ | Tira da lista os itens `type=game`, que não são DLC (uma segunda listagem do Dying Light, o pacote 4K do FFXV), ou leva para um grupo "apps extras". | Menos itens falsos. |
 | 8 | ⬜ | Marca como "provavelmente coberto" os Season Pass, Upgrade, Deluxe e "Digital Content" de jogos em que você já tem outras DLCs. Não esconde automaticamente, e tem botão "marcar como meu". | Some o falso "faltando", como o Season Pass do Far Cry 4 quando você já tem as 4 DLCs dele. |
 | 9 | ⬜ | Quando a loja BR falha para um jogo (`success:false`), tenta de novo com `cc=us` só para pegar a lista de DLCs, e não guarda a falha por 7 dias. | Recupera DLCs perdidas: 90 do Naruto to Boruto e 1 do FM26. |
-| 10 | ⬜ | O app guarda o último progresso do scan, e a tela pede esse valor ao voltar para a aba. | O progresso não some ao trocar de aba. |
+| 10 | ✅ | O app guarda o último progresso do scan, e a tela pede esse valor ao voltar para a aba. | O progresso não some ao trocar de aba. |
 | 11 | ⬜ | Conta os itens que deram erro (429, timeout), mostra "N itens não puderam ser checados" com botão de tentar de novo, e repete com espera. | Para de perder itens sem avisar. |
 | 12 | ⬜ | Junta à lista de DLCs da API a página `store.steampowered.com/dlc/<appid>/`, validando cada item pelo jogo-base. | Acha as DLCs que a API omite em jogos grandes (21 só no Monster Hunter: World). |
 
@@ -45,7 +45,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 13 | ⬜ | Descarta o stderr do processo de conferência de DLCs (`.stderr(Stdio::null())`). | O SteamID que a DLL da Steam escreve não aparece no terminal nem em logs. |
+| 13 | ✅ | Descarta o stderr do processo de conferência de DLCs (`.stderr(Stdio::null())`). | O SteamID que a DLL da Steam escreve não aparece no terminal nem em logs. |
 | 14 | ⬜ | Define a CSP (política de segurança de conteúdo; hoje `csp: null`) antes de mostrar imagens da loja. | Fecha brecha para conteúdo externo malicioso na janela do app. |
 
 ## D. Usabilidade (tela)
@@ -91,6 +91,14 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | 36 | ⬜ | Mostrar "em breve" (precisa buscar o `release_date`, que hoje não vem). | Você sabe de DLCs que vão sair. |
 
 ---
+
+## ✅ Feito em 19/12/2026 (itens 1, 3, 10, 13)
+- **1:** lista de desejos e preços das DLCs em lotes de 100 (`IStoreBrowseService/GetItems` + `appdetails` com `filters=price_overview`). Teste ao vivo: 5 itens em 1,8 s. O preço vem **só** do preço avulso da loja; o "melhor preço" do GetItems pode ser um bundle (ex.: R$ 65,30 da Deluxe Edition no lugar da DLC) e não é usado. Itens fora da loja ficam marcados no cache.
+- **3:** com o lote, a disputa entre lista e scan virou poucos segundos.
+- **10:** o progresso fica guardado no app e volta na hora ao trocar de aba; não vaza de um scan para o outro.
+- **13:** a saída de erro do processo de conferência é descartada, e o SteamID não aparece mais no terminal.
+- Parte do **11**: um lote que falha é tentado de novo depois de 5 s e, se falhar outra vez, o app mostra erro em vez de uma lista incompleta. Falta a mensagem "N itens não puderam ser checados".
+- Novo detalhe: o tipo dos itens agora vem do GetItems (game, dlc, music, demo; o resto vira "other") e a imagem de capa não vem mais. Nenhuma tela usa esses campos hoje. Se precisar de imagem: `https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`.
 
 ## ✅ Já conferido
 - Scan de DLCs com o Steam aberto: terminou sem erro. A posse está certa: das DLCs instaladas, as que também estão na lista aparecem como suas, e nenhuma está como faltando.

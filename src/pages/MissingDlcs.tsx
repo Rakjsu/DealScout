@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
-import { api, errorText, type MissingDlc } from "../lib/api";
+import { api, errorText, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { steamLanguage, useI18n } from "../i18n";
 
@@ -9,7 +9,7 @@ export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [progress, setProgress] = useState<{ phase: string; done: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
 
   // The backend owns the outcome: load the last stored result (also after a remount).
@@ -22,9 +22,14 @@ export default function MissingDlcs() {
   }
 
   useEffect(() => {
-    const unProgress = listen<{ phase: string; done: number; total: number }>("scan-progress", (e) => setProgress(e.payload));
+    const unProgress = listen<ScanProgress>("scan-progress", (e) => setProgress(e.payload));
     const unDone = listen("scan-done", () => { loadLast(); });
-    api.isScanning().then((r) => { if (r) setScanning(true); else loadLast(); }).catch(() => {});
+    api.isScanning().then((r) => {
+      if (!r) { loadLast(); return; }
+      setScanning(true);
+      // Show the scan's last progress right away; a newer event that already arrived wins.
+      api.scanProgress().then((p) => { if (p) setProgress((cur) => cur ?? p); }).catch(() => {});
+    }).catch(() => {});
     return () => { unProgress.then((f) => f()); unDone.then((f) => f()); };
   }, []);
 
