@@ -3,7 +3,11 @@ mod db;
 #[allow(dead_code)]
 mod error;
 #[allow(dead_code)]
+mod ratelimit;
+#[allow(dead_code)]
 mod secrets;
+#[allow(dead_code)]
+mod sources;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
