@@ -2,6 +2,7 @@
 mod db;
 #[allow(dead_code)]
 mod error;
+pub mod ownership;
 #[allow(dead_code)]
 mod ratelimit;
 #[allow(dead_code)]
