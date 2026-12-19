@@ -1,7 +1,15 @@
-# Tauri + React + Typescript
+# DealScout
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Desktop app (Tauri 2 + React) that compares game and DLC prices across stores.
 
-## Recommended IDE Setup
+## Development
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+```
+npm install
+npm run tauri dev
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## Third-party
+
+`steam_api64.dll` is Valve's Steamworks redistributable, distributed under the Steamworks SDK license. It is used only to check DLC ownership in a short-lived child process.
