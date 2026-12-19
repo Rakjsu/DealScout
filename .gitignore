@@ -5,3 +5,4 @@ src-tauri/target/
 .env.*
 *.db
 *.sqlite
+.superpowers/
