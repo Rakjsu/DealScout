@@ -1,0 +1,25 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { TranslationKey } from "../i18n/en";
+
+export type Price = { currency: string; initial: number; final: number; discountPercent: number };
+export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null };
+export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails };
+export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean };
+export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other"; message: string };
+
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
+  saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
+  getWishlist: (lang: string) => invoke<AppDetails[]>("get_wishlist", { lang }),
+  scanMissingDlcs: (lang: string) => invoke<MissingDlc[]>("scan_missing_dlcs", { lang }),
+};
+export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;
+
+/** Maps a backend error to a translated message. Never includes secrets (the key is never sent back). */
+export function errorText(e: unknown, t: (k: TranslationKey, p?: Record<string, string | number>) => string): string {
+  const err = e as Partial<AppError> | null;
+  if (err?.kind === "missingKey") return t("error.missingKey");
+  if (err?.kind === "steamNotRunning") return t("dlc.needSteam");
+  return t("error.generic", { message: err?.message ?? String(e) });
+}

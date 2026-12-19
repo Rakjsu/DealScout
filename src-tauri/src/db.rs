@@ -15,6 +15,7 @@ impl Db {
     pub fn open(path: &Path) -> AppResult<Db> {
         Self::init(Connection::open(path)?)
     }
+    #[cfg(test)]
     pub fn open_in_memory() -> AppResult<Db> {
         Self::init(Connection::open_in_memory()?)
     }

@@ -1,0 +1,19 @@
+import type { AppDetails } from "./api";
+import { formatPrice } from "./format";
+import { useI18n } from "../i18n";
+
+export function priceText(d: AppDetails, t: ReturnType<typeof useI18n>["t"], lang: string): string {
+  if (d.isFree) return t("price.free");
+  if (!d.price) return t("price.unavailable");
+  return formatPrice(d.price.final, d.price.currency, lang);
+}
+
+export function PriceCells({ d }: { d: AppDetails }) {
+  const { t, lang } = useI18n();
+  return (
+    <>
+      <td>{priceText(d, t, lang)}</td>
+      <td>{d.price && d.price.discountPercent > 0 ? `-${d.price.discountPercent}%` : ""}</td>
+    </>
+  );
+}

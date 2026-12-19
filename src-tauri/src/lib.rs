@@ -1,26 +1,31 @@
-#[allow(dead_code)]
+mod commands;
 mod db;
-#[allow(dead_code)]
 mod error;
 pub mod ownership;
-#[allow(dead_code)]
 mod ratelimit;
-#[allow(dead_code)]
+mod scan;
 mod secrets;
-#[allow(dead_code)]
 mod sources;
-
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .setup(|app| {
+            use tauri::Manager;
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            app.manage(db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?);
+            app.manage(sources::steam::Steam::new());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::save_settings,
+            commands::save_steam_key,
+            commands::get_wishlist,
+            commands::scan_missing_dlcs
+        ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("error while running DealScout");
 }

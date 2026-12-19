@@ -1,51 +1,38 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useEffect, useState } from "react";
+import { api } from "./lib/api";
+import { useI18n } from "./i18n";
+import Wishlist from "./pages/Wishlist";
+import MissingDlcs from "./pages/MissingDlcs";
+import Settings from "./pages/Settings";
+import "./styles.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+type Tab = "wishlist" | "missingDlcs" | "settings";
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+export default function App() {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<Tab>("wishlist");
+
+  useEffect(() => {
+    // First run: no SteamID yet, so send the user to Settings.
+    api.getSettings().then((s) => { if (!s.steamId) setTab("settings"); }).catch(() => {});
+  }, []);
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "wishlist", label: t("tab.wishlist") },
+    { id: "missingDlcs", label: t("tab.missingDlcs") },
+    { id: "settings", label: t("tab.settings") },
+  ];
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+    <main className="app">
+      <nav>
+        {tabs.map((x) => (
+          <button key={x.id} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>{x.label}</button>
+        ))}
+      </nav>
+      {tab === "wishlist" && <Wishlist />}
+      {tab === "missingDlcs" && <MissingDlcs />}
+      {tab === "settings" && <Settings />}
     </main>
   );
 }
-
-export default App;
