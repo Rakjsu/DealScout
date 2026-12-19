@@ -9,8 +9,10 @@ Atualizado em 19/12/2026, ao fim da fase 1 (branch `feat/fase-1-steam`).
 - [ ] **R2 — Progresso some ao trocar de aba.** Saindo de "DLCs que faltam" e voltando, o progresso só reaparece no próximo evento. Correção: o backend guarda o último progresso e a página pede ao montar (ou o listener sobe para o `App`).
 - [ ] **R3 — Lista de desejos e scan disputam o mesmo limitador** da Store API. Com a busca em lote quase some; se não, mostrar "na fila atrás do scan".
 
+- [ ] **R4 — SteamID aparece no terminal.** A `steam_api64.dll` do processo `--owncheck` escreve no stderr (`Caching Steam ID: <id>`), e o filho herda o stderr do app, então a linha aparece no terminal do `tauri dev` (e iria para qualquer log que capture a saída). Correção: `.stderr(Stdio::null())` no `Command` do filho. O teste também confirmou que o marcador `DEALSCOUT_OWNED:` era necessário: a DLL realmente escreve essas linhas extras.
+
 ### Ainda a conferir
-- [ ] 1. Scan de DLCs com o Steam aberto: conferir que o marcador `DEALSCOUT_OWNED:` funciona com a DLL real (só testado em unidade).
+- [x] 1. Scan de DLCs com o Steam aberto: terminou sem erro no primeiro teste (falta conferir se a lista bate com a realidade).
 - [ ] 2. `npm run tauri build` + instalar: `steam_api64.dll` ao lado do exe e o processo `--owncheck` rodando no build de release sem piscar console.
 - [ ] 3. Clicar "Abrir na Steam" uma vez (permissão do opener).
 - [ ] 4. Medir o primeiro scan numa biblioteca grande (1,5 s por jogo).
