@@ -10,10 +10,10 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | ✅ | **1** | Busca de nome e preço em lote | É o maior problema que você sentiu: a lista de desejos demora uns 17 min e o scan uns 76 min. Resolve também o 2 e o 3. |
 | ✅ | **13** | Esconder a saída da DLL (SteamID no terminal) | Correção de uma linha, e é privacidade. Tem que estar feita antes de o repositório virar público. |
 | ✅ | **10** | Progresso que não some ao trocar de aba | Correção pequena para um defeito que você viu no primeiro uso. |
-| 4º | **15, 16, 17** | Agrupar por jogo, filtros e ordenar por desconto | Hoje a lista tem 2.443 itens, 61% deles de 4 jogos. Sem isso ela não serve para caçar promoção. |
-| 5º | **6, 7, 8** | Tirar duplicatas e o que não é DLC, marcar passes já cobertos | Tira itens errados da lista. São mudanças pequenas. |
-| 6º | **4, 5** | Cache enxuto e cache longo para o que não muda | Scans seguintes ficam rápidos e o banco cai de 23 MB para uns 2 MB. |
-| 7º | **9, 11** | Jogos/DLCs que falham passam a ser avisados e tentados de novo | Para de perder DLCs sem avisar, como as 90 do Naruto. |
+| ✅ | **15, 16, 17** | Agrupar por jogo, filtros e ordenar por desconto | Hoje a lista tem 2.443 itens, 61% deles de 4 jogos. Sem isso ela não serve para caçar promoção. |
+| ✅ | **6, 7, 8** | Tirar duplicatas e o que não é DLC, marcar passes já cobertos | Tira itens errados da lista. São mudanças pequenas. |
+| ✅ | **4, 5** | Cache enxuto e cache longo para o que não muda | Scans seguintes ficam rápidos e o banco cai de 23 MB para uns 2 MB. |
+| ✅ | **9, 11** | Jogos/DLCs que falham passam a ser avisados e tentados de novo | Para de perder DLCs sem avisar, como as 90 do Naruto. |
 | Depois | **27** | Visual de verdade | Com a lista útil, vale caprichar na cara do app. |
 | Depois | **28** | Fase 2: comparar preços em outras lojas (IsThereAnyDeal e GG.deals) | É o objetivo principal do app, mas rende mais com a base acima pronta. |
 
