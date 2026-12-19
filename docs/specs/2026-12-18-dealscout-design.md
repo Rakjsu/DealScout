@@ -10,7 +10,8 @@ separately marked, key resellers — including discount %, historical low and co
 
 ## Constraints
 
-- **Public repository.** No personal data anywhere in code, fixtures, docs or commit history:
+- **Private repository until there is a working prototype, then public.** Written as public
+  from day one, so the switch needs no history rewrite: no personal data anywhere in code, fixtures, docs or commit history:
   no names, emails, local paths, SteamIDs, API keys. Test fixtures use made-up IDs.
   Commits use a GitHub noreply address.
 - **Multi-language UI.** English default, Portuguese (Brazil) included; adding a language is
