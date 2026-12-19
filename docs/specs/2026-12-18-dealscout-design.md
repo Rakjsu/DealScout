@@ -31,6 +31,7 @@ Vitest (frontend) · `cargo test` (backend).
 | Steam Web API `IPlayerService/GetOwnedGames` | owned games | user's Steam Web API key + SteamID64 |
 | Steam `IWishlistService/GetWishlist` | wishlist | SteamID64 (public wishlist) or key |
 | Steam Store `appdetails` | DLC list per game, Steam price for region | none; ~200 req / 5 min per IP |
+| Steamworks `ISteamApps::BIsSubscribedApp` (local, Steam client running) | which DLCs the user owns — no public Web API reports owned DLC | none; runs as AppID 480 in a short-lived child process |
 | IsThereAnyDeal API | price per official store, discount %, historical low, voucher flag | free API key |
 | GG.deals Prices API | lowest keyshop price + lowest official price per region | free API key; attribution link required |
 
