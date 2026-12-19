@@ -11,6 +11,24 @@ Atualizado em 19/12/2026, ao fim da fase 1 (branch `feat/fase-1-steam`).
 
 - [ ] **R4 — SteamID aparece no terminal.** A `steam_api64.dll` do processo `--owncheck` escreve no stderr (`Caching Steam ID: <id>`), e o filho herda o stderr do app, então a linha aparece no terminal do `tauri dev` (e iria para qualquer log que capture a saída). Correção: `.stderr(Stdio::null())` no `Command` do filho. O teste também confirmou que o marcador `DEALSCOUT_OWNED:` era necessário: a DLL realmente escreve essas linhas extras.
 
+### Auditoria automática da lista de DLCs (19/12/2026)
+Lista reconstruída com a mesma lógica do app: 611 jogos, 4.462 DLCs, 2.021 possuídas, 2.443 faltando. Quatro verificadores, cada achado conferido por um verificador cético.
+
+**Correto:** nenhum falso positivo de posse. As 18 DLCs instaladas que também estão na lista aparecem como possuídas, e nenhuma das 43 DLCs instaladas está como faltando (conferido nos `appmanifest_*.acf` da Steam). Lacunas reais confirmadas, por exemplo: Expansion Pass do KCD2, Lost Colony do ARK, Expansion Pass 3 do HOI4.
+
+- [ ] **A1 — "Passes" e upgrades de edição aparecem como faltando** quando o conteúdo já é seu. Exemplos: Season Pass do Far Cry 4 (você tem as 4 DLCs que ele vende); upgrades "Deluxe"/"Digital Content" sem preço (God of War Ragnarök, LEGO Horizon, Back 4 Blood). Correção: marcar como "provavelmente coberto" (nome com Pass/Upgrade/Deluxe/Digital Content e jogo com outras DLCs possuídas), sem esconder automaticamente; botão "marcar como meu".
+- [ ] **A2 — 2 itens que não são DLC** (`type: game`: uma segunda listagem do Dying Light e o pacote 4K do FFXV). Correção: excluir `type=game` ou levar para um grupo "apps extras".
+- [ ] **A3 — Duplicatas:** a mesma DLC listada duas vezes no mesmo jogo (7 Days to Die) ou em dois jogos (Life is Strange Remastered). Correção: deduplicar por jogo antes da checagem e por DLC na lista e em qualquer soma de preço.
+- [ ] **A4 — Ruído domina a lista:** 4 catálogos somam 61% dos itens (Rocksmith 749, Monster Hunter 595 em 3 jogos, Train Sim World 6 155), 163 trilhas sonoras (`type=music`), 62 itens sem preço e não gratuitos. Correção: agrupar por jogo (recolhido se tiver mais de 20 itens, com "N faltando / total em R$ / maior desconto"); trilhas sonoras com toggle; seção "sem preço na loja"; gratuitos (20) com badge próprio; ordenar por desconto e economia; filtros "em promoção", "≥ 50%" e faixa de preço; "ocultar jogo".
+- [ ] **A5 — O scan perde DLCs (falsos negativos):**
+  - 6 jogos têm `success:false` na loja BR e ficam fora sem aviso. Dois têm DLC: Naruto to Boruto (90) e FM26 (1). Correção: tentar de novo com `cc=us` só para a lista de DLCs e não guardar falha por 7 dias.
+  - O array `dlc` do appdetails é incompleto em jogos grandes: no Monster Hunter: World faltam 21 ids, e da Witcher 3 só vieram 4 de pelo menos 18. Correção: unir com a página `store.steampowered.com/dlc/<appid>/` e validar por `fullgame.appid`.
+  - Jogos de Compartilhamento Familiar não são varridos (documentar a limitação).
+- [ ] **A6 — Falhas silenciosas:** `if let Ok(Some(d))` descarta erros (429, timeout) sem contar. Correção: devolver "N itens não puderam ser checados" com botão de tentar de novo e retry com espera.
+- [ ] **A7 — Cache inchado:** os appdetails ocupam cerca de 20 MB, e 92% são texto que o app não usa (descrições, requisitos). Correção: guardar só os campos usados, no mesmo formato (cerca de 1,7 MB), e rodar VACUUM.
+- [ ] **A8 — Scan frio de 76 min, e preços refeitos a cada 24 h:** cerca de 3.052 chamadas a 1,5 s. Correção: nome, tipo e jogo-base em cache por 30 dias ou mais; só o preço é atualizado diariamente, em lote (`filters=price_overview` com vários appids; conferir antes).
+- [ ] **A9 — `release_date` não vem com `filters=basic`**, então "em breve" não é detectável. Correção: incluir o campo, se for mostrar lançamentos.
+
 ### Ainda a conferir
 - [x] 1. Scan de DLCs com o Steam aberto: terminou sem erro no primeiro teste (falta conferir se a lista bate com a realidade).
 - [ ] 2. `npm run tauri build` + instalar: `steam_api64.dll` ao lado do exe e o processo `--owncheck` rodando no build de release sem piscar console.
