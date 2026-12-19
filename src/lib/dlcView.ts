@@ -13,8 +13,20 @@ export type Filters = {
   minDiscount: number;
   /** Only items with a final price up to this many cents (0 = no limit). Free items always pass. */
   maxPrice: number;
+  /** Show games/demos/other apps that a game lists among its DLCs (not real DLCs). */
+  showApps: boolean;
+  /** Show season passes/upgrades already covered by DLCs you own. */
+  showCovered: boolean;
 };
-export const DEFAULT_FILTERS: Filters = { showMusic: false, showNoPrice: false, minDiscount: 0, maxPrice: 0 };
+export const DEFAULT_FILTERS: Filters = {
+  showMusic: false, showNoPrice: false, minDiscount: 0, maxPrice: 0, showApps: false, showCovered: false,
+};
+
+/** A game, demo or other app listed among a game's DLCs: not a DLC you can add to the game. */
+export function isExtraApp(d: AppDetails): boolean {
+  // Only kinds known not to be DLC: an unknown or missing kind stays visible.
+  return d.kind === "game" || d.kind === "demo" || d.kind === "edition";
+}
 
 /** Groups with more items than this start collapsed. */
 export const COLLAPSE_OVER = 20;
@@ -32,6 +44,7 @@ export function isNoPrice(d: AppDetails): boolean {
 /** True when the item passes the filters. */
 export function passes(d: AppDetails, f: Filters): boolean {
   if (!f.showMusic && d.kind === "music") return false;
+  if (!f.showApps && isExtraApp(d)) return false;
   if (!f.showNoPrice && isNoPrice(d)) return false;
   if (f.minDiscount > 0 && discountOf(d) < f.minDiscount) return false;
   if (f.maxPrice > 0 && !d.isFree && (!d.price || d.price.final > f.maxPrice)) return false;
@@ -69,6 +82,8 @@ export function sortItems<T extends AppDetails>(items: T[], key: SortKey, locale
 export type GameGroup = {
   appid: number;
   name: string;
+  /** Owned DLCs covering each item that is an already-covered pass, by DLC appid. */
+  coveredBy: Map<number, string[]>;
   /** Items left after filters, deduplicated by DLC appid, sorted. */
   items: AppDetails[];
   /** Sum of final prices of the priced items (cents) and their currency. */
@@ -88,6 +103,8 @@ export type DlcView = {
   filteredOut: number;
   /** Items belonging to hidden games. */
   inHiddenGames: number;
+  /** Part of filteredOut: season passes hidden because DLCs you own seem to cover them. */
+  hiddenCovered: number;
   /** Hidden games that are present in this list (stale ids from older scans are not counted). */
   hiddenPresent: number;
   /** Visible item count. */
@@ -102,10 +119,11 @@ export function buildDlcView(
   hiddenGames: ReadonlySet<number>,
   locale: string,
 ): DlcView {
-  const byGame = new Map<number, { name: string; items: Map<number, AppDetails> }>();
+  const byGame = new Map<number, { name: string; items: Map<number, AppDetails>; covered: Map<number, string[]> }>();
   const sizes = new Map<number, number>();
   const hiddenSeen = new Set<number>();
   let filteredOut = 0;
+  let hiddenCovered = 0;
   let inHiddenGames = 0;
   const seen = new Set<string>();
   for (const m of list) {
@@ -115,23 +133,29 @@ export function buildDlcView(
     seen.add(k);
     if (hiddenGames.has(m.gameAppid)) { inHiddenGames++; hiddenSeen.add(m.gameAppid); continue; }
     sizes.set(m.gameAppid, (sizes.get(m.gameAppid) ?? 0) + 1);
+    const covered = m.coveredBy ?? [];
+    if (passes(m.dlc, f) && !f.showCovered && covered.length > 0) { filteredOut++; hiddenCovered++; continue; }
     if (!passes(m.dlc, f)) { filteredOut++; continue; }
-    const g = byGame.get(m.gameAppid) ?? { name: m.gameName, items: new Map() };
+    const g = byGame.get(m.gameAppid) ?? { name: m.gameName, items: new Map(), covered: new Map() };
     g.items.set(m.dlc.appid, m.dlc);
+    if (covered.length > 0) g.covered.set(m.dlc.appid, covered);
     byGame.set(m.gameAppid, g);
   }
   const groups: GameGroup[] = [...byGame.entries()].map(([appid, g]) => {
     const items = sortItems([...g.items.values()], sort, locale);
-    const priced = items.filter((d) => d.price && !d.isFree);
+    // Totals and sorting count only what you would buy: a shown covered pass is not.
+    const counted = items.filter((d) => !g.covered.has(d.appid));
+    const priced = counted.filter((d) => d.price && !d.isFree);
     return {
       appid,
       name: g.name,
+      coveredBy: g.covered,
       items,
       total: priced.reduce((s, d) => s + (d.price?.final ?? 0), 0),
       currency: priced[0]?.price?.currency ?? null,
-      bestDiscount: Math.max(0, ...items.map(discountOf)),
-      savings: items.reduce((s, d) => s + savingsOf(d), 0),
-      cheapest: Math.min(...items.map(priceKey)),
+      bestDiscount: Math.max(0, ...counted.map(discountOf)),
+      savings: counted.reduce((s, d) => s + savingsOf(d), 0),
+      cheapest: Math.min(...counted.map(priceKey)),
       size: sizes.get(appid) ?? items.length,
     };
   });
@@ -143,7 +167,7 @@ export function buildDlcView(
     price: (a, b) => (a.cheapest === b.cheapest ? 0 : a.cheapest < b.cheapest ? -1 : 1),
   };
   groups.sort((a, b) => groupCmp[sort](a, b) || a.name.localeCompare(b.name, locale));
-  return { groups, filteredOut, inHiddenGames, hiddenPresent: hiddenSeen.size, shown: groups.reduce((s, g) => s + g.items.length, 0) };
+  return { groups, filteredOut, hiddenCovered, inHiddenGames, hiddenPresent: hiddenSeen.size, shown: groups.reduce((s, g) => s + g.items.length, 0) };
 }
 
 /** Reads a JSON value from localStorage; any failure (missing, corrupt, storage blocked) gives the fallback. */

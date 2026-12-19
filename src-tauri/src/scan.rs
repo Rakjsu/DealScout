@@ -1,10 +1,12 @@
 use crate::{
+    coverage::{self, Sibling},
     db::Db,
     error::AppResult,
     ownership,
     sources::steam::{AppDetails, OwnedGame, Steam},
 };
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
@@ -16,6 +18,8 @@ pub struct MissingDlc {
     pub game_appid: u32,
     pub game_name: String,
     pub dlc: AppDetails,
+    /// Owned DLCs that make this season pass/upgrade redundant; empty when it is not covered.
+    pub covered_by: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -25,15 +29,98 @@ pub struct Progress {
     pub total: u32,
 }
 
+/// Unowned DLCs per game, each (game, dlc) pair once even when a game lists a DLC twice.
 pub fn missing(dlc_by_game: &[(OwnedGame, Vec<u32>)], owned: &[u32]) -> Vec<(OwnedGame, u32)> {
+    let owned: HashSet<u32> = owned.iter().copied().collect();
     dlc_by_game
         .iter()
         .flat_map(|(g, ids)| {
+            let mut seen = HashSet::new();
             ids.iter()
-                .filter(|id| !owned.contains(id))
+                .filter(|id| !owned.contains(id) && seen.insert(**id))
                 .map(move |&id| (g.clone(), id))
+                .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// A DLC listed by several owned games (e.g. a remaster and the original) is kept once: under
+/// its base game (`parent`) when that game is among them, otherwise under the first one.
+pub fn dedupe_across_games(
+    todo: Vec<(OwnedGame, u32)>,
+    parent: impl Fn(u32) -> Option<u32>,
+) -> Vec<(OwnedGame, u32)> {
+    let mut games_of: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (g, id) in &todo {
+        games_of.entry(*id).or_default().push(g.appid);
+    }
+    let keeper = |id: u32| -> u32 {
+        let games = &games_of[&id];
+        parent(id).filter(|p| games.contains(p)).unwrap_or(games[0])
+    };
+    todo.into_iter()
+        .filter(|(g, id)| keeper(*id) == g.appid)
+        .collect()
+}
+
+/// For each missing pass-like DLC, the owned DLCs that cover it (see `coverage::covered_by`).
+/// `en` holds English names/kinds of the game's DLCs and `descs` English descriptions.
+pub fn pass_coverage(
+    items: &[MissingDlc],
+    dlc_by_game: &[(OwnedGame, Vec<u32>)],
+    owned: &HashSet<u32>,
+    en: &HashMap<u32, AppDetails>,
+    descs: &HashMap<u32, String>,
+) -> HashMap<(u32, u32), Vec<String>> {
+    let lists: HashMap<u32, (&OwnedGame, &Vec<u32>)> = dlc_by_game
+        .iter()
+        .map(|(g, ids)| (g.appid, (g, ids)))
+        .collect();
+    let mut out = HashMap::new();
+    for m in items {
+        let Some(desc) = descs.get(&m.dlc.appid) else {
+            continue;
+        };
+        let Some((game, ids)) = lists.get(&m.game_appid) else {
+            continue;
+        };
+        let en_name = en
+            .get(&m.dlc.appid)
+            .map_or(m.dlc.name.as_str(), |d| d.name.as_str());
+        if !coverage::is_pass_like(en_name) && !coverage::is_pass_like(&m.dlc.name) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let siblings: Vec<Sibling> = ids
+            .iter()
+            .filter(|id| seen.insert(**id))
+            .filter_map(|id| {
+                let d = en.get(id)?;
+                Some(Sibling {
+                    appid: *id,
+                    name: d.name.clone(),
+                    kind: d.kind.clone(),
+                    owned: owned.contains(id),
+                    price: d.price.as_ref().map(|p| p.initial),
+                })
+            })
+            .collect();
+        // Siblings the store no longer lists are unknown: without all of them, no verdict.
+        if siblings.len() != seen.len() {
+            continue;
+        }
+        // Same currency as the siblings' prices (both fetched with the user's region).
+        let pass_price = en
+            .get(&m.dlc.appid)
+            .and_then(|d| d.price.as_ref())
+            .or(m.dlc.price.as_ref())
+            .map(|p| p.initial);
+        if let Some(by) = coverage::covered_by(m.dlc.appid, pass_price, desc, &game.name, &siblings)
+        {
+            out.insert((m.game_appid, m.dlc.appid), by);
+        }
+    }
+    out
 }
 
 /// Shared flag: true while a scan runs. Managed as Tauri state.
@@ -138,17 +225,89 @@ pub async fn run(
             })
         })
         .await?;
-    let out = todo
+    let todo = dedupe_across_games(todo, |id| details.get(&id).and_then(|d| d.parent));
+    let mut out = todo
         .into_iter()
         .filter_map(|(g, dlc_id)| {
             Some(MissingDlc {
                 game_appid: g.appid,
                 game_name: g.name,
                 dlc: details.get(&dlc_id)?.clone(),
+                covered_by: Vec::new(),
             })
         })
         .collect::<Vec<_>>();
+    // Best effort: a failure here only means no pass is marked as covered.
+    let owned: HashSet<u32> = owned.into_iter().collect();
+    match covered_passes(steam, db, cc, &out, &dlc_by_game, &owned, &on_progress).await {
+        Ok(cov) => {
+            for m in &mut out {
+                if let Some(by) = cov.get(&(m.game_appid, m.dlc.appid)) {
+                    m.covered_by = by.clone();
+                }
+            }
+        }
+        // Safe direction: nothing is hidden. Logged so a missing verdict is diagnosable.
+        Err(e) => eprintln!("pass coverage skipped: {e}"),
+    }
     Ok(out)
+}
+
+/// Games with more DLCs than this are skipped for pass coverage: no verdict is the safe default,
+/// and such games (song or route packs) rarely have a pass whose description lists its content.
+const MAX_SIBLINGS: usize = 150;
+
+/// Fetches what `pass_coverage` needs, only for games that have a missing pass-like DLC.
+/// Reports `passes` progress over the English sibling lookup and then the descriptions.
+async fn covered_passes(
+    steam: &Steam,
+    db: &Db,
+    cc: &str,
+    items: &[MissingDlc],
+    dlc_by_game: &[(OwnedGame, Vec<u32>)],
+    owned: &HashSet<u32>,
+    on_progress: &impl Fn(Progress),
+) -> AppResult<HashMap<(u32, u32), Vec<String>>> {
+    let small: HashSet<u32> = dlc_by_game
+        .iter()
+        .filter(|(_, ids)| ids.len() <= MAX_SIBLINGS)
+        .map(|(g, _)| g.appid)
+        .collect();
+    let candidates: Vec<&MissingDlc> = items
+        .iter()
+        .filter(|m| small.contains(&m.game_appid) && coverage::is_pass_like(&m.dlc.name))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let games: HashSet<u32> = candidates.iter().map(|m| m.game_appid).collect();
+    let mut siblings: Vec<u32> = dlc_by_game
+        .iter()
+        .filter(|(g, _)| games.contains(&g.appid))
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    siblings.sort_unstable();
+    siblings.dedup();
+    let mut ids: Vec<u32> = candidates.iter().map(|m| m.dlc.appid).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let total = (siblings.len() + ids.len()) as u32;
+    let report = |done: u32| {
+        on_progress(Progress {
+            phase: "passes",
+            done,
+            total,
+        })
+    };
+    report(0);
+    let en = steam
+        .items_details(db, &siblings, cc, "english", WEEK, |d, _| report(d))
+        .await?;
+    let base = siblings.len() as u32;
+    let descs = steam
+        .descriptions(db, &ids, |d, _| report(base + d))
+        .await?;
+    Ok(pass_coverage(items, dlc_by_game, owned, &en, &descs))
 }
 
 #[cfg(test)]
@@ -210,5 +369,119 @@ mod tests {
             r.iter().map(|(g, d)| (g.appid, *d)).collect::<Vec<_>>(),
             vec![(1, 10), (2, 20)]
         );
+    }
+
+    fn og(id: u32, n: &str) -> OwnedGame {
+        OwnedGame {
+            appid: id,
+            name: n.into(),
+        }
+    }
+    fn det(id: u32, name: &str, kind: &str) -> AppDetails {
+        AppDetails {
+            appid: id,
+            name: name.into(),
+            kind: kind.into(),
+            is_free: false,
+            dlc: vec![],
+            price: None,
+            header_image: None,
+            parent: None,
+        }
+    }
+
+    fn priced(mut d: AppDetails, initial: i64) -> AppDetails {
+        d.price = Some(crate::sources::steam::Price {
+            currency: "BRL".into(),
+            initial,
+            final_: initial,
+            discount_percent: 0,
+        });
+        d
+    }
+
+    #[test]
+    fn missing_lists_a_repeated_dlc_once_per_game() {
+        let r = missing(&[(og(1, "A"), vec![10, 10, 11])], &[]);
+        assert_eq!(r.iter().map(|(_, d)| *d).collect::<Vec<_>>(), vec![10, 11]);
+    }
+
+    #[test]
+    fn shared_dlc_stays_under_its_parent_game_or_the_first() {
+        let todo = vec![
+            (og(1, "Original"), 50),
+            (og(2, "Remaster"), 50),
+            (og(1, "Original"), 60),
+            (og(2, "Remaster"), 70),
+            (og(3, "C"), 70),
+        ];
+        let r = dedupe_across_games(todo, |id| (id == 50).then_some(2));
+        assert_eq!(
+            r.iter().map(|(g, d)| (g.appid, *d)).collect::<Vec<_>>(),
+            vec![(2, 50), (1, 60), (2, 70)]
+        );
+    }
+
+    #[test]
+    fn shared_dlc_with_parent_outside_the_list_keeps_the_first_game() {
+        let todo = vec![(og(1, "A"), 50), (og(2, "B"), 50)];
+        let r = dedupe_across_games(todo, |_| Some(99));
+        assert_eq!(
+            r.iter().map(|(g, d)| (g.appid, *d)).collect::<Vec<_>>(),
+            vec![(1, 50)]
+        );
+    }
+
+    type Fixture = (
+        Vec<MissingDlc>,
+        Vec<(OwnedGame, Vec<u32>)>,
+        HashMap<u32, AppDetails>,
+        HashMap<u32, String>,
+    );
+    fn pass_fixture() -> Fixture {
+        let game = og(1, "Far Cry 4");
+        let items = vec![MissingDlc {
+            game_appid: 1,
+            game_name: "Far Cry 4".into(),
+            dlc: priced(det(10, "Far Cry 4 Season Pass", "dlc"), 8999),
+            covered_by: vec![],
+        }];
+        let lists = vec![(game, vec![10, 11, 12, 13])];
+        let en: HashMap<u32, AppDetails> = [
+            priced(det(10, "Far Cry 4 Season Pass", "dlc"), 8999),
+            priced(det(11, "Far Cry 4 - Valley of the Yetis", "dlc"), 4499),
+            det(12, "Far Cry 4 - Overrun", "dlc"),
+            det(13, "Far Cry 4 Soundtrack", "music"),
+        ]
+        .into_iter()
+        .map(|d| (d.appid, d))
+        .collect();
+        let descs = HashMap::from([(10, "Includes Valley of the Yetis and Overrun.".to_string())]);
+        (items, lists, en, descs)
+    }
+
+    #[test]
+    fn pass_is_covered_when_its_named_dlcs_are_owned() {
+        let (items, lists, en, descs) = pass_fixture();
+        let owned = HashSet::from([11, 12]);
+        let cov = pass_coverage(&items, &lists, &owned, &en, &descs);
+        assert_eq!(cov[&(1, 10)].len(), 2);
+    }
+
+    #[test]
+    fn pass_is_not_covered_when_a_named_dlc_is_missing_or_a_sibling_is_unknown() {
+        let (items, lists, mut en, descs) = pass_fixture();
+        assert!(pass_coverage(&items, &lists, &HashSet::from([11]), &en, &descs).is_empty());
+        en.remove(&13); // store no longer lists the soundtrack: no verdict
+        assert!(pass_coverage(&items, &lists, &HashSet::from([11, 12]), &en, &descs).is_empty());
+    }
+
+    #[test]
+    fn non_pass_items_are_never_marked_covered() {
+        let (mut items, lists, en, descs) = pass_fixture();
+        items[0].dlc.name = "Far Cry 4 - Hurk".into();
+        let mut en = en;
+        en.get_mut(&10).unwrap().name = "Far Cry 4 - Hurk".into();
+        assert!(pass_coverage(&items, &lists, &HashSet::from([11, 12]), &en, &descs).is_empty());
     }
 }

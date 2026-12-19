@@ -33,9 +33,9 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 6 | 🟡 | Remove DLCs repetidas: a mesma DLC duas vezes no mesmo jogo (7 Days to Die) ou em dois jogos (Life is Strange Remastered). | Lista e soma de preços sem itens contados duas vezes. |
-| 7 | ⬜ | Tira da lista os itens `type=game`, que não são DLC (uma segunda listagem do Dying Light, o pacote 4K do FFXV), ou leva para um grupo "apps extras". | Menos itens falsos. |
-| 8 | ⬜ | Marca como "provavelmente coberto" os Season Pass, Upgrade, Deluxe e "Digital Content" de jogos em que você já tem outras DLCs. Não esconde automaticamente, e tem botão "marcar como meu". | Some o falso "faltando", como o Season Pass do Far Cry 4 quando você já tem as 4 DLCs dele. |
+| 6 | ✅ | Remove DLCs repetidas: a mesma DLC duas vezes no mesmo jogo (7 Days to Die) ou em dois jogos (Life is Strange Remastered). | Lista e soma de preços sem itens contados duas vezes. |
+| 7 | ✅ | Tira da lista os itens `type=game`, que não são DLC (uma segunda listagem do Dying Light, o pacote 4K do FFXV), ou leva para um grupo "apps extras". | Menos itens falsos. |
+| 8 | ✅ | Marca como "provavelmente coberto" os Season Pass, Upgrade, Deluxe e "Digital Content" de jogos em que você já tem outras DLCs. Não esconde automaticamente, e tem botão "marcar como meu". | Some o falso "faltando", como o Season Pass do Far Cry 4 quando você já tem as 4 DLCs dele. |
 | 9 | ⬜ | Quando a loja BR falha para um jogo (`success:false`), tenta de novo com `cc=us` só para pegar a lista de DLCs, e não guarda a falha por 7 dias. | Recupera DLCs perdidas: 90 do Naruto to Boruto e 1 do FM26. |
 | 10 | ✅ | O app guarda o último progresso do scan, e a tela pede esse valor ao voltar para a aba. | O progresso não some ao trocar de aba. |
 | 11 | ⬜ | Conta os itens que deram erro (429, timeout), mostra "N itens não puderam ser checados" com botão de tentar de novo, e repete com espera. | Para de perder itens sem avisar. |
@@ -89,10 +89,11 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | 34 | ⬜ | DLCs de jogos que saíram da loja, via Steamworks (`dlc_count` / `dlc_data_by_index`). | Cobre jogos removidos da Steam. |
 | 35 | ⬜ | Jogos de Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | Mostra DLCs de jogos que você usa emprestado. |
 | 36 | ⬜ | Mostrar "em breve" (precisa buscar o `release_date`, que hoje não vem). | Você sabe de DLCs que vão sair. |
+| 37 | ⬜ | Quando um Season Pass ou pacote cobre DLCs que você ainda não tem, mostrar o preço dele ao lado da soma dessas DLCs avulsas, com "economia de R$ X". | Fica claro quando o passe sai mais barato do que comprar uma a uma. |
 
 ---
 
-## ✅ Feito em 19/12/2026 (itens 1, 3, 10, 13, 15, 16, 17)
+## ✅ Feito em 19/12/2026 (itens 1, 3, 6, 7, 8, 10, 13, 15, 16, 17)
 - **1:** lista de desejos e preços das DLCs em lotes de 100 (`IStoreBrowseService/GetItems` + `appdetails` com `filters=price_overview`). Teste ao vivo: 5 itens em 1,8 s. Confirmado no app: a lista de desejos de 689 itens carregou rápido. O preço vem **só** do preço avulso da loja; o "melhor preço" do GetItems pode ser um bundle (ex.: R$ 65,30 da Deluxe Edition no lugar da DLC) e não é usado. Itens fora da loja ficam marcados no cache.
 - **3:** com o lote, a disputa entre lista e scan virou poucos segundos.
 - **10:** o progresso fica guardado no app e volta na hora ao trocar de aba; não vaza de um scan para o outro.
@@ -100,7 +101,9 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 - Parte do **11**: um lote que falha é tentado de novo depois de 5 s e, se falhar outra vez, o app mostra erro em vez de uma lista incompleta. Falta a mensagem "N itens não puderam ser checados".
 - Novo detalhe: o tipo dos itens agora vem do GetItems (game, dlc, music, demo; o resto vira "other") e a imagem de capa não vem mais. Nenhuma tela usa esses campos hoje. Se precisar de imagem: `https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`.
 - **15, 16, 17:** DLCs agrupadas por jogo ("N faltando · total · até -X%"); jogos com mais de 20 itens começam recolhidos; "Ocultar jogo" lembrado entre aberturas. Filtros: trilhas e sem preço ocultos por padrão, desconto (qualquer / em promoção / ≥ 50% / ≥ 75%) e preço máximo (aceita "0,50"). Ordenar por maior desconto, maior economia, menor preço ou nome — também na lista de desejos. Revisado por 3 revisores + céticos; 16 testes. Confirmado no app pelo dono.
-- **6 (parcial):** a mesma DLC repetida dentro de um jogo já aparece uma vez só; a DLC compartilhada por dois jogos continua nos dois.
+- **6:** DLC repetida aparece uma vez por jogo; DLC listada por dois jogos fica só no jogo-pai (`parent_appid` da loja).
+- **7:** jogos, demos e edições listados como DLC (tipos 0, 1 e 14 da loja) ficam ocultos por um filtro com caixa "mostrar"; tipo desconhecido continua visível.
+- **8 + pedido do dono (tirar passes já cobertos):** a Steam não diz o que vem num passe, então a regra é por evidência e conservadora — todas as outras DLCs do jogo são suas, a descrição (em inglês) cita ≥ 2 DLCs comuns pelo nome e o passe custa ≥ o preço cheio de cada uma. Passes "provavelmente cobertos" ficam ocultos com caixa "mostrar" e selo explicando. Nos seus dados: só o Far Cry 4 Season Pass sai. Limitação conhecida: upgrades mais baratos que o que citam (ex.: Dying Light Standard → Enhanced, R$ 23,99) continuam na lista; conteúdo exclusivo do passe que não é vendido à parte não é detectável. Revisado por 3 revisores + céticos e re-revisão; simulado nos dados reais (pegou 5 falsos positivos dos cupons do RE4, corrigidos).
 
 ## ✅ Já conferido
 - Scan de DLCs com o Steam aberto: terminou sem erro. A posse está certa: das DLCs instaladas, as que também estão na lista aparecem como suas, e nenhuma está como faltando.

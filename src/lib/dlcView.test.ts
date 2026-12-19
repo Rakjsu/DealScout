@@ -14,7 +14,7 @@ const sale80 = item(3, "Sale 80", { price: price(5000, 1000, 80) });
 const free = item(4, "Free pack", { isFree: true });
 const noPrice = item(5, "Bundle only");
 const music = item(6, "Soundtrack", { kind: "music", price: price(500, 500, 0) });
-const all: Filters = { showMusic: true, showNoPrice: true, minDiscount: 0, maxPrice: 0 };
+const all: Filters = { showMusic: true, showNoPrice: true, minDiscount: 0, maxPrice: 0, showApps: true, showCovered: true };
 
 describe("passes", () => {
   it("hides music and no-price items by default, keeps free ones", () => {
@@ -33,6 +33,43 @@ describe("passes", () => {
     expect(passes(item(9, "Pricey", { price: price(1001, 1001, 0) }), f)).toBe(false);
     expect(passes(free, f)).toBe(true);
     expect(passes(noPrice, f)).toBe(false);
+  });
+});
+
+describe("extra apps and covered passes", () => {
+  const app = item(20, "Standard Edition", { kind: "other", price: price(1000, 1000, 0) });
+  const game = item(21, "Game itself", { kind: "game", price: price(1000, 1000, 0) });
+  const pass = item(22, "Season Pass", { price: price(9000, 1800, 80) });
+  const list = [m(1, "G", paid), m(1, "G", app), m(1, "G", game), { ...m(1, "G", pass), coveredBy: ["Overrun", "Yetis"] }];
+
+  it("hides games, demos, editions and covered passes by default and counts them", () => {
+    const v = buildDlcView(list, DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(v.groups[0].items.map((d) => d.appid)).toEqual([1, 20]);
+    expect(v.filteredOut).toBe(2);
+    expect(v.hiddenCovered).toBe(1);
+    const ed = buildDlcView([m(1, "G", item(23, "Standard Edition", { kind: "edition", price: price(100, 100, 0) }))], DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(ed.shown).toBe(0);
+  });
+  it("keeps unknown kinds visible", () => {
+    const v = buildDlcView([m(1, "G", item(24, "Odd", { kind: "", price: price(100, 100, 0) }))], DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(v.shown).toBe(1);
+  });
+  it("leaves a shown covered pass out of the group's total, savings and best discount", () => {
+    const v = buildDlcView([m(1, "G", paid), { ...m(1, "G", pass), coveredBy: ["A", "B"] }], { ...DEFAULT_FILTERS, showCovered: true }, "name", new Set(), "en");
+    expect(v.groups[0].items).toHaveLength(2);
+    expect(v.groups[0].total).toBe(1000);
+    expect(v.groups[0].savings).toBe(0);
+    expect(v.groups[0].bestDiscount).toBe(0);
+  });
+  it("shows them when asked, with the owned DLCs that cover the pass", () => {
+    const v = buildDlcView(list, { ...DEFAULT_FILTERS, showApps: true, showCovered: true }, "name", new Set(), "en");
+    expect(v.groups[0].items).toHaveLength(4);
+    expect(v.groups[0].coveredBy.get(22)).toEqual(["Overrun", "Yetis"]);
+    expect(v.groups[0].coveredBy.has(1)).toBe(false);
+  });
+  it("treats a missing coveredBy (older scan) as not covered", () => {
+    const v = buildDlcView([m(1, "G", pass)], DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(v.shown).toBe(1);
   });
 });
 

@@ -35,6 +35,9 @@ pub struct AppDetails {
     pub dlc: Vec<u32>,
     pub price: Option<Price>,
     pub header_image: Option<String>,
+    /// Base game of a DLC (store `fullgame` / `parent_appid`); None for games and old cache entries.
+    #[serde(default)]
+    pub parent: Option<u32>,
 }
 
 pub fn parse_owned(json: &str) -> AppResult<Vec<OwnedGame>> {
@@ -114,6 +117,15 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
             .unwrap_or_default(),
         price,
         header_image: d["header_image"].as_str().map(str::to_string),
+        // appdetails sends fullgame.appid as a string ("298110"); accept a number too.
+        parent: d["fullgame"]["appid"]
+            .as_str()
+            .and_then(|a| a.parse().ok())
+            .or_else(|| {
+                d["fullgame"]["appid"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+            }),
     }))
 }
 
@@ -122,6 +134,8 @@ pub const BATCH: usize = 100;
 /// Cache value for an id the store did not return.
 const NOT_LISTED: &str = "null";
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+const WEEK_SECS: i64 = 7 * 24 * 3600;
+const DESC_BATCH: usize = 25;
 
 /// Basic info for one app from IStoreBrowseService/GetItems. Its best_purchase_option is not
 /// used: it can be a bundle (e.g. a Deluxe Edition), which is not the item's own price.
@@ -131,6 +145,7 @@ pub struct StoreItem {
     pub name: String,
     pub kind: String,
     pub is_free: bool,
+    pub parent: Option<u32>,
 }
 
 fn item_kind(code: u64) -> &'static str {
@@ -139,6 +154,8 @@ fn item_kind(code: u64) -> &'static str {
         1 => "demo",
         4 => "dlc",
         11 => "music",
+        // Seen on "Dying Light Standard Edition", listed among the game's DLCs.
+        14 => "edition",
         _ => "other",
     }
 }
@@ -159,6 +176,9 @@ pub fn parse_store_items(json: &str) -> AppResult<Vec<StoreItem>> {
                 name: i["name"].as_str().unwrap_or_default().to_string(),
                 kind: item_kind(i["type"].as_u64().unwrap_or(u64::MAX)).to_string(),
                 is_free: i["is_free"].as_bool().unwrap_or(false),
+                parent: i["related_items"]["parent_appid"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok()),
             })
         })
         .collect())
@@ -199,8 +219,27 @@ pub fn merge_items(items: Vec<StoreItem>, prices: &HashMap<u32, Price>) -> Vec<A
             is_free: i.is_free,
             dlc: Vec::new(),
             header_image: None,
+            parent: i.parent,
         })
         .collect()
+}
+
+/// Store descriptions (BBCode stripped) from GetItems with `include_full_description`.
+pub fn parse_descriptions(json: &str) -> AppResult<HashMap<u32, String>> {
+    let v: Value = serde_json::from_str(json)?;
+    let items = v["response"]["store_items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|i| i["success"].as_u64() == Some(1))
+        .filter_map(|i| {
+            let appid = u32::try_from(i["appid"].as_u64()?).ok()?;
+            let text = i["full_description_bbcode"].as_str().unwrap_or_default();
+            Some((appid, crate::coverage::strip_bbcode(text)))
+        })
+        .collect())
 }
 
 pub struct Steam {
@@ -357,6 +396,82 @@ impl Steam {
         }
     }
 
+    /// English store descriptions, cached a week per app (`desc:{id}`). Used only to check which
+    /// DLCs a season pass names, so English keeps the description and DLC names in one language.
+    /// A chunk that fails twice is skipped (its ids get no description, so no verdict) instead of
+    /// discarding the others; `on_progress(done, total)` fires after each chunk.
+    pub async fn descriptions(
+        &self,
+        db: &Db,
+        ids: &[u32],
+        mut on_progress: impl FnMut(u32, u32),
+    ) -> AppResult<HashMap<u32, String>> {
+        let mut unique = ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let key = |id: u32| format!("desc:{id}");
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        for id in unique {
+            match db.cache_get(&key(id), WEEK_SECS)? {
+                Some(c) if c == NOT_LISTED => {}
+                Some(c) => {
+                    out.insert(id, c);
+                }
+                None => todo.push(id),
+            }
+        }
+        let total = todo.len() as u32;
+        let mut done = 0;
+        // Full descriptions are long: smaller chunks keep each response a reasonable size.
+        for chunk in todo.chunks(DESC_BATCH) {
+            let found = match self.fetch_descriptions(chunk).await {
+                Ok(f) => Ok(f),
+                Err(_) => {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.fetch_descriptions(chunk).await
+                }
+            };
+            done += chunk.len() as u32;
+            on_progress(done, total);
+            let found = match found {
+                Ok(f) => f,
+                Err(e) => {
+                    // No verdict for these passes (safe); logged so it is diagnosable.
+                    eprintln!("pass descriptions skipped for {} apps: {e}", chunk.len());
+                    continue;
+                }
+            };
+            for &id in chunk {
+                match found.get(&id) {
+                    Some(d) => {
+                        db.cache_put(&key(id), d)?;
+                        out.insert(id, d.clone());
+                    }
+                    None => db.cache_put(&key(id), NOT_LISTED)?,
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    async fn fetch_descriptions(&self, ids: &[u32]) -> AppResult<HashMap<u32, String>> {
+        let input = serde_json::json!({
+            "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+            "context": { "language": "english", "country_code": "US" },
+            "data_request": { "include_full_description": true },
+        });
+        self.store_limit.wait().await;
+        parse_descriptions(
+            &self
+                .get_query(
+                    "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+                    &[("input_json", input.to_string())],
+                )
+                .await?,
+        )
+    }
+
     async fn fetch_batch(&self, ids: &[u32], cc: &str, lang: &str) -> AppResult<Vec<AppDetails>> {
         let input = serde_json::json!({
             "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
@@ -460,6 +575,7 @@ mod tests {
             .unwrap();
         assert!(d.dlc.is_empty());
         assert_eq!(d.kind, "dlc");
+        assert_eq!(d.parent, Some(292030));
     }
     #[test]
     fn failed_details_is_none() {
@@ -471,11 +587,12 @@ mod tests {
     }
     const ITEMS: &str = r#"{"response":{"store_items":[
         {"appid":620,"success":1,"name":"Portal 2","type":0,"best_purchase_option":{"final_price_in_cents":"679","original_price_in_cents":"3399","discount_pct":80}},
-        {"appid":378648,"success":1,"name":"Blood and Wine","type":4},
+        {"appid":378648,"success":1,"name":"Blood and Wine","type":4,"related_items":{"parent_appid":292030}},
         {"appid":652960,"success":1,"name":"Deluxe Upgrade","type":4,"best_purchase_option":{"bundleid":4418,"purchase_option_name":"Deluxe Edition","final_price_in_cents":"6530","price_before_bundle_discount":"7098"}},
         {"appid":2956320,"success":1,"name":"Toolkit","type":4,"is_free":true},
         {"appid":1229370,"success":1,"name":"Soundtrack","type":11},
         {"appid":1697640,"success":1,"name":"Standard Edition","type":14},
+        {"appid":999998,"success":1,"name":"Mystery","type":99},
         {"appid":999999,"success":2}
     ]}}"#;
     const PRICES: &str = r#"{"620":{"success":true,"data":{"price_overview":{"currency":"BRL","initial":3399,"final":679,"discount_percent":80}}},"378648":{"success":true,"data":[]},"652960":{"success":true,"data":[]}}"#;
@@ -492,11 +609,34 @@ mod tests {
                 (652960, "dlc"),
                 (2956320, "dlc"),
                 (1229370, "music"),
-                (1697640, "other")
+                (1697640, "edition"),
+                (999998, "other")
             ]
         );
         assert!(items[3].is_free);
         assert!(!items[0].is_free);
+        assert_eq!(items[1].parent, Some(292030));
+        assert_eq!(items[0].parent, None);
+    }
+
+    #[test]
+    fn descriptions_strip_bbcode_and_skip_failures() {
+        let d = parse_descriptions(r#"{"response":{"store_items":[
+            {"appid":10,"success":1,"full_description_bbcode":"[h2]Includes[/h2][list][*]Overrun[/list]"},
+            {"appid":11,"success":1},
+            {"appid":12,"success":2}
+        ]}}"#)
+        .unwrap();
+        assert_eq!(d.len(), 2);
+        assert!(d[&10].contains("Overrun") && !d[&10].contains('['));
+        assert_eq!(d[&11], "");
+    }
+
+    #[test]
+    fn old_cache_entries_without_parent_still_load() {
+        let old = r#"{"appid":1,"name":"X","kind":"dlc","isFree":false,"dlc":[],"price":null,"headerImage":null}"#;
+        let d: AppDetails = serde_json::from_str(old).unwrap();
+        assert_eq!(d.parent, None);
     }
 
     #[test]

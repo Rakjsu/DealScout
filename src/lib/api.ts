@@ -2,9 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n/en";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
-export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null };
-export type ScanProgress = { phase: "games" | "dlcs"; done: number; total: number };
-export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails };
+export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null };
+export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; total: number };
+/** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). */
+export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean };
 export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput"; message: string };
 

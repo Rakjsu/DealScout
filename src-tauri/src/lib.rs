@@ -1,4 +1,5 @@
 mod commands;
+mod coverage;
 mod db;
 mod error;
 pub mod ownership;

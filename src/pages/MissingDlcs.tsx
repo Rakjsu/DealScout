@@ -79,7 +79,7 @@ export default function MissingDlcs() {
   return (
     <section>
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
-      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
+      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {err && <p className="error">{err}</p>}
       {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
 
@@ -91,6 +91,8 @@ export default function MissingDlcs() {
             <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
             <label className="check"><input type="checkbox" checked={filters.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
             <label className="check"><input type="checkbox" checked={filters.showNoPrice} onChange={(e) => set({ showNoPrice: e.target.checked })} />{t("filter.showNoPrice")}</label>
+            <label className="check"><input type="checkbox" checked={filters.showApps} onChange={(e) => set({ showApps: e.target.checked })} />{t("filter.showApps")}</label>
+            <label className="check"><input type="checkbox" checked={filters.showCovered} onChange={(e) => set({ showCovered: e.target.checked })} />{t("filter.showCovered")}</label>
           </div>
 
           <p className="help">
@@ -99,6 +101,7 @@ export default function MissingDlcs() {
               games: plural(t, view.groups.length, "count.gameOne", "count.games"),
             })}
             {view.filteredOut > 0 && <> · {plural(t, view.filteredOut, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+            {view.hiddenCovered > 0 && <> ({plural(t, view.hiddenCovered, "dlc.hiddenCoveredOne", "dlc.hiddenCovered")})</>}
             {view.hiddenPresent > 0 && (
               <> · {t("dlc.hiddenGames", {
                 games: plural(t, view.hiddenPresent, "count.hiddenGameOne", "count.hiddenGames"),
@@ -133,7 +136,12 @@ export default function MissingDlcs() {
                   <tbody>
                     {g.items.map((d) => (
                       <tr key={d.appid}>
-                        <td>{d.name}</td>
+                        <td>
+                          {d.name}
+                          {g.coveredBy.has(d.appid) && (
+                            <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
+                          )}
+                        </td>
                         <PriceCells d={d} />
                         <td><button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button></td>
                       </tr>
