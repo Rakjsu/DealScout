@@ -26,7 +26,8 @@ pub fn run() {
             commands::save_steam_key,
             commands::get_wishlist,
             commands::scan_missing_dlcs,
-            commands::is_scanning
+            commands::is_scanning,
+            commands::last_scan
         ])
         .run(tauri::generate_context!())
         .expect("error while running DealScout");

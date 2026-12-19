@@ -13,7 +13,8 @@ export const api = {
   saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
   getWishlist: (lang: string) => invoke<AppDetails[]>("get_wishlist", { lang }),
   isScanning: () => invoke<boolean>("is_scanning"),
-  scanMissingDlcs: (lang: string) => invoke<MissingDlc[]>("scan_missing_dlcs", { lang }),
+  scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
+  lastScan: () => invoke<MissingDlc[] | null>("last_scan"),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;
 

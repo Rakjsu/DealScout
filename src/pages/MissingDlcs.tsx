@@ -12,17 +12,26 @@ export default function MissingDlcs() {
   const [progress, setProgress] = useState<{ phase: string; done: number; total: number } | null>(null);
   const [err, setErr] = useState("");
 
+  // The backend owns the outcome: load the last stored result (also after a remount).
+  async function loadLast() {
+    setScanning(false); setProgress(null);
+    try {
+      const r = await api.lastScan();
+      if (r) { setItems(r); setErr(""); }
+    } catch (e) { setErr(errorText(e, t)); }
+  }
+
   useEffect(() => {
-    const un = listen<{ phase: string; done: number; total: number }>("scan-progress", (e) => setProgress(e.payload));
-    api.isScanning().then((r) => { if (r) setScanning(true); }).catch(() => {});
-    return () => { un.then((f) => f()); };
+    const unProgress = listen<{ phase: string; done: number; total: number }>("scan-progress", (e) => setProgress(e.payload));
+    const unDone = listen("scan-done", () => { loadLast(); });
+    api.isScanning().then((r) => { if (r) setScanning(true); else loadLast(); }).catch(() => {});
+    return () => { unProgress.then((f) => f()); unDone.then((f) => f()); };
   }, []);
 
   async function scan() {
     setScanning(true); setErr(""); setProgress(null);
-    try { setItems(await api.scanMissingDlcs(steamLanguage(lang))); }
-    catch (e) { setErr(errorText(e, t)); }
-    finally { setScanning(false); }
+    try { await api.scanMissingDlcs(steamLanguage(lang)); }
+    catch (e) { setErr(errorText(e, t)); setScanning(false); }
   }
 
   const groups = new Map<number, { name: string; list: MissingDlc[] }>();

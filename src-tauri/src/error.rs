@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum AppError {
     #[error("network error: {0}")]
     Http(String),

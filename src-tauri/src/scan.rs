@@ -5,7 +5,10 @@ use crate::{
     sources::steam::{AppDetails, OwnedGame, Steam},
 };
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -35,20 +38,30 @@ pub fn missing(dlc_by_game: &[(OwnedGame, Vec<u32>)], owned: &[u32]) -> Vec<(Own
 
 /// Shared flag: true while a scan runs. Managed as Tauri state.
 #[derive(Default)]
-pub struct ScanState(AtomicBool);
+pub struct ScanState {
+    running: AtomicBool,
+    last: Mutex<Option<AppResult<Vec<MissingDlc>>>>,
+}
 
 pub struct ScanGuard<'a>(&'a AtomicBool);
 
 impl ScanState {
     /// Claims the scan slot; the returned guard releases it on drop (every exit path).
     pub fn try_start(&self) -> Option<ScanGuard<'_>> {
-        self.0
+        self.running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| ScanGuard(&self.0))
+            .map(|_| ScanGuard(&self.running))
     }
     pub fn is_running(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.running.load(Ordering::Acquire)
+    }
+    /// Stores the outcome of the latest scan so remounted pages can fetch it.
+    pub fn store(&self, outcome: AppResult<Vec<MissingDlc>>) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+    }
+    pub fn last(&self) -> Option<AppResult<Vec<MissingDlc>>> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -125,6 +138,18 @@ mod tests {
         }
         assert!(!st.is_running());
         assert!(st.try_start().is_some());
+    }
+    #[test]
+    fn stores_and_returns_last_outcome() {
+        let st = ScanState::default();
+        assert!(st.last().is_none());
+        st.store(Err(crate::error::AppError::MissingKey));
+        assert!(matches!(
+            st.last(),
+            Some(Err(crate::error::AppError::MissingKey))
+        ));
+        st.store(Ok(vec![]));
+        assert!(matches!(st.last(), Some(Ok(v)) if v.is_empty()));
     }
     #[test]
     fn keeps_only_unowned_in_game_order() {

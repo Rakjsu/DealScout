@@ -98,14 +98,26 @@ pub async fn scan_missing_dlcs(
     steam: State<'_, Steam>,
     state: State<'_, scan::ScanState>,
     lang: String,
-) -> AppResult<Vec<scan::MissingDlc>> {
+) -> AppResult<()> {
     let _guard = state.try_start().ok_or(AppError::ScanInProgress)?;
-    let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
-    let (id, cc) = (steam_id(&db)?, region(&db)?);
-    scan::run(&steam, &db, &key, &id, &cc, &lang, |p| {
-        let _ = app.emit("scan-progress", p);
-    })
-    .await
+    let outcome = async {
+        let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
+        let (id, cc) = (steam_id(&db)?, region(&db)?);
+        scan::run(&steam, &db, &key, &id, &cc, &lang, |p| {
+            let _ = app.emit("scan-progress", p);
+        })
+        .await
+    }
+    .await;
+    // The outcome is delivered via state + event, so a remounted page gets it too.
+    state.store(outcome);
+    let _ = app.emit("scan-done", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn last_scan(state: State<'_, scan::ScanState>) -> AppResult<Option<Vec<scan::MissingDlc>>> {
+    state.last().transpose()
 }
 
 #[tauri::command]
