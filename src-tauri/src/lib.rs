@@ -1,3 +1,10 @@
+#[allow(dead_code)]
+mod db;
+#[allow(dead_code)]
+mod error;
+#[allow(dead_code)]
+mod secrets;
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 fn greet(name: &str) -> String {
