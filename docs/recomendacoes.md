@@ -11,7 +11,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **46** | Iniciar com o Windows, escondido na bandeja | Feito e confirmado no app. |
 | ✅ | **44** | Guardar a lista de desejos e o último scan no disco | Feito e confirmado no app. |
 | ✅ | **47** | Mostrar na tela as ofertas que a checagem achou | Feito e conferido (a lista enche no primeiro aviso). |
-| 🟡 | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Feito; falta testar no app. |
+| ✅ | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Feito e confirmado no app. |
 | 6º | **48** | Aba "Melhores ofertas agora" | Junta lista de desejos e DLCs em promoção numa tela só, ordenada por desconto. |
 | 7º | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Menos tropeço: salvar leva para a lista, checagem vazia explica o motivo, chave errada é detectada na hora. |
 | 8º | **24, 22, 61, 62** | Instalador de verdade | O app até agora só rodou em modo de desenvolvimento. Trocar o identificador (61) tem que vir antes do primeiro instalador. |
@@ -48,8 +48,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 49 | 🟡 | Selo "menor preço da história" (ou "perto do menor") nas listas, lendo do cache do GG.deals, com filtro e ordenação. | Mostra quais promoções valem a pena sem clicar em Comparar item por item. |
-| 50 | 🟡 | No "Comparar todos", coluna com a diferença em R$ e % contra a Steam (verde quando outra loja oficial é mais barata; keyshop à parte) e ordenação por essa economia. | Diz onde compensa comprar fora da Steam e quanto. |
+| 49 | ✅ | Selo "menor preço da história" (ou "perto do menor") nas listas, lendo do cache do GG.deals, com filtro e ordenação. | Mostra quais promoções valem a pena sem clicar em Comparar item por item. |
+| 50 | ✅ | No "Comparar todos", coluna com a diferença em R$ e % contra a Steam (verde quando outra loja oficial é mais barata; keyshop à parte) e ordenação por essa economia. | Diz onde compensa comprar fora da Steam e quanto. |
 | 48 | ⬜ | Aba "Melhores ofertas agora": lista de desejos e DLCs em promoção juntas, ordenadas por desconto ou economia, com preço máximo e atalho para loja e Comparar. | Responde "o que está barato hoje" numa tela só. |
 | 55 | ⬜ | "Comparar todos" em blocos, preenchendo as colunas aos poucos, com progresso e cancelar (hoje são ~7 min com "—" em tudo). | O app não parece travado e uma falha no meio não perde tudo. |
 | 60 | ⬜ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
@@ -104,7 +104,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 19/12/2026, falta testar no app (itens 49 e 50)
+## ✅ Feito em 19/12/2026 (itens 49 e 50) — confirmado no app
 - **49:** selo **★ Menor preço da história** quando o item está em promoção na Steam pelo menor preço já registrado pelo GG.deals em lojas oficiais, e **Perto do menor preço** até 10% acima. Aparece na lista de desejos e nas DLCs que faltam, com a caixa "Só no menor preço ou perto" para filtrar. Usa só os preços já buscados (Comparar e checagem automática), sem consultas novas, então itens nunca comparados ficam sem selo. Item fora de promoção nunca ganha selo: um jogo que nunca teve desconto tem o preço cheio como "menor".
 - **50:** depois do **Comparar todos** na lista de desejos, coluna **Economia vs Steam** (em verde: "R$ X a menos (-Y%)") quando uma loja oficial está mais barata, e a caixa "Maior economia fora da Steam primeiro". Keyshops continuam à parte.
 - Revisão (2 revisores + verificadores): 1 ajuste de desempenho corrigido (a lista era recalculada a cada atualização da tela).
