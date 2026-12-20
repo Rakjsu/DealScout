@@ -1,5 +1,4 @@
 use crate::{
-    coupons::{self, Coupon},
     db::Db,
     error::{AppError, AppResult},
     scan, secrets,
@@ -309,21 +308,6 @@ pub fn set_tray_labels(
     set(&tray.open, &open)?;
     set(&tray.check, &check)?;
     set(&tray.quit, &quit)
-}
-
-#[tauri::command]
-pub fn list_coupons(db: State<'_, Db>) -> AppResult<Vec<Coupon>> {
-    coupons::list(&db)
-}
-
-#[tauri::command]
-pub fn save_coupon(db: State<'_, Db>, coupon: Coupon) -> AppResult<i64> {
-    coupons::save(&db, coupon)
-}
-
-#[tauri::command]
-pub fn delete_coupon(db: State<'_, Db>, id: i64) -> AppResult<()> {
-    coupons::delete(&db, id)
 }
 
 #[tauri::command]

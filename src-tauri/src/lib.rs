@@ -1,5 +1,4 @@
 mod commands;
-mod coupons;
 mod coverage;
 mod db;
 mod error;
@@ -132,10 +131,7 @@ pub fn run() {
             commands::get_watch,
             commands::save_watch,
             commands::check_now,
-            commands::set_tray_labels,
-            commands::list_coupons,
-            commands::save_coupon,
-            commands::delete_coupon
+            commands::set_tray_labels
         ])
         .run(tauri::generate_context!())
         .expect("error while running DealScout");

@@ -2,22 +2,12 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { CompareResult, Money } from "./compare";
 import { formatPrice } from "./format";
 import { useI18n } from "../i18n";
-import { useEffect, useState } from "react";
-import { bestCoupon, couponsApi, type Coupon } from "./coupons";
-import type { Price } from "./api";
 
 /** One expanded row under an item: prices outside Steam, with each source credited and linked. */
-export function ComparePanel({ appid, result, loading, error, cols, steamPrice }: {
-  appid: number; result: CompareResult | null; loading: boolean; error: string; cols: number; steamPrice?: Price | null;
+export function ComparePanel({ appid, result, loading, error, cols }: {
+  appid: number; result: CompareResult | null; loading: boolean; error: string; cols: number;
 }) {
   const { t, lang } = useI18n();
-  const [coupons, setCoupons] = useState<Coupon[]>([]);
-  useEffect(() => { couponsApi.list().then(setCoupons).catch(() => {}); }, []);
-  const steamCoupon = steamPrice ? bestCoupon(steamPrice.final, steamPrice.currency, "Steam", coupons) : null;
-  const couponCell = (m: Money, shop: string) => {
-    const b = bestCoupon(m.amount, m.currency, shop, coupons);
-    return b ? <>{formatPrice(b.final, m.currency, lang)}{b.coupon.code && <span className="badge">{b.coupon.code}</span>}</> : "—";
-  };
   const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   const cents = (n: number | null, currency: string) => (n == null ? "—" : formatPrice(n, currency, lang));
   const c = result?.items[appid];
@@ -27,12 +17,6 @@ export function ComparePanel({ appid, result, loading, error, cols, steamPrice }
   else if (result && !result.hasGgdealsKey && !result.hasItadKey) body = <p className="help">{t("compare.noKeys")}</p>;
   else if (result) body = (
     <>
-      {steamCoupon && steamPrice && (
-        <p className="ok">
-          {t("compare.steamWithCoupon", { price: formatPrice(steamCoupon.final, steamPrice.currency, lang) })}
-          {steamCoupon.coupon.code && <span className="badge">{steamCoupon.coupon.code}</span>}
-        </p>
-      )}
       {result.hasGgdealsKey && (
         <div className="compare-src">
           {result.ggdealsError && <p className="error">{t("compare.sourceError", { source: "GG.deals", message: result.ggdealsError })}</p>}
@@ -66,7 +50,7 @@ export function ComparePanel({ appid, result, loading, error, cols, steamPrice }
           {!result.itadError && !c?.itad?.deals.length && <p className="help">{t("compare.notFound", { source: "IsThereAnyDeal" })}</p>}
           {!!c?.itad?.deals.length && (
             <table>
-              <thead><tr><th>{t("compare.store")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th>{t("compare.storeLow")}</th><th>{t("compare.withCoupon")}</th><th /></tr></thead>
+              <thead><tr><th>{t("compare.store")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th>{t("compare.storeLow")}</th><th /></tr></thead>
               <tbody>
                 {c.itad.deals.map((d) => (
                   <tr key={d.shopId}>
@@ -74,7 +58,6 @@ export function ComparePanel({ appid, result, loading, error, cols, steamPrice }
                     <td>{money(d.price)}</td>
                     <td>{d.cut > 0 ? `-${d.cut}%` : ""}</td>
                     <td>{money(d.storeLow)}</td>
-                    <td>{couponCell(d.price, d.shop)}</td>
                     <td>{d.url && <button onClick={() => openUrl(d.url)}>{t("compare.open")}</button>}</td>
                   </tr>
                 ))}

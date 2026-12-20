@@ -9,10 +9,8 @@ pub struct Db {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, stored_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS coupons (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, kind TEXT NOT NULL,
-  value INTEGER NOT NULL, currency TEXT, min_purchase INTEGER, expires TEXT,
-  code TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
+-- Manual coupons were tried and dropped (stores' own vouchers come from IsThereAnyDeal).
+DROP TABLE IF EXISTS coupons;
 CREATE TABLE IF NOT EXISTS watch_state (
   appid INTEGER PRIMARY KEY, discount INTEGER NOT NULL, final INTEGER NOT NULL,
   currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0);

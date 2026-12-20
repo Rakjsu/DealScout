@@ -107,7 +107,7 @@ export default function Wishlist() {
                         </td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} steamPrice={d.price} cols={compared ? 6 : 4} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 6 : 4} />
                       )}
                     </Fragment>
                   );

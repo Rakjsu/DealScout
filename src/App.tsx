@@ -4,13 +4,12 @@ import { useI18n } from "./i18n";
 import Wishlist from "./pages/Wishlist";
 import MissingDlcs from "./pages/MissingDlcs";
 import Settings from "./pages/Settings";
-import Coupons from "./pages/Coupons";
 import { listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { alertNotification, type Alert } from "./lib/alerts";
 import "./styles.css";
 
-type Tab = "wishlist" | "missingDlcs" | "coupons" | "settings";
+type Tab = "wishlist" | "missingDlcs" | "settings";
 
 export default function App() {
   const { t, lang } = useI18n();
@@ -38,7 +37,6 @@ export default function App() {
   const tabs: { id: Tab; label: string }[] = [
     { id: "wishlist", label: t("tab.wishlist") },
     { id: "missingDlcs", label: t("tab.missingDlcs") },
-    { id: "coupons", label: t("tab.coupons") },
     { id: "settings", label: t("tab.settings") },
   ];
 
@@ -51,7 +49,6 @@ export default function App() {
       </nav>
       {tab === "wishlist" && <Wishlist />}
       {tab === "missingDlcs" && <MissingDlcs />}
-      {tab === "coupons" && <Coupons />}
       {tab === "settings" && <Settings />}
     </main>
   );
