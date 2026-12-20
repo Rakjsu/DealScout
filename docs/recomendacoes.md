@@ -14,7 +14,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Feito e confirmado no app. |
 | ✅ | **48** | Aba "Melhores ofertas agora" | Feito e confirmado no app. |
 | ✅ | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Feito e confirmado no app. |
-| 🟡 | **24, 22, 61, 62** | Instalador de verdade | Feito; falta você instalar e conferir (24). |
+| ✅ | **24, 22, 61, 62** | Instalador de verdade | Feito, instalado em Arquivos de Programas e confirmado. |
 | 9º | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Licença, DLL da Valve, README, CI e segurança. |
 | Depois | resto | Funcionalidades maiores (52, 51, 37, 41…) e visual (27) | Rendem mais com a base acima pronta. |
 
@@ -77,10 +77,10 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 61 | 🟡 | Trocar o identificador `com.dealscout.app` (o Tauri desaconselha terminar em `.app`) **antes do primeiro instalador**, copiando o banco e as configurações da pasta antiga na primeira abertura. | Identificador definitivo; trocar depois faria todo mundo perder os dados. |
-| 62 | 🟡 | Ícone próprio do DealScout (hoje é o logo padrão do Tauri, inclusive na bandeja e nos avisos) e limpeza dos restos do modelo (`vite.svg`). | O app parece um produto e o aviso mostra de quem é. |
-| 24 | 🟡 | Gerar o instalador, instalar e conferir: aviso do Windows com nome e ícone do DealScout, bandeja e menu em português, fechar e reabrir trazendo a mesma janela, conferência de DLCs sem piscar console, "Abrir na Steam". | Garante que funciona fora do modo de desenvolvimento. |
-| 22 | 🟡 | Gerar só o instalador do Windows (NSIS) por enquanto, já que Mac e Linux não têm a lib da Steam, e criar uma automação no GitHub que gera o instalador a cada versão marcada. | Instalador repetível e sem pacotes que não abrem. |
+| 61 | ✅ | Trocar o identificador `com.dealscout.app` (o Tauri desaconselha terminar em `.app`) **antes do primeiro instalador**, copiando o banco e as configurações da pasta antiga na primeira abertura. | Identificador definitivo; trocar depois faria todo mundo perder os dados. |
+| 62 | ✅ | Ícone próprio do DealScout (hoje é o logo padrão do Tauri, inclusive na bandeja e nos avisos) e limpeza dos restos do modelo (`vite.svg`). | O app parece um produto e o aviso mostra de quem é. |
+| 24 | ✅ | Gerar o instalador, instalar e conferir: aviso do Windows com nome e ícone do DealScout, bandeja e menu em português, fechar e reabrir trazendo a mesma janela, conferência de DLCs sem piscar console, "Abrir na Steam". | Garante que funciona fora do modo de desenvolvimento. |
+| 22 | ✅ | Gerar só o instalador do Windows (NSIS) por enquanto, já que Mac e Linux não têm a lib da Steam, e criar uma automação no GitHub que gera o instalador a cada versão marcada. | Instalador repetível e sem pacotes que não abrem. |
 
 ## F. Antes de o repositório virar público
 
@@ -104,11 +104,11 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 19/12/2026, falta instalar e conferir (itens 61, 62, 22 e 24)
+## ✅ Feito em 19/12/2026 (itens 61, 62, 22 e 24) — instalado e confirmado
 - **61 — identificador definitivo:** `com.dealscout.app` virou `com.dealscout.desktop`. Na primeira abertura, o app copia da pasta antiga o banco (listas salvas, histórico de ofertas, configurações) e as preferências da tela (idioma e filtros). Ele copia e não apaga: a pasta antiga fica como cópia de segurança. A cópia é feita num nome temporário e só vale quando termina, então uma falha é tentada de novo na próxima abertura. As chaves ficam no cofre de senhas do sistema e não mudam. A opção "Iniciar junto com o computador" precisa ser marcada de novo no app instalado.
 - **62 — ícone próprio:** etiqueta de preço com "%" em azul, gerada de `assets/icon.svg` (`npx tauri icon assets/icon.svg`). Vale para a janela, a bandeja, o instalador e os avisos. Saíram os restos do modelo (`vite.svg`, `tauri.svg`, `react.svg`), e o título da página virou "DealScout".
 - **22 — só instalador do Windows:** o build gera apenas o instalador NSIS (em português e inglês). A pedido, ele instala em **Arquivos de Programas** (`C:\Program Files\DealScout`, para todos os usuários, pede administrador) em vez de `AppData\Local\DealScout`; os dados continuam em `AppData\Roaming\com.dealscout.desktop`. Nova automação `.github/workflows/release.yml`: ao empurrar uma tag `v0.1.0`, o GitHub roda os testes, gera o instalador e cria um rascunho de release com ele, para você revisar e publicar.
-- **24:** instalador gerado em `src-tauri/target/release/bundle/nsis/`; falta você instalar e conferir.
+- **24:** instalador gerado em `src-tauri/target/release/bundle/nsis/`, instalado em `C:\Program Files\DealScout` e conferido: banco e preferências vieram da pasta antiga, DLL da Steam no lugar, bandeja, avisos e scan funcionando.
 - Revisão (2 revisores + verificadores): 1 ajuste — a cópia da pasta antiga ficou à prova de falha no meio do caminho.
 
 ## ✅ Feito em 19/12/2026 (itens 45, 56 e 58) — confirmado no app
