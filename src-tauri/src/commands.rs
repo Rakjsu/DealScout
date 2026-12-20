@@ -237,6 +237,69 @@ fn load_last<T: serde::de::DeserializeOwned>(db: &Db, key: &str) -> AppResult<Op
         .and_then(|(v, _)| serde_json::from_str(&v).ok()))
 }
 
+/// An item on sale now, from the saved wishlist or the last scan's missing DLCs.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BestDeal {
+    #[serde(flatten)]
+    item: AppDetails,
+    /// The game a missing DLC belongs to; None for wishlist items.
+    game_name: Option<String>,
+    game_appid: Option<u32>,
+}
+
+/// Items on sale from the saved wishlist and last scan, each with the newest price known (the
+/// price check refreshes the price cache every few hours, the saved lists only when reloaded).
+/// Skips passes already covered, DLCs not sold in the region and items listed twice.
+fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
+    let wishlist: Option<WishlistResult> = load_last(db, LAST_WISHLIST_KEY)?;
+    let scan: Option<scan::ScanResult> = load_last(db, scan::LAST_SCAN_KEY)?;
+    let has_lists = wishlist.is_some() || scan.is_some();
+    let from_wishlist = wishlist
+        .into_iter()
+        .flat_map(|w| w.items)
+        .map(|d| (d, None, None));
+    let from_scan = scan
+        .into_iter()
+        .flat_map(|s| s.items)
+        .filter(|m| m.covered_by.is_empty() && !m.dlc.region_locked)
+        .map(|m| (m.dlc, Some(m.game_name), Some(m.game_appid)));
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (mut item, game_name, game_appid) in from_wishlist.chain(from_scan) {
+        if item.is_free || !seen.insert(item.appid) {
+            continue;
+        }
+        if let Some((v, _)) = db.cache_get_aged(&format!("price:{}:{cc}", item.appid))? {
+            item.price = crate::sources::steam::cached_price(&v);
+        }
+        if item.price.as_ref().is_some_and(|p| p.discount_percent > 0) {
+            out.push(BestDeal {
+                item,
+                game_name,
+                game_appid,
+            });
+        }
+    }
+    Ok(BestDeals {
+        deals: out,
+        has_lists,
+    })
+}
+
+/// `has_lists`: a wishlist or scan was saved (so no deals means nothing is on sale right now).
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BestDeals {
+    deals: Vec<BestDeal>,
+    has_lists: bool,
+}
+
+#[tauri::command]
+pub fn best_deals(db: State<'_, Db>) -> AppResult<BestDeals> {
+    best_deals_from(&db, &region(&db)?)
+}
+
 #[tauri::command]
 pub fn last_wishlist(db: State<'_, Db>) -> AppResult<Option<WishlistResult>> {
     load_last(&db, LAST_WISHLIST_KEY)
@@ -432,6 +495,82 @@ mod tests {
         assert_eq!(valid_lang("brazilian").unwrap(), "brazilian");
         assert!(valid_lang("").is_err());
         assert!(valid_lang("english&x=1").is_err());
+    }
+
+    #[test]
+    fn best_deals_merge_lists_with_the_newest_prices() {
+        use crate::sources::steam::Price;
+        let db = Db::open_in_memory().unwrap();
+        assert!(!best_deals_from(&db, "br").unwrap().has_lists);
+        let price = |final_: i64, discount_percent: u32| Price {
+            currency: "BRL".into(),
+            initial: 10000,
+            final_,
+            discount_percent,
+        };
+        let item = |appid: u32, p: Option<Price>| AppDetails {
+            appid,
+            name: format!("Item {appid}"),
+            kind: "dlc".into(),
+            is_free: false,
+            dlc: vec![],
+            price: p,
+            header_image: None,
+            parent: None,
+            region_locked: false,
+        };
+        let w = WishlistResult {
+            items: vec![
+                item(1, Some(price(5000, 50))), // on sale
+                item(2, Some(price(10000, 0))), // full price, but the cache says it is on sale now
+                item(3, Some(price(5000, 50))), // was on sale, the cache says the sale ended
+            ],
+            failed: 0,
+            saved_at: 0,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &w);
+        db.cache_put(
+            "price:2:br",
+            &serde_json::to_string(&price(7000, 30)).unwrap(),
+        )
+        .unwrap();
+        db.cache_put(
+            "price:3:br",
+            &serde_json::to_string(&price(10000, 0)).unwrap(),
+        )
+        .unwrap();
+        let dlc = |d: AppDetails, covered: bool| scan::MissingDlc {
+            game_appid: 100,
+            game_name: "Game".into(),
+            dlc: d,
+            covered_by: if covered { vec!["x".into()] } else { vec![] },
+        };
+        let mut locked = item(6, Some(price(5000, 50)));
+        locked.region_locked = true;
+        let s = scan::ScanResult {
+            items: vec![
+                dlc(item(1, Some(price(5000, 50))), false), // also on the wishlist: listed once
+                dlc(item(4, Some(price(2000, 80))), false),
+                dlc(item(5, Some(price(2000, 80))), true), // covered pass
+                dlc(locked, false),
+            ],
+            ..Default::default()
+        };
+        save_last(&db, scan::LAST_SCAN_KEY, &s);
+        let r = best_deals_from(&db, "br").unwrap();
+        assert!(r.has_lists);
+        let got: Vec<(u32, Option<u32>, u32)> = r
+            .deals
+            .iter()
+            .map(|d| {
+                (
+                    d.item.appid,
+                    d.game_appid,
+                    d.item.price.as_ref().unwrap().discount_percent,
+                )
+            })
+            .collect();
+        assert_eq!(got, vec![(1, None, 50), (2, None, 30), (4, Some(100), 80)]);
     }
 
     #[test]

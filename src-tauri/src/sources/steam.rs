@@ -164,7 +164,7 @@ pub struct Fetched {
     pub failed: Vec<u32>,
 }
 
-fn cached_price(v: &str) -> Option<Price> {
+pub(crate) fn cached_price(v: &str) -> Option<Price> {
     if v == NO_PRICE {
         return None;
     }

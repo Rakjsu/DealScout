@@ -1,0 +1,31 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AppDetails } from "./api";
+import { discountOf, sortItems, type SortKey } from "./dlcView";
+import { lowMark, type HistoryLow } from "./compare";
+
+/** An item on sale: from the wishlist (gameName null) or a missing DLC of gameName. */
+export type BestDeal = AppDetails & { gameName: string | null; gameAppid: number | null };
+/** hasLists: a wishlist or scan was saved, so an empty list means nothing is on sale now. */
+export const bestDeals = () => invoke<{ deals: BestDeal[]; hasLists: boolean }>("best_deals");
+
+export type DealSource = "all" | "wishlist" | "dlc";
+export const DEAL_SOURCES: DealSource[] = ["all", "wishlist", "dlc"];
+export type DealFilters = {
+  sort: SortKey; source: DealSource; minDiscount: number; maxPrice: number; onlyLow: boolean; showMusic: boolean;
+};
+export const DEFAULT_DEAL_FILTERS: DealFilters = {
+  sort: "discount", source: "all", minDiscount: 0, maxPrice: 0, onlyLow: false, showMusic: false,
+};
+
+/** The deals that pass the filters, sorted. */
+export function viewDeals(deals: BestDeal[], f: DealFilters, lows: Map<number, HistoryLow>, locale: string): BestDeal[] {
+  return sortItems(
+    deals.filter((d) =>
+      (f.source === "all" || (f.source === "wishlist") === (d.gameName === null)) &&
+      (f.showMusic || d.kind !== "music") &&
+      discountOf(d) >= f.minDiscount &&
+      (f.maxPrice === 0 || (d.price?.final ?? 0) <= f.maxPrice) &&
+      (!f.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
+    f.sort, locale,
+  );
+}
