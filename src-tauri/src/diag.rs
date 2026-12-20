@@ -531,10 +531,10 @@ mod tests {
 
     #[test]
     fn masks_steam_ids_but_not_other_numbers() {
-        let s = sanitize("id 76561198000000000 and 1234567890123456 and 123456789012345678 ok");
+        let s = sanitize("id 76561190000000000 and 1234567890123456 and 123456789012345678 ok");
         assert_eq!(s, "id *** and 1234567890123456 and 123456789012345678 ok");
         assert_eq!(
-            sanitize("steam/76561198000000000/wishlist"),
+            sanitize("steam/76561190000000000/wishlist"),
             "steam/***/wishlist"
         );
     }
@@ -547,7 +547,7 @@ mod tests {
         );
         assert_eq!(sanitize("API_KEY=secretvalue next"), "API_KEY=*** next");
         assert_eq!(sanitize("x?apikey=abc&token=def"), "x?apikey=***&token=***");
-        assert_eq!(sanitize("steamid=76561198000000000"), "steamid=***");
+        assert_eq!(sanitize("steamid=76561190000000000"), "steamid=***");
         // Words that merely end in "key" are not parameters, and no "=" means nothing to hide.
         assert_eq!(sanitize("monkey=banana"), "monkey=banana");
         assert_eq!(sanitize("the key is missing"), "the key is missing");
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn sanitizing_twice_changes_nothing_more() {
-        let once = sanitize(r"C:\Users\A\x key=1 76561198000000000");
+        let once = sanitize(r"C:\Users\A\x key=1 76561190000000000");
         assert_eq!(sanitize(&once), once);
     }
 
@@ -618,7 +618,7 @@ mod tests {
                 error: Some(crate::error::ErrorInfo {
                     code: "network".into(),
                     params: Default::default(),
-                    message: "GET https://x.test/p?key=TOPSECRET&id=1 76561198000000000".into(),
+                    message: "GET https://x.test/p?key=TOPSECRET&id=1 76561190000000000".into(),
                 }),
                 empty: None,
                 more_errors: 1,
@@ -648,7 +648,7 @@ mod tests {
         assert!(r.contains("2443 missing DLCs"));
         assert!(r.contains("Database: 5.0 MB"));
         assert!(!r.contains("TOPSECRET"));
-        assert!(!r.contains("76561198000000000"));
+        assert!(!r.contains("76561190000000000"));
         assert!(!r.contains("Someone"));
         assert!(r.contains("%USERPROFILE%"));
     }

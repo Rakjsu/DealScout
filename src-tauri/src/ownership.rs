@@ -131,9 +131,9 @@ mod tests {
     }
     #[test]
     fn missing_or_bad_marker_errors_without_leaking_stdout() {
-        let e = parse_child_stdout(b"secret 76561198000000000\n").unwrap_err();
+        let e = parse_child_stdout(b"secret 76561190000000000\n").unwrap_err();
         assert!(!e.to_string().contains("76561198"));
-        let e = parse_child_stdout(b"DEALSCOUT_OWNED:76561198000000000\n").unwrap_err();
+        let e = parse_child_stdout(b"DEALSCOUT_OWNED:76561190000000000\n").unwrap_err();
         assert!(!e.to_string().contains("76561198"));
         assert!(parse_child_stdout(b"").is_err());
     }
