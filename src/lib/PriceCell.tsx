@@ -12,8 +12,8 @@ export function PriceCells({ d }: { d: AppDetails }) {
   const { t, lang } = useI18n();
   return (
     <>
-      <td>{priceText(d, t, lang)}</td>
-      <td>{d.price && d.price.discountPercent > 0 ? `-${d.price.discountPercent}%` : ""}</td>
+      <td className="num price">{priceText(d, t, lang)}</td>
+      <td className="num">{d.price && d.price.discountPercent > 0 ? <span className="disc">{`-${d.price.discountPercent}%`}</span> : ""}</td>
     </>
   );
 }

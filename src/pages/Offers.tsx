@@ -5,6 +5,7 @@ import { api, errorText, type LoggedAlert } from "../lib/api";
 import { formatPrice, formatWhen } from "../lib/format";
 import { useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
+import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 
 /** Everything the background price check found, newest first, so a missed notification is not lost. */
@@ -49,17 +50,17 @@ export default function Offers() {
           <table>
             <thead><tr>
               <th>{t("offers.colWhen")}</th><th>{t("col.item")}</th><th>{t("offers.colAlert")}</th>
-              <th>{t("col.discount")}</th><th>{t("offers.colPrice")}</th><th />
+              <th className="num">{t("col.discount")}</th><th className="num">{t("offers.colPrice")}</th><th />
             </tr></thead>
             <tbody>
               {log.map((a) => (
                 <Fragment key={rowKey(a)}>
                   <tr>
                     <td>{formatWhen(a.at, lang)}</td>
-                    <td>{a.name}</td>
-                    <td>{a.kind === "low" ? <span className="badge">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge">{t("offers.kindCheaper")}</span> : t("offers.kindSale")}</td>
-                    <td>{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : `-${a.discount}%`}</td>
-                    <td>{formatPrice(a.price, a.currency, lang)}</td>
+                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}</span></div></td>
+                    <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : t("offers.kindSale")}</td>
+                    <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : <span className="disc">{`-${a.discount}%`}</span>}</td>
+                    <td className="num price">{formatPrice(a.price, a.currency, lang)}</td>
                     <td className="actions">
                       <button onClick={() => openUrl("https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
                       {a.url && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}

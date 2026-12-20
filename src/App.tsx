@@ -73,24 +73,53 @@ export default function App() {
     { id: "settings", label: t("tab.settings") },
   ];
 
+  // Arrow keys move between tabs (roving tabindex), Home/End jump to the ends.
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const i = tabs.findIndex((x) => x.id === tab);
+    let n = -1;
+    if (e.key === "ArrowRight") n = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") n = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") n = 0;
+    else if (e.key === "End") n = tabs.length - 1;
+    if (n < 0) return;
+    e.preventDefault();
+    setTab(tabs[n].id);
+    document.getElementById("tab-" + tabs[n].id)?.focus();
+  };
+
+  const panel = (id: Tab) => ({ id: "panel-" + id, role: "tabpanel" as const, "aria-labelledby": "tab-" + id, hidden: tab !== id });
+
   return (
+    <>
+      <header className="app-header">
+        <div className="app-header-inner">
+          <div className="brand"><img src="/icon.svg" alt="" width={28} height={28} /><span className="brand-name">DealScout</span></div>
+          <nav aria-label="DealScout">
+            <div className="tabs" role="tablist" onKeyDown={onTabKey}>
+              {tabs.map((x) => (
+                <button
+                  key={x.id} id={"tab-" + x.id} role="tab" aria-selected={tab === x.id} aria-controls={"panel-" + x.id}
+                  tabIndex={tab === x.id ? 0 : -1} className={"tab" + (tab === x.id ? " active" : "")}
+                  onClick={() => setTab(x.id)}
+                >{x.label}</button>
+              ))}
+            </div>
+          </nav>
+        </div>
+      </header>
     <main className="app">
-      <nav>
-        {tabs.map((x) => (
-          <button key={x.id} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>{x.label}</button>
-        ))}
-      </nav>
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
-      <div hidden={tab !== "wishlist"}><Wishlist key={generation} autoLoad={firstSetup} /></div>
-      <div hidden={tab !== "missingDlcs"}><MissingDlcs key={generation} /></div>
-      {tab === "deals" && <Deals key={generation} onGoTo={setTab} />}
-      {tab === "offers" && <Offers />}
-      {tab === "settings" && <Settings onSaved={(first) => {
+      <div {...panel("wishlist")}><Wishlist key={generation} autoLoad={firstSetup} /></div>
+      <div {...panel("missingDlcs")}><MissingDlcs key={generation} /></div>
+      <div {...panel("deals")}>{tab === "deals" && <Deals key={generation} onGoTo={setTab} />}</div>
+      <div {...panel("offers")}>{tab === "offers" && <Offers />}</div>
+      <div {...panel("settings")}>{tab === "settings" && <Settings onSaved={(first) => {
         setGeneration((g) => g + 1);
         // Only the very first save loads the wishlist on its own; later saves wait for the button.
         setFirstSetup(first);
         if (first) setTab("wishlist");
-      }} />}
+      }} />}</div>
     </main>
+    </>
   );
 }

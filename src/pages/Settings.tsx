@@ -124,7 +124,8 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   }
 
   return (
-    <section>
+    <section className="settings">
+      <div className="card">
       <label>
         {t("settings.language")}
         <select value={lang} onChange={(e) => setLang(e.target.value as LangCode)}>
@@ -152,7 +153,9 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           {keyStatus(s)}
         </div>
       ))}
-      <button onClick={saveAll} disabled={saving}>{saving ? t("settings.saving") : t("settings.save")}</button>
+      <button className="primary" onClick={saveAll} disabled={saving}>{saving ? t("settings.saving") : t("settings.save")}</button>
+      </div>
+      <div className="card">
       <h3>{t("watch.title")}</h3>
       <p className="help">{t("watch.help")}</p>
       {watch && (
@@ -196,6 +199,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>
         </>
       )}
+      </div>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
     </section>

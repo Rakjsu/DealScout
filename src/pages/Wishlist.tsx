@@ -6,6 +6,7 @@ import { discountOf, loadPref, savePref, sortItems, type SortKey } from "../lib/
 import { DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
+import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
@@ -92,7 +93,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
 
   return (
     <section>
-      <button onClick={load} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
+      <button className="primary" onClick={load} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
       {loading && items && !progress && <span className="help"> {t("wishlist.refreshing")}</span>}
       {loading && progress && progress.total > 0 && <span className="help"> {t("wishlist.progress", { done: progress.done, total: progress.total })}</span>}
       {loading && !items && !progress && <span className="help"> {t("wishlist.loading")}</span>}
@@ -136,8 +137,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
           {shown.length > 0 && (
             <table>
               <thead><tr>
-                <th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th>
-                {compared && <><th>{t("compare.colOfficial")}</th><th>{t("compare.colSaving")}</th><th>{t("compare.colKeyshop")}</th></>}
+                <th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
+                {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
                 <th />
               </tr></thead>
               <tbody>
@@ -147,12 +148,12 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td>{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></span></div></td>
                         <PriceCells d={d} />
                         {compared && <>
-                          <td>{money(bestOfficial(c))}</td>
-                          <td className={s ? "saving" : undefined}>{s ? t("compare.saving", { amount: formatPrice(s.amount, d.price!.currency, lang), percent: s.percent }) : "—"}</td>
-                          <td>{money(bestKeyshop(c))}</td>
+                          <td className="num">{money(bestOfficial(c))}</td>
+                          <td className={s ? "num saving" : "num"}>{s ? t("compare.saving", { amount: formatPrice(s.amount, d.price!.currency, lang), percent: s.percent }) : "—"}</td>
+                          <td className="num">{money(bestKeyshop(c))}</td>
                         </>}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>

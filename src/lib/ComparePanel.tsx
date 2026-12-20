@@ -23,17 +23,17 @@ export function ComparePanel({ appid, result, loading, error, cols }: {
           {!result.ggdealsError && !c?.gg && <p className="help">{t("compare.notFound", { source: "GG.deals" })}</p>}
           {c?.gg && (
             <table>
-              <thead><tr><th /><th>{t("compare.now")}</th><th>{t("compare.historicalLow")}</th></tr></thead>
+              <thead><tr><th /><th className="num">{t("compare.now")}</th><th className="num">{t("compare.historicalLow")}</th></tr></thead>
               <tbody>
                 <tr>
                   <td>{t("compare.officialStores")}</td>
-                  <td>{cents(c.gg.currentRetail, c.gg.currency)}</td>
-                  <td>{cents(c.gg.historicalRetail, c.gg.currency)}</td>
+                  <td className="num">{cents(c.gg.currentRetail, c.gg.currency)}</td>
+                  <td className="num">{cents(c.gg.historicalRetail, c.gg.currency)}</td>
                 </tr>
                 <tr>
                   <td>{t("compare.keyshops")} <span className="badge warn" title={t("compare.keyshopWarning")}>{t("compare.keyshopBadge")}</span></td>
-                  <td>{cents(c.gg.currentKeyshops, c.gg.currency)}</td>
-                  <td>{cents(c.gg.historicalKeyshops, c.gg.currency)}</td>
+                  <td className="num">{cents(c.gg.currentKeyshops, c.gg.currency)}</td>
+                  <td className="num">{cents(c.gg.historicalKeyshops, c.gg.currency)}</td>
                 </tr>
               </tbody>
             </table>
@@ -50,14 +50,14 @@ export function ComparePanel({ appid, result, loading, error, cols }: {
           {!result.itadError && !c?.itad?.deals.length && <p className="help">{t("compare.notFound", { source: "IsThereAnyDeal" })}</p>}
           {!!c?.itad?.deals.length && (
             <table>
-              <thead><tr><th>{t("compare.store")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th>{t("compare.storeLow")}</th><th /></tr></thead>
+              <thead><tr><th>{t("compare.store")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th className="num">{t("compare.storeLow")}</th><th /></tr></thead>
               <tbody>
                 {c.itad.deals.map((d) => (
                   <tr key={d.shopId}>
                     <td>{d.shop}{d.voucher && <span className="badge">{t("compare.voucher", { code: d.voucher })}</span>}</td>
-                    <td>{money(d.price)}</td>
-                    <td>{d.cut > 0 ? `-${d.cut}%` : ""}</td>
-                    <td>{money(d.storeLow)}</td>
+                    <td className="num">{money(d.price)}</td>
+                    <td className="num">{d.cut > 0 ? `-${d.cut}%` : ""}</td>
+                    <td className="num">{money(d.storeLow)}</td>
                     <td>{d.url && <button onClick={() => openUrl(d.url)}>{t("compare.open")}</button>}</td>
                   </tr>
                 ))}
@@ -72,5 +72,5 @@ export function ComparePanel({ appid, result, loading, error, cols }: {
       )}
     </>
   );
-  return <tr className="compare-row"><td colSpan={cols}>{body}</td></tr>;
+  return <tr className="compare-row"><td colSpan={cols}><div className="compare-panel">{body}</div></td></tr>;
 }

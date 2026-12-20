@@ -7,6 +7,7 @@ import { loadPref, parseAmount, savePref } from "../lib/dlcView";
 import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
+import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { lowMark } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
@@ -89,13 +90,13 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
           {shown.length > 0 && (
             <table>
               <thead><tr>
-                <th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th />
+                <th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th />
               </tr></thead>
               <tbody>
                 {shown.slice(0, limit).map((d) => (
                   <Fragment key={d.appid}>
                     <tr>
-                      <td>{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></td>
+                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></span></div></td>
                       <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
                       <PriceCells d={d} />
                       <td className="actions">

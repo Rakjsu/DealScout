@@ -10,6 +10,7 @@ import {
 import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
+import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { lowMark } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
@@ -128,7 +129,7 @@ export default function MissingDlcs() {
 
   return (
     <section>
-      <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
+      <button className="primary" onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
@@ -177,6 +178,7 @@ export default function MissingDlcs() {
           {view.groups.map((g) => (
             <div key={g.appid} className="group">
               <div className="group-head">
+                <Cover appid={g.appid} />
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
                   <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
                 </button>
@@ -195,7 +197,7 @@ export default function MissingDlcs() {
               {bundleLines.has(g.appid) && (() => {
                 const all = bundleLines.get(g.appid)!;
                 return (
-                  <div className="help">
+                  <div className="help info-row">
                     <strong>{t("dlc.bundles")}</strong> <span>({t("dlc.bundleApprox")})</span>
                     {all.slice(0, MAX_BUNDLES_SHOWN).map(({ bundle: b, value: v }) => {
                       const money = (c: number) => formatPrice(c, v.currency, lang);
@@ -227,12 +229,13 @@ export default function MissingDlcs() {
               )}
               {isOpen(g) && (
                 <table>
-                  <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
+                  <thead><tr><th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th /></tr></thead>
                   <tbody>
                     {g.items.map((d) => (
                       <Fragment key={d.appid}>
                       <tr>
                         <td>
+                          <div className="item"><Cover appid={d.appid} src={d.headerImage} /><div className="item-name">
                           {d.name}
                           <LowBadge mark={lowMark(d, lows.get(d.appid))} />
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
@@ -257,6 +260,7 @@ export default function MissingDlcs() {
                               </div>
                             );
                           })()}
+                          </div></div>
                         </td>
                         <PriceCells d={d} />
                         <td className="actions">

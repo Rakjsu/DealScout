@@ -22,7 +22,7 @@ export function LowBadge({ mark }: { mark: LowMark }) {
   const { t } = useI18n();
   if (!mark) return null;
   return (
-    <span className={mark === "low" ? "badge" : "badge near"} title={t("low.help")}>
+    <span className={mark === "low" ? "badge low" : "badge near"} title={t("low.help")}>
       {t(mark === "low" ? "low.at" : "low.near")}
     </span>
   );

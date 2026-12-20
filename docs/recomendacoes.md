@@ -19,7 +19,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **52, 51** | Aviso "mais barato fora da Steam" e "Quanto custa completar" | Feito e confirmado no app. |
 | ✅ | **37, 54** | Passe × DLCs avulsas; cancelar o scan e aviso ao terminar | Feito e confirmado no app. |
 | ✅ | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito e confirmado no app. |
-| Depois | resto | Funcionalidades maiores (41, 18…) e visual (27) | Rendem mais com a base acima pronta. |
+| 🟡 | **27** | Visual de verdade (tema escuro de loja, capas) | Feito; falta conferir no app. |
+| Depois | resto | Funcionalidades maiores (41, 18, 53…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -104,9 +105,14 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 |---|---|---|---|
 | 25 | ✅ | Montar as URLs restantes com `.query()` — principalmente a que leva a chave da Steam no texto da URL —, avisar quando um preço vem malformado (hoje vira R$ 0) e evitar `as u32`. | Menos bugs escondidos e a chave nunca aparece em log. |
 | 26 | ◐ | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
-| 27 | ⬜ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
+| 27 | 🟡 | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta conferir (item 27)
+- **27 — visual:** escolhas do dono: tema escuro de loja e capas nas listas. Fundo azul-escuro com cartões, cores em variáveis CSS (`src/styles.css`, por seções); desconto em selo verde, preço final em destaque, "menor preço" em dourado, revendedor de chaves em âmbar. Cabeçalho com o ícone e abas de verdade (teclado: setas, Home e End; leitor de tela: tablist/tabpanel). Capa de 92×43 ao lado do nome em Ofertas, Lista de desejos, DLCs e Ofertas encontradas (`src/lib/Cover.tsx`: tenta a imagem do item, depois a cápsula e o cabeçalho da Steam, e por fim um espaço neutro; carrega só quando aparece). Cada jogo da aba DLCs vira um cartão com as linhas de custo, passe e pacotes. Comparar, Configurações e filtros no mesmo estilo; foco visível em tudo; respeita "reduzir movimento". Sem dependência nova nem fonte externa; a CSP não mudou. Funcionamento igual: só classes, a capa e o cabeçalho mudaram.
+- Conferido numa prévia com dados de exemplo (ofertas, DLCs, ofertas encontradas e Configurações).
+- Revisão (2 revisores + verificadores): 10 ajustes — coluna de ações sem cortar botões, regras de largura só na tabela do jogo, abas acessíveis com teclado, indicador da aba sem cortar, capa com outras imagens antes de desistir, links com sublinhado discreto, linhas de pacotes com estilo; e selos curtos numa linha só.
 
 ## ✅ Feito em 21/12/2026 (item 65) — confirmado no app
 - **65 — pacotes oficiais da Steam:** pedido depois do teste do 37 ("tem mais tipos de pacotes sem ser season pass"). O scan pergunta à Steam (API pública da loja, sem chave) quais pacotes oficiais existem para cada jogo com DLCs faltando e o conteúdo exato de cada um. Na aba DLCs, cada jogo ganha "Pacotes na Steam": nome, quantas DLCs que você não tem, preço avulso, preço estimado no pacote (regra "complete o conjunto" da Steam: só o que falta, com o desconto de pacote; "~" porque a Steam calcula o exato no carrinho) e "Ver na Steam". Pacote vendido só inteiro mostra o preço cheio. Se o pacote traz outros itens que você não tem (outros jogos, DLCs de outro jogo), a linha avisa e não promete economia. Pacote com só 1 DLC faltando não aparece. Até 5 por jogo. Melhor esforço: falha nos pacotes não derruba o scan. Cache: lista de pacotes do jogo 7 dias, detalhes do pacote 1 dia. Pacotes de músicas do Rocksmith (uma DLC só) continuam fora: a Steam não diz quais músicas eles contêm.
