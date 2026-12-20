@@ -27,7 +27,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
 | ✅ | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito e confirmado no app. |
-| Depois | resto | Funcionalidades maiores (33…) | Rendem mais com a base acima pronta. |
+| Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado; os abertos agora são os parciais (31, 36, 20, 40) e os que esperam terceiros (39, 43). |
 
 ---
 
@@ -83,7 +83,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 35 | ❌ | ~~Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado".~~ | Descartado pelo dono em 21/12/2026: não vai entrar. |
 | 36 | ◐ | Mostrar "em breve" (precisa buscar a data de lançamento). | Você sabe de DLCs que vão sair. |
 | 30 | ❌ | ~~Adicionar item à mão na lista de desejos.~~ | Descartado pelo dono em 21/12/2026: desnecessário. |
-| 33 | ⬜ | Listas de desejos do GOG e da Epic. | Uma lista só para todas as lojas. |
+| 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. |
 
 ## E. Instalador
 
