@@ -1,3 +1,4 @@
+mod backup;
 mod commands;
 mod coverage;
 mod db;
@@ -149,12 +150,19 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let db = db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?;
+            // Integrity check before the database is used (and before the migrations): a corrupted
+            // file is set aside and the newest good backup restored (item 72).
+            let notice = backup::prepare(&dir, backup::now_secs())?;
+            let db = db::Db::open(&dir.join(backup::DB_NAME)).map_err(|e| e.to_string())?;
             // One-time shrink of the old cache format; on failure the app still works with it.
             if let Err(e) = sources::steam::compact_cache(&db) {
                 log::warn!("cache compaction skipped: {e}");
             }
             app.manage(db);
+            app.manage(backup::BackupState::new(notice));
+            // The daily backup runs in the background, so the window is not delayed.
+            let for_backup = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || backup::auto_blocking(&for_backup));
             app.manage(sources::steam::Steam::new());
             app.manage(sources::ggdeals::GgDeals::new());
             app.manage(sources::itad::Itad::new());
@@ -219,6 +227,10 @@ pub fn run() {
             commands::set_muted_many,
             commands::set_tray_labels,
             commands::take_pending_open,
+            backup::get_backup_status,
+            backup::backup_now,
+            backup::open_backup_dir,
+            backup::dismiss_backup_notice,
             diag::open_log_dir,
             diag::get_diagnostics
         ])

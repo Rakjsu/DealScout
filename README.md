@@ -60,6 +60,14 @@ Pushing a tag such as `v0.2.0` makes GitHub Actions build the installer and atta
 
 DealScout writes a small rotating log (about 1 MB per file, a few kept) to `%LOCALAPPDATA%\com.dealscout.desktop\logs`. In Settings, **Open log folder** opens it and **Copy diagnostics** copies a report (version, last check, last error, the last log lines) to paste in a bug report. The log and the report hide your API keys, your SteamID and your user folder.
 
+### Database backups
+
+Your muted items, alert history and price history live in a local SQLite database (`dealscout.db` in the app data folder, `%APPDATA%\com.dealscout.desktop` on Windows). DealScout copies it once a day to a `backups` folder beside it, as `dealscout-YYYYMMDD-HHMMSS.db` (UTC), and keeps the last 5. **Back up now** in Settings makes `dealscout-YYYYMMDD-HHMMSS-manual.db` copies, kept apart (the last 3), so they never push out the daily ones. Every copy is checked before it is kept. **Open backups folder** in Settings opens it.
+
+On every start the database is checked before use. If it is damaged, it is renamed to `dealscout.db.corrupt-<date>` (kept, not deleted), the newest backup that passes the check is restored, and a notice is shown once. With no good backup, DealScout starts with an empty database.
+
+To restore by hand: quit DealScout (also from the tray), delete `dealscout.db-wal` and `dealscout.db-shm` if present, copy the backup you want over `dealscout.db` (or rename it to that), and start the app again.
+
 ## Third-party
 
 `steam_api64.dll` is Valve's Steamworks redistributable, shipped with the installer under the Steamworks SDK license. It is not kept in this repository: the build copies it from the [`steamworks-sys`](https://crates.io/crates/steamworks-sys) crate.

@@ -5,7 +5,7 @@ import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { checkResultText, summaryErrorText } from "../lib/alerts";
 import { LiveStatus } from "../lib/LiveStatus";
-import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/api";
+import { api, errorText, REGIONS, type BackupStatus, type KeyCheck, type KeyService } from "../lib/api";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
 import { sourceErrorText } from "../lib/errors";
@@ -105,6 +105,21 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
       const ok = await copyText(await api.getDiagnostics());
       if (ok) setDiagMsg(t("diag.copied")); else setDiagErr(t("diag.copyFailed"));
     } catch (e) { setDiagErr(errorText(e, t)); }
+  }
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState("");
+  const [backupErr, setBackupErr] = useState("");
+  useEffect(() => { api.getBackupStatus().then(setBackup).catch(() => {}); }, []);
+  async function backupNow() {
+    setBackupMsg(""); setBackupErr(""); setBackupBusy(true);
+    try { const r = await api.backupNow(); setBackup(r.status); setBackupMsg(t(r.made ? "backup.done" : "backup.running")); }
+    catch { setBackupErr(t("backup.failed")); }
+    setBackupBusy(false);
+  }
+  async function openBackups() {
+    setBackupMsg(""); setBackupErr("");
+    try { await api.openBackupDir(); } catch { setBackupErr(t("backup.openFailed")); }
   }
   async function openLog() {
     setDiagMsg(""); setDiagErr("");
@@ -273,6 +288,21 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           ))}
         </ul>
       )}
+      </div>
+      <div className="card">
+      <h3>{t("backup.title")}</h3>
+      <p className="help">{t("backup.help")}</p>
+      {backup && (
+        <p>
+          {backup.lastBackup ? t("backup.last", { when: formatWhen(backup.lastBackup, lang) }) : t("backup.never")}
+          {" "}{t("backup.count", { n: backup.count })}
+        </p>
+      )}
+      {backup?.failed && <p className="error" role="alert">{t("backup.autoFailed")}</p>}
+      <button onClick={backupNow} disabled={backupBusy} aria-busy={backupBusy}>{backupBusy ? t("backup.busy") : t("backup.now")}</button>
+      <button onClick={openBackups}>{t("backup.openDir")}</button>
+      <LiveStatus block className="ok" text={backupMsg} />
+      {backupErr && <p className="error" role="alert">{backupErr}</p>}
       </div>
       <div className="card">
       <h3>{t("diag.title")}</h3>

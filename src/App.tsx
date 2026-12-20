@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "./lib/api";
+import { api, type BackupNotice } from "./lib/api";
+import { formatWhen } from "./lib/format";
 import { useI18n } from "./i18n";
 import Wishlist from "./pages/Wishlist";
 import MissingDlcs from "./pages/MissingDlcs";
@@ -26,6 +27,11 @@ export default function App() {
   const [firstSetup, setFirstSetup] = useState(false);
   // A notification click on one item: Offers scrolls to it. `n` makes a repeated click count again.
   const [focus, setFocus] = useState<{ appid: number; n: number } | null>(null);
+
+  // Shown once when the database was found damaged at start and was restored or reset (item 72).
+  const [backupNotice, setBackupNotice] = useState<BackupNotice | null>(null);
+  useEffect(() => { api.getBackupStatus().then((s) => setBackupNotice(s.notice)).catch(() => {}); }, []);
+  const dismissBackupNotice = () => { setBackupNotice(null); api.dismissBackupNotice().catch(() => {}); };
 
   useEffect(() => {
     // First run: no SteamID yet, so send the user to Settings.
@@ -129,6 +135,14 @@ export default function App() {
         </div>
       </header>
     <main className="app">
+      {backupNotice && (
+        <div className="notice-banner" role="alert">
+          <span>{backupNotice.kind === "restored"
+            ? t("backup.notice.restored", { when: formatWhen(backupNotice.at, lang) })
+            : t("backup.notice.reset")}</span>
+          <button onClick={dismissBackupNotice}>{t("backup.dismiss")}</button>
+        </div>
+      )}
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
       <div {...panel("wishlist")}><Wishlist key={generation} autoLoad={firstSetup} /></div>
       <div {...panel("missingDlcs")}><MissingDlcs key={generation} /></div>

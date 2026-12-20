@@ -1247,6 +1247,8 @@ fn record_crash(app: &AppHandle) {
 /// One pass of the periodic loop: waits until a check is due, runs it, and returns (the caller
 /// asks again, so changes to the interval and a finished scan are noticed).
 async fn tick(app: &AppHandle) {
+    // The daily database backup rides on this loop (a no-op unless one is due; item 72).
+    crate::backup::auto(app).await;
     let db = app.state::<Db>();
     let hours = interval_hours(&db).unwrap_or(DEFAULT_HOURS);
     let due = next_due(last_summary(&db).ok().flatten().as_ref(), hours);

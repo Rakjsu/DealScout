@@ -8,6 +8,9 @@ export type AppDetails = { appid: number; name: string; kind: string; isFree: bo
 /** precision: how exact `date` is (Unix seconds); text: Steam's own message when there is no date; preorder: coming soon but already for sale. */
 export type ReleaseInfo = { date?: number | null; precision?: "day" | "month" | "quarter" | "year" | "text" | null; text?: string | null; preorder?: boolean };
 /** A game or item whose background alerts are silenced (muting a base game covers its DLCs). */
+export type BackupNotice = { kind: "restored"; at: number } | { kind: "resetFresh" };
+export type BackupStatus = { lastBackup: number | null; count: number; failed: boolean; notice: BackupNotice | null };
+export type BackupNow = { made: boolean; status: BackupStatus };
 export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
@@ -50,6 +53,11 @@ export const api = {
   setMutedMany: (items: Muted[], muted: boolean) => invoke<Muted[]>("set_muted_many", { items, muted }),
   /** Opens the folder of the app log. */
   openLogDir: () => invoke<void>("open_log_dir"),
+  getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
+  /** Makes a backup now (the button); `made` is false when another backup was already running. */
+  backupNow: () => invoke<BackupNow>("backup_now"),
+  openBackupDir: () => invoke<void>("open_backup_dir"),
+  dismissBackupNotice: () => invoke<void>("dismiss_backup_notice"),
   /** The text to paste into a bug report (no keys, no SteamID). */
   getDiagnostics: () => invoke<string>("get_diagnostics"),
   clearAlertLog: () => invoke<void>("clear_alert_log"),

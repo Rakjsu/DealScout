@@ -1,0 +1,1095 @@
+//! Database backup and integrity check (item 72).
+//!
+//! The database holds what cannot be downloaded again: muted items, the alert history and the
+//! price history. Two safeguards:
+//!
+//! * A consistent copy (`VACUUM INTO`, never a file copy of an open WAL database) goes to a
+//!   `backups` folder beside the database, at most one per day (plus the manual button). It is
+//!   written under a temporary name, checked, and renamed when complete. The last `KEEP` automatic
+//!   and the last `KEEP_MANUAL` manual copies are kept (the button can never push out the daily
+//!   ones, and a copy that fails its check is never kept, so it cannot push out good ones).
+//! * Before the database is opened (before the migrations) `PRAGMA quick_check` runs on it. A
+//!   corrupted file is set aside (renamed, never deleted) and the newest backup that itself passes
+//!   the check is restored; with no good backup the app starts with a fresh database.
+//!
+//! Why `VACUUM INTO` and not the backup API: no extra rusqlite feature, one statement, a single
+//! read transaction (so a consistent snapshot even while the app writes), and the copy comes out
+//! compacted. The database is a few MB, so holding the connection lock for it is brief.
+
+use crate::{
+    db::Db,
+    diag::utc_stamp,
+    error::{AppError, AppResult, Code},
+};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicI64, Ordering},
+    },
+};
+use tauri::{AppHandle, Manager};
+
+pub const DIR_NAME: &str = "backups";
+pub const DB_NAME: &str = "dealscout.db";
+/// How many automatic backups stay; older ones are deleted.
+pub const KEEP: usize = 5;
+/// How many manual ("Back up now") backups stay, apart from the automatic ones.
+pub const KEEP_MANUAL: usize = 3;
+/// A new automatic backup is made when the newest one is older than this.
+pub const MIN_GAP_SECS: i64 = 86_400;
+/// After a failed automatic attempt, wait this long before trying again.
+const RETRY_AFTER_FAILURE: i64 = 3_600;
+const PREFIX: &str = "dealscout-";
+const SUFFIX: &str = ".db";
+const MANUAL_MARK: &str = "-manual";
+const TMP_SUFFIX: &str = ".tmp";
+
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn internal(e: impl ToString) -> AppError {
+    AppError::coded(Code::Internal, None, e.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Names and decisions (pure)
+// ---------------------------------------------------------------------------------------------
+
+/// "20261220-140503" (UTC), sortable as text.
+fn stamp(secs: i64) -> String {
+    let s = utc_stamp(secs); // "2026-12-20 14:05:03"
+    s.replace(['-', ':'], "").replace(' ', "-")
+}
+
+/// "dealscout-20261220-140503.db"
+#[cfg(test)]
+pub fn backup_name(secs: i64) -> String {
+    format!("{PREFIX}{}{SUFFIX}", stamp(secs))
+}
+
+/// "dealscout-20261220-140503-manual.db" for the button, "dealscout-20261220-140503.db" otherwise.
+pub fn backup_name_for(secs: i64, manual: bool) -> String {
+    let mark = if manual { MANUAL_MARK } else { "" };
+    format!("{PREFIX}{}{mark}{SUFFIX}", stamp(secs))
+}
+
+/// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The Unix seconds and the manual flag in a backup file name, or `None` when the name is not
+/// exactly ours (so other files in the folder are never touched).
+pub fn parse_name(name: &str) -> Option<(i64, bool)> {
+    let body = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    let (body, manual) = match body.strip_suffix(MANUAL_MARK) {
+        Some(b) => (b, true),
+        None => (body, false),
+    };
+    let b = body.as_bytes();
+    if b.len() != 15 || b[8] != b'-' {
+        return None;
+    }
+    if !b
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 8 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| body[r].parse::<i64>().ok();
+    let (y, mo, d) = (n(0..4)?, n(4..6)?, n(6..8)?);
+    let (h, mi, s) = (n(9..11)?, n(11..13)?, n(13..15)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 59 {
+        return None;
+    }
+    Some((
+        days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s,
+        manual,
+    ))
+}
+
+/// The Unix seconds in a backup file name (automatic or manual), see `parse_name`.
+#[cfg(test)]
+pub fn parse_backup_name(name: &str) -> Option<i64> {
+    parse_name(name).map(|(t, _)| t)
+}
+
+/// Whether an automatic backup is due: none yet, or the newest is older than a day. A newest one
+/// dated in the future (the clock was wrong when it was made) does not count.
+pub fn needs_backup(newest: Option<i64>, now: i64) -> bool {
+    newest.is_none_or(|t| t > now || now - t > MIN_GAP_SECS)
+}
+
+struct Entry {
+    at: i64,
+    path: PathBuf,
+    manual: bool,
+}
+
+/// Our backup files in `dir`, newest name first.
+fn entries(dir: &Path) -> Vec<Entry> {
+    let mut v: Vec<Entry> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let (at, manual) = parse_name(&e.file_name().to_string_lossy())?;
+            Some(Entry {
+                at,
+                path: e.path(),
+                manual,
+            })
+        })
+        .collect();
+    v.sort_by_key(|b| std::cmp::Reverse((b.at, b.manual)));
+    v
+}
+
+/// The backups in `dir` (automatic and manual), newest first (only files whose name is exactly ours).
+#[cfg(test)]
+pub fn list(dir: &Path) -> Vec<(i64, PathBuf)> {
+    entries(dir).into_iter().map(|e| (e.at, e.path)).collect()
+}
+
+/// Newest first, but the ones dated after `now` (made with a wrong clock) come last: they are the
+/// first to be rotated out and the last to be tried for a restore.
+fn by_trust(mut v: Vec<Entry>, now: i64) -> Vec<Entry> {
+    v.sort_by_key(|e| (e.at > now, std::cmp::Reverse(e.at)));
+    v
+}
+
+/// Deletes all but the newest `keep` automatic and `keep_manual` manual backups (backups dated
+/// after `now` count as the oldest) and any leftover temporary file of ours.
+pub fn rotate(dir: &Path, keep: usize, keep_manual: usize, now: i64) {
+    let (manual, auto): (Vec<Entry>, Vec<Entry>) = entries(dir).into_iter().partition(|e| e.manual);
+    for (group, limit) in [(auto, keep), (manual, keep_manual)] {
+        for e in by_trust(group, now).into_iter().skip(limit) {
+            if let Err(err) = fs::remove_file(&e.path) {
+                log::warn!("could not remove an old backup: {err}");
+            }
+        }
+    }
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if let Some(stem) = name.strip_suffix(TMP_SUFFIX)
+            && parse_name(stem).is_some()
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Creating a backup
+// ---------------------------------------------------------------------------------------------
+
+/// Writes a consistent copy of the open database into `dir` and rotates. Returns the file made.
+/// The copy is built as `<name>.tmp`, checked, and renamed, so no half-written or damaged file ever
+/// has the final name (and so never pushes a good backup out in `rotate`).
+pub fn create(db: &Db, dir: &Path, at: i64, manual: bool) -> AppResult<PathBuf> {
+    create_checked(db, dir, at, manual, &health)
+}
+
+fn create_checked(
+    db: &Db,
+    dir: &Path,
+    at: i64,
+    manual: bool,
+    verify: &dyn Fn(&Path) -> Health,
+) -> AppResult<PathBuf> {
+    fs::create_dir_all(dir).map_err(internal)?;
+    let name = backup_name_for(at, manual);
+    let target = dir.join(&name);
+    if target.exists() {
+        return Ok(target); // two backups in the same second: the first one stands
+    }
+    let tmp = dir.join(format!("{name}{TMP_SUFFIX}"));
+    let _ = fs::remove_file(&tmp);
+    let done = {
+        // One short statement under the lock: a read transaction over a few MB.
+        let conn = db.lock_conn();
+        conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])
+    };
+    if let Err(e) = done {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    if verify(&tmp) != Health::Ok {
+        let _ = fs::remove_file(&tmp);
+        return Err(internal("the new backup failed its integrity check"));
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(internal(e));
+    }
+    rotate(dir, KEEP, KEEP_MANUAL, at);
+    Ok(target)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Integrity check and recovery
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Health {
+    Ok,
+    /// `quick_check` reported problems, or the file is not a database at all.
+    Corrupt,
+    /// Could not be checked (locked, no permission...): says nothing about the file itself.
+    Unreadable,
+}
+
+/// Reads the answer of `PRAGMA quick_check` (one row per problem; a single "ok" when clean).
+fn verdict(r: rusqlite::Result<String>) -> Health {
+    match r {
+        Ok(s) if s == "ok" => Health::Ok,
+        Ok(_) => Health::Corrupt,
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if matches!(e.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) =>
+        {
+            Health::Corrupt
+        }
+        Err(_) => Health::Unreadable,
+    }
+}
+
+/// Runs `PRAGMA quick_check` on an existing file (never creates one).
+pub fn health(path: &Path) -> Health {
+    let conn = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        Ok(c) => c,
+        Err(_) => return Health::Unreadable,
+    };
+    verdict(conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
+}
+
+/// What the UI shows once, after a start that had to deal with a corrupted database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Notice {
+    /// The database was restored from the backup made at `at` (Unix seconds).
+    Restored { at: i64 },
+    /// No usable backup: the app started with an empty database.
+    ResetFresh,
+}
+
+/// Checks the database file in `data_dir` before it is opened. A corrupted one is set aside and
+/// replaced by the newest good backup (or left absent, so a fresh one is created). `Err` only when
+/// the corrupted file cannot be moved out of the way: opening it would fail, so the start stops with
+/// a clear message instead.
+pub fn prepare(data_dir: &Path, at: i64) -> Result<Option<Notice>, String> {
+    let db_path = data_dir.join(DB_NAME);
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    match health(&db_path) {
+        Health::Ok => Ok(None),
+        Health::Unreadable => {
+            log::warn!("database integrity could not be checked; opening it as is");
+            Ok(None)
+        }
+        Health::Corrupt => recover(data_dir, at).map(Some),
+    }
+}
+
+/// Moves `from` to `to`: a few renames (a virus scan or an indexer may hold the file for a moment),
+/// then copy and delete.
+fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for i in 0..3 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        if i < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    match fs::copy(from, to).and_then(|_| fs::remove_file(from)) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(last.unwrap_or(e)),
+    }
+}
+
+/// Makes sure a journal file of the corrupted database is no longer next to the new one: set
+/// aside, else deleted, else emptied (SQLite ignores an empty journal).
+fn clear_sidecar(from: &Path, to: &Path) -> std::io::Result<()> {
+    if set_aside(from, to).is_ok() || fs::remove_file(from).is_ok() {
+        return Ok(());
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(from)
+        .map(|_| ())
+}
+
+fn recover(data_dir: &Path, at: i64) -> Result<Notice, String> {
+    let tag = stamp(at);
+    // The journal files belong to the corrupted database: they go first and must really go, or a
+    // stale one could be replayed onto the restored file. Then the main file.
+    for ext in ["-wal", "-shm", "-journal", ""] {
+        let from = data_dir.join(format!("{DB_NAME}{ext}"));
+        if !from.exists() {
+            continue;
+        }
+        let to = data_dir.join(format!("{DB_NAME}{ext}.corrupt-{tag}"));
+        let moved = if ext.is_empty() {
+            set_aside(&from, &to)
+        } else {
+            clear_sidecar(&from, &to)
+        };
+        if let Err(e) = moved {
+            log::error!("could not set the corrupted database aside ({DB_NAME}{ext}): {e}");
+            return Err(format!(
+                "The database is damaged and could not be moved out of the way ({e}). Close other programs that may be using DealScout's data folder and start again."
+            ));
+        }
+    }
+    log::error!("the database failed its integrity check; kept as {DB_NAME}.corrupt-{tag}");
+    let db_path = data_dir.join(DB_NAME);
+    for e in by_trust(entries(&data_dir.join(DIR_NAME)), at) {
+        if health(&e.path) != Health::Ok {
+            log::warn!(
+                "backup {} is not usable, trying the previous one",
+                backup_name_for(e.at, e.manual)
+            );
+            continue;
+        }
+        let tmp = data_dir.join(format!("{DB_NAME}.restoring"));
+        let copied = fs::copy(&e.path, &tmp).and_then(|_| fs::rename(&tmp, &db_path));
+        match copied {
+            Ok(()) => {
+                log::warn!("database restored from the backup of {}", utc_stamp(e.at));
+                return Ok(Notice::Restored { at: e.at });
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp);
+                log::error!("could not restore from a backup: {err}");
+            }
+        }
+    }
+    log::error!("no usable backup; starting with a new database");
+    Ok(Notice::ResetFresh)
+}
+
+// ---------------------------------------------------------------------------------------------
+// App state and commands
+// ---------------------------------------------------------------------------------------------
+
+/// Shared by the startup backup, the periodic loop and the manual button.
+pub struct BackupState {
+    busy: AtomicBool,
+    last_attempt: AtomicI64,
+    failed: AtomicBool,
+    notice: Mutex<Option<Notice>>,
+}
+
+/// Clears the busy flag when a backup ends, even by panic.
+struct BusyGuard<'a>(&'a AtomicBool);
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupStatus {
+    /// Unix seconds of the newest backup.
+    pub last_backup: Option<i64>,
+    pub count: usize,
+    /// The last attempt failed (details only in the log).
+    pub failed: bool,
+    pub notice: Option<Notice>,
+}
+
+impl BackupState {
+    pub fn new(notice: Option<Notice>) -> Self {
+        BackupState {
+            busy: AtomicBool::new(false),
+            last_attempt: AtomicI64::new(0),
+            failed: AtomicBool::new(false),
+            notice: Mutex::new(notice),
+        }
+    }
+
+    /// Makes a backup (`force`: the manual button; otherwise only when one is due and the last
+    /// failure is not recent). `Ok(false)` = nothing to do, or another backup is running. Only
+    /// automatic attempts set the failure flag and the retry wait: a failed manual click is reported
+    /// to the user by its own error and must not read as "the automatic backup failed".
+    pub fn run(&self, db: &Db, data_dir: &Path, at: i64, force: bool) -> AppResult<bool> {
+        if self
+            .busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        let _busy = BusyGuard(&self.busy);
+        let dir = data_dir.join(DIR_NAME);
+        if !force {
+            // Backups dated after `at` (a wrong clock when they were made) do not count.
+            let newest = entries(&dir)
+                .into_iter()
+                .filter(|e| !e.manual && e.at <= at)
+                .map(|e| e.at)
+                .max();
+            let retry_at = self.last_attempt.load(Ordering::Acquire) + RETRY_AFTER_FAILURE;
+            if !needs_backup(newest, at) || (self.failed.load(Ordering::Acquire) && at < retry_at) {
+                return Ok(false);
+            }
+        }
+        if !force {
+            self.last_attempt.store(at, Ordering::Release);
+        }
+        match create(db, &dir, at, force) {
+            Ok(_) => {
+                self.failed.store(false, Ordering::Release);
+                log::info!(
+                    "database backup made ({KEEP} automatic and {KEEP_MANUAL} manual kept at most)"
+                );
+                Ok(true)
+            }
+            Err(e) => {
+                if !force {
+                    self.failed.store(true, Ordering::Release);
+                }
+                log::warn!("database backup failed: {e}");
+                Err(e)
+            }
+        }
+    }
+
+    pub fn status(&self, data_dir: &Path, now: i64) -> BackupStatus {
+        let all = by_trust(entries(&data_dir.join(DIR_NAME)), now);
+        BackupStatus {
+            last_backup: all.first().map(|e| e.at),
+            count: all.len(),
+            failed: self.failed.load(Ordering::Acquire),
+            notice: crate::guard::lock(&self.notice).clone(),
+        }
+    }
+
+    pub fn dismiss_notice(&self) {
+        *crate::guard::lock(&self.notice) = None;
+    }
+}
+
+fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
+    app.path().app_data_dir().map_err(internal)
+}
+
+/// An automatic backup if one is due (startup and the periodic loop). Blocking: call it off the
+/// async threads. Failures are only logged and shown in the status.
+pub fn auto_blocking(app: &AppHandle) {
+    let (Some(db), Some(state)) = (app.try_state::<Db>(), app.try_state::<BackupState>()) else {
+        return;
+    };
+    let Ok(dir) = data_dir(app) else { return };
+    let _ = state.run(&db, &dir, now_secs(), false);
+}
+
+/// `auto_blocking` on the blocking pool, for async callers.
+pub async fn auto(app: &AppHandle) {
+    let app = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || auto_blocking(&app)).await;
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(internal)?
+}
+
+#[tauri::command]
+pub async fn get_backup_status(app: AppHandle) -> AppResult<BackupStatus> {
+    blocking(move || {
+        let state = app.state::<BackupState>();
+        Ok(state.status(&data_dir(&app)?, now_secs()))
+    })
+    .await
+}
+
+/// Result of the "Back up now" button.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupNow {
+    /// `false`: another backup was running and nothing was made.
+    pub made: bool,
+    pub status: BackupStatus,
+}
+
+/// The "Back up now" button.
+#[tauri::command]
+pub async fn backup_now(app: AppHandle) -> AppResult<BackupNow> {
+    blocking(move || {
+        let state = app.state::<BackupState>();
+        let dir = data_dir(&app)?;
+        let at = now_secs();
+        let made = state.run(&app.state::<Db>(), &dir, at, true)?;
+        Ok(BackupNow {
+            made,
+            status: state.status(&dir, at),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn dismiss_backup_notice(app: AppHandle) {
+    app.state::<BackupState>().dismiss_notice();
+}
+
+/// Opens the backups folder in the file manager.
+#[tauri::command]
+pub async fn open_backup_dir(app: AppHandle) -> AppResult<()> {
+    blocking(move || {
+        use tauri_plugin_opener::OpenerExt;
+        let dir = data_dir(&app)?.join(DIR_NAME);
+        fs::create_dir_all(&dir).map_err(internal)?;
+        app.opener()
+            .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+            .map_err(internal)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    /// A unique empty folder under the system temp dir, removed on drop.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new() -> Tmp {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "dealscout-test-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const T0: i64 = 1_797_775_503; // 2026-12-20 14:05:03 UTC
+    /// A "now" after every time the tests use.
+    const NOW: i64 = T0 + 100 * 86_400;
+
+    fn db_with(path: &Path, key: &str) -> Db {
+        let db = Db::open(path).unwrap();
+        db.set_setting("marker", key).unwrap();
+        db
+    }
+
+    fn marker(path: &Path) -> Option<String> {
+        let c = Connection::open(path).ok()?;
+        c.query_row("SELECT value FROM settings WHERE key='marker'", [], |r| {
+            r.get(0)
+        })
+        .ok()
+    }
+
+    fn garbage(path: &Path) {
+        fs::write(path, vec![b'x'; 4096]).unwrap();
+    }
+
+    #[test]
+    fn names_are_sortable_and_round_trip() {
+        assert_eq!(backup_name(T0), "dealscout-20261220-140503.db");
+        assert_eq!(parse_backup_name("dealscout-20261220-140503.db"), Some(T0));
+        assert_eq!(parse_backup_name(&backup_name(0)), Some(0));
+        assert!(backup_name(T0) < backup_name(T0 + 1));
+        assert!(backup_name(T0) < backup_name(T0 + 86_400 * 40));
+    }
+
+    #[test]
+    fn only_exact_names_parse() {
+        for bad in [
+            "dealscout.db",
+            "dealscout-20261220-140503.db.tmp",
+            "dealscout-20261220-140503.db.corrupt-1",
+            "dealscout-20261320-140503.db",
+            "dealscout-20261220-250503.db",
+            "dealscout-2026122-1405030.db",
+            "dealscout-2026122a-140503.db",
+            "other-20261220-140503.db",
+            "",
+        ] {
+            assert_eq!(parse_backup_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_backup_is_due_after_a_day() {
+        assert!(needs_backup(None, T0));
+        assert!(!needs_backup(Some(T0), T0 + 3600));
+        assert!(!needs_backup(Some(T0), T0 + MIN_GAP_SECS));
+        assert!(needs_backup(Some(T0), T0 + MIN_GAP_SECS + 1));
+        assert!(
+            needs_backup(Some(T0 + 100), T0),
+            "a backup dated in the future does not count"
+        );
+    }
+
+    #[test]
+    fn create_copies_the_data_and_keeps_only_the_last_five() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        // A stranger in the folder, and a stale temp file of ours.
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+        fs::write(dir.join(format!("{}.tmp", backup_name(T0 - 5))), "half").unwrap();
+        for i in 0..8 {
+            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+        }
+        let all = list(&dir);
+        assert_eq!(all.len(), KEEP);
+        assert_eq!(all[0].0, T0 + 7 * 86_400, "newest first");
+        assert_eq!(all[KEEP - 1].0, T0 + 3 * 86_400, "the oldest three went");
+        assert!(
+            dir.join("notes.txt").exists(),
+            "other files are never touched"
+        );
+        assert!(
+            !dir.join(format!("{}.tmp", backup_name(T0 - 5))).exists(),
+            "a stale temporary file is cleaned"
+        );
+        assert_eq!(health(&all[0].1), Health::Ok);
+        assert_eq!(marker(&all[0].1).as_deref(), Some("v1"));
+    }
+
+    #[test]
+    fn two_backups_in_one_second_keep_the_first() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        create(&db, &dir, T0, false).unwrap();
+        db.set_setting("marker", "v2").unwrap();
+        create(&db, &dir, T0, false).unwrap();
+        assert_eq!(list(&dir).len(), 1);
+        assert_eq!(marker(&list(&dir)[0].1).as_deref(), Some("v1"));
+    }
+
+    #[test]
+    fn a_failed_backup_leaves_no_file_with_the_final_name() {
+        let t = Tmp::new();
+        let db = Db::open_in_memory().unwrap();
+        // The "folder" is a file, so nothing can be created in it.
+        let blocker = t.0.join(DIR_NAME);
+        fs::write(&blocker, "x").unwrap();
+        assert!(create(&db, &blocker, T0, false).is_err());
+        assert!(list(&t.0).is_empty());
+    }
+
+    #[test]
+    fn a_healthy_database_is_left_alone() {
+        let t = Tmp::new();
+        drop(db_with(&t.0.join(DB_NAME), "v1"));
+        assert_eq!(prepare(&t.0, T0), Ok(None));
+        assert_eq!(marker(&t.0.join(DB_NAME)).as_deref(), Some("v1"));
+        // No database yet (first run): nothing to check.
+        let fresh = Tmp::new();
+        assert_eq!(prepare(&fresh.0, T0), Ok(None));
+    }
+
+    #[test]
+    fn garbage_is_corrupt_and_a_missing_file_is_unreadable() {
+        let t = Tmp::new();
+        garbage(&t.0.join("bad.db"));
+        assert_eq!(health(&t.0.join("bad.db")), Health::Corrupt);
+        assert_eq!(health(&t.0.join("nope.db")), Health::Unreadable);
+        assert!(
+            !t.0.join("nope.db").exists(),
+            "the check never creates a file"
+        );
+    }
+
+    #[test]
+    fn a_corrupted_database_is_restored_from_the_newest_good_backup() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        let dir = t.0.join(DIR_NAME);
+        let db = db_with(&path, "old");
+        create(&db, &dir, T0, false).unwrap();
+        db.set_setting("marker", "newer").unwrap();
+        create(&db, &dir, T0 + 86_400, false).unwrap();
+        drop(db);
+        garbage(&path);
+        fs::write(t.0.join("dealscout.db-wal"), "stale journal").unwrap();
+
+        let notice = prepare(&t.0, T0 + 3 * 86_400);
+        assert_eq!(notice, Ok(Some(Notice::Restored { at: T0 + 86_400 })));
+        assert_eq!(marker(&path).as_deref(), Some("newer"));
+        assert!(
+            !t.0.join("dealscout.db-wal").exists(),
+            "the old journal must not follow"
+        );
+        let aside: Vec<String> = fs::read_dir(&t.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".corrupt-"))
+            .collect();
+        assert!(!aside.is_empty(), "the corrupted file is kept: {aside:?}");
+        assert_eq!(list(&dir).len(), 2, "the backups stay where they were");
+        // The restored file opens like any other.
+        assert_eq!(
+            Db::open(&path)
+                .unwrap()
+                .get_setting("marker")
+                .unwrap()
+                .as_deref(),
+            Some("newer")
+        );
+    }
+
+    #[test]
+    fn a_bad_newest_backup_is_skipped() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        let dir = t.0.join(DIR_NAME);
+        let db = db_with(&path, "good");
+        create(&db, &dir, T0, false).unwrap();
+        drop(db);
+        // A newer backup that is itself damaged.
+        garbage(&dir.join(backup_name(T0 + 86_400)));
+        garbage(&path);
+        assert_eq!(
+            prepare(&t.0, T0 + 2 * 86_400),
+            Ok(Some(Notice::Restored { at: T0 }))
+        );
+        assert_eq!(marker(&path).as_deref(), Some("good"));
+    }
+
+    #[test]
+    fn with_no_good_backup_the_app_starts_fresh_and_keeps_the_corrupted_file() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        garbage(&path);
+        let dir = t.0.join(DIR_NAME);
+        fs::create_dir_all(&dir).unwrap();
+        garbage(&dir.join(backup_name(T0)));
+        assert_eq!(prepare(&t.0, T0 + 10), Ok(Some(Notice::ResetFresh)));
+        assert!(
+            !path.exists(),
+            "a new database is created by the normal open"
+        );
+        assert!(
+            t.0.join(format!("{DB_NAME}.corrupt-{}", stamp(T0 + 10)))
+                .exists()
+        );
+        assert!(Db::open(&path).is_ok());
+    }
+
+    #[test]
+    fn no_backups_at_all_also_starts_fresh() {
+        let t = Tmp::new();
+        garbage(&t.0.join(DB_NAME));
+        assert_eq!(prepare(&t.0, T0), Ok(Some(Notice::ResetFresh)));
+    }
+
+    #[test]
+    fn state_backs_up_once_a_day_and_never_twice_at_once() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, false).unwrap());
+        assert!(!st.run(&db, &t.0, T0 + 3600, false).unwrap(), "not due yet");
+        assert!(
+            st.run(&db, &t.0, T0 + 3600, true).unwrap(),
+            "the button always works"
+        );
+        assert!(st.run(&db, &t.0, T0 + MIN_GAP_SECS + 7200, false).unwrap());
+        assert_eq!(st.status(&t.0, NOW).count, 3);
+        // Another backup in progress: skipped, and the flag is released afterwards.
+        st.busy.store(true, Ordering::Release);
+        assert!(!st.run(&db, &t.0, T0 + 9 * 86_400, true).unwrap());
+        st.busy.store(false, Ordering::Release);
+        assert!(st.run(&db, &t.0, T0 + 9 * 86_400, true).unwrap());
+        assert!(!st.busy.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_failure_shows_in_the_status_and_waits_before_retrying() {
+        let t = Tmp::new();
+        let db = Db::open_in_memory().unwrap();
+        fs::write(t.0.join(DIR_NAME), "x").unwrap(); // a file where the folder should be
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, false).is_err());
+        assert!(st.status(&t.0, NOW).failed);
+        assert!(
+            !st.run(&db, &t.0, T0 + 60, false).unwrap(),
+            "too soon to retry"
+        );
+        assert!(
+            st.run(&db, &t.0, T0 + RETRY_AFTER_FAILURE + 1, false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_notice_is_shown_until_dismissed() {
+        let st = BackupState::new(Some(Notice::ResetFresh));
+        let t = Tmp::new();
+        assert_eq!(st.status(&t.0, NOW).notice, Some(Notice::ResetFresh));
+        st.dismiss_notice();
+        assert_eq!(st.status(&t.0, NOW).notice, None);
+        let json = serde_json::to_string(&Notice::Restored { at: 5 }).unwrap();
+        assert_eq!(json, r#"{"kind":"restored","at":5}"#);
+        assert_eq!(
+            serde_json::to_string(&Notice::ResetFresh).unwrap(),
+            r#"{"kind":"resetFresh"}"#
+        );
+    }
+
+    #[test]
+    fn manual_names_parse_and_are_told_apart() {
+        let n = backup_name_for(T0, true);
+        assert_eq!(n, "dealscout-20261220-140503-manual.db");
+        assert_eq!(parse_name(&n), Some((T0, true)));
+        assert_eq!(parse_name(&backup_name(T0)), Some((T0, false)));
+        assert_eq!(parse_name("dealscout-20261220-140503-other.db"), None);
+    }
+
+    #[test]
+    fn a_copy_that_fails_its_check_is_never_kept_and_pushes_nothing_out() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        for i in 0..KEEP as i64 {
+            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+        }
+        let before = list(&dir);
+        for i in 0..8 {
+            let r = create_checked(&db, &dir, T0 + (10 + i) * 86_400, false, &|_| {
+                Health::Corrupt
+            });
+            assert!(r.is_err());
+        }
+        assert_eq!(list(&dir), before, "the good backups are untouched");
+        assert!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")),
+            "no temporary file is left"
+        );
+    }
+
+    #[test]
+    fn manual_backups_keep_their_own_count_and_never_evict_the_daily_ones() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        for i in 0..KEEP as i64 {
+            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+        }
+        for i in 0..10 {
+            create(&db, &dir, T0 + 10 * 86_400 + i, true).unwrap();
+        }
+        let all = entries(&dir);
+        assert_eq!(all.iter().filter(|e| !e.manual).count(), KEEP);
+        assert_eq!(all.iter().filter(|e| e.manual).count(), KEEP_MANUAL);
+        assert_eq!(
+            all.iter().filter(|e| !e.manual).map(|e| e.at).min(),
+            Some(T0),
+            "the oldest daily copy is still there"
+        );
+    }
+
+    #[test]
+    fn a_manual_backup_does_not_count_as_the_daily_one() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, true).unwrap());
+        assert!(
+            st.run(&db, &t.0, T0 + 60, false).unwrap(),
+            "no automatic one yet, so one is due"
+        );
+    }
+
+    #[test]
+    fn backups_dated_in_the_future_neither_block_the_daily_one_nor_stay() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        fs::create_dir_all(&dir).unwrap();
+        let future = T0 + 3 * 365 * 86_400;
+        fs::copy(
+            create(&db, &dir, T0 - 10 * 86_400, false).unwrap(),
+            dir.join(backup_name(future)),
+        )
+        .unwrap();
+        let st = BackupState::new(None);
+        assert!(
+            st.run(&db, &t.0, T0, false).unwrap(),
+            "the one from the future does not count"
+        );
+        // Filling the folder with real ones rotates the future one out first.
+        for i in 1..=KEEP as i64 {
+            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+        }
+        assert!(!dir.join(backup_name(future)).exists());
+        assert_eq!(entries(&dir).len(), KEEP);
+        // And it would be the last one tried for a restore.
+        let e = by_trust(
+            vec![
+                Entry {
+                    at: future,
+                    path: PathBuf::from("f"),
+                    manual: false,
+                },
+                Entry {
+                    at: T0,
+                    path: PathBuf::from("a"),
+                    manual: false,
+                },
+            ],
+            T0 + 10,
+        );
+        assert_eq!(e[0].at, T0);
+    }
+
+    #[test]
+    fn a_failed_manual_backup_is_not_an_automatic_failure() {
+        let t = Tmp::new();
+        let db = Db::open_in_memory().unwrap();
+        fs::write(t.0.join(DIR_NAME), "x").unwrap();
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, true).is_err());
+        assert!(!st.status(&t.0, NOW).failed);
+        // Nor does it hold back the automatic one.
+        assert!(st.run(&db, &t.0, T0 + 1, false).is_err());
+    }
+
+    #[test]
+    fn a_busy_backup_reports_that_nothing_was_made() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = BackupState::new(None);
+        st.busy.store(true, Ordering::Release);
+        assert!(!st.run(&db, &t.0, T0, true).unwrap());
+        assert_eq!(st.status(&t.0, NOW).count, 0);
+    }
+
+    /// A valid database with enough rows to span many pages.
+    fn big_db(path: &Path) {
+        let db = db_with(path, "big");
+        for i in 0..60 {
+            db.set_setting(&format!("pad{i}"), &"x".repeat(3000))
+                .unwrap();
+        }
+    }
+
+    /// Overwrites one page in the middle of the file, leaving the header and the rest valid.
+    fn damage_a_page(path: &Path) {
+        let mut bytes = fs::read(path).unwrap();
+        let from = 4096 * 12;
+        assert!(
+            bytes.len() > from + 4096,
+            "the database must span many pages"
+        );
+        bytes[from..from + 4096].fill(0xFF);
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_page_in_a_valid_file_is_corrupt() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        big_db(&path);
+        assert_eq!(health(&path), Health::Ok);
+        damage_a_page(&path);
+        assert_eq!(health(&path), Health::Corrupt);
+        // A quick_check that answers with a problem row (not an error) is corrupt too.
+        assert_eq!(
+            verdict(Ok(
+                "*** in database main ***\nPage 3: btreeInitPage() returns error code 11".into()
+            )),
+            Health::Corrupt
+        );
+        assert_eq!(verdict(Ok("ok".into())), Health::Ok);
+        assert_eq!(
+            verdict(Err(rusqlite::Error::QueryReturnedNoRows)),
+            Health::Unreadable
+        );
+    }
+
+    #[test]
+    fn a_database_with_a_damaged_page_is_restored_from_backup() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        let dir = t.0.join(DIR_NAME);
+        big_db(&path);
+        create(&Db::open(&path).unwrap(), &dir, T0, false).unwrap();
+        damage_a_page(&path);
+        assert_eq!(
+            prepare(&t.0, T0 + 86_400),
+            Ok(Some(Notice::Restored { at: T0 }))
+        );
+        assert_eq!(marker(&path).as_deref(), Some("big"));
+        assert_eq!(health(&path), Health::Ok);
+    }
+
+    #[test]
+    fn journal_files_next_to_the_corrupted_database_do_not_follow_it() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        let dir = t.0.join(DIR_NAME);
+        let db = db_with(&path, "good");
+        create(&db, &dir, T0, false).unwrap();
+        drop(db);
+        garbage(&path);
+        for ext in ["-wal", "-shm", "-journal"] {
+            fs::write(t.0.join(format!("{DB_NAME}{ext}")), "stale").unwrap();
+        }
+        // The wal cannot be renamed (its aside name is taken by a folder): it is deleted instead.
+        fs::create_dir_all(t.0.join(format!("{DB_NAME}-wal.corrupt-{}", stamp(T0 + 5)))).unwrap();
+        assert_eq!(prepare(&t.0, T0 + 5), Ok(Some(Notice::Restored { at: T0 })));
+        for ext in ["-wal", "-shm", "-journal"] {
+            assert!(!t.0.join(format!("{DB_NAME}{ext}")).exists(), "{ext}");
+        }
+        assert_eq!(marker(&path).as_deref(), Some("good"));
+    }
+
+    #[test]
+    fn when_the_corrupted_file_cannot_be_set_aside_the_start_reports_it() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        garbage(&path);
+        // The name it would be moved to is taken by a folder, so the move cannot work.
+        fs::create_dir_all(t.0.join(format!("{DB_NAME}.corrupt-{}", stamp(T0)))).unwrap();
+        let r = prepare(&t.0, T0);
+        assert!(r.is_err(), "{r:?}");
+        assert!(path.is_file(), "the damaged file is left where it was");
+    }
+}
