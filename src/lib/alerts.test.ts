@@ -37,6 +37,17 @@ describe("alertNotification", () => {
     const c: Alert = { ...a("Cheap", "cheaper"), steamPrice: null, price: 2000, discount: 33 };
     expect(alertNotification([c], t, "en")!.body).toBe("-33% vs Steam · $20.00");
   });
+  it("words a bundle alert", () => {
+    const b: Alert = { ...a("Base Game", "bundle"), bundleName: "Big Pack", discount: 30, price: 7000, steamPrice: 10000, url: "https://store.steampowered.com/bundle/500/" };
+    const n = alertNotification([b], t, "en")!;
+    expect(n.title).toBe("Bundle Big Pack completes Base Game");
+    expect(n.body).toBe("$70.00 (30% less than buying separately)");
+    const pt = alertNotification([b], (k, p) => translate("pt-BR", k, p), "pt-BR")!;
+    expect(pt.title).toBe("Pacote Big Pack completa Base Game");
+    expect(pt.body).toContain("economia de 30% sobre comprar separado");
+    const lines = alertNotification([b, a("Sale")], t, "en")!.body.split("\n");
+    expect(lines[0]).toBe("▣ Base Game via Big Pack: $70.00 (-30%)");
+  });
   it("is nothing without alerts", () => {
     expect(alertNotification([], t, "en")).toBeNull();
   });

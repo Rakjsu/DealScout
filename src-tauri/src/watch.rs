@@ -5,11 +5,11 @@
 use crate::{
     db::Db,
     error::{AppError, AppResult},
-    scan::ScanState,
+    scan::{GameBundle, ScanResult, ScanState},
     secrets,
     sources::{
         ggdeals::{GgDeals, GgPrices},
-        steam::{AppDetails, Price, Steam},
+        steam::{AppDetails, Price, Steam, SteamBundle},
     },
 };
 use rusqlite::params;
@@ -62,6 +62,8 @@ pub enum AlertKind {
     Low,
     /// An official store outside Steam is at least the chosen percent cheaper than Steam.
     Cheaper,
+    /// A Steam bundle completes a game for less than buying its missing items one by one.
+    Bundle,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -80,6 +82,11 @@ pub struct Alert {
     /// Cheaper alerts only: the GG.deals page of the item (https).
     #[serde(default)]
     pub url: Option<String>,
+    /// Bundle alerts only: the bundle's name (`name` is then the game it completes, `price` what
+    /// Steam charges for the missing items through the bundle, `steam_price` buying them separately
+    /// and `discount` the saving in percent).
+    #[serde(default)]
+    pub bundle_name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -207,6 +214,287 @@ pub fn cheaper_extra_ids(
     (extra, dropped)
 }
 
+/// Re-alert a bundle while it still saves when the saving grew by at least this many points.
+const BUNDLE_REALERT: u32 = 10;
+
+/// What completing a game through a Steam bundle costs, against buying the same missing items one
+/// by one at their current Steam prices (all cents of `currency`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BundleCost {
+    /// Missing items that are not free.
+    pub count: u32,
+    /// Sum of their current Steam prices.
+    pub separate: i64,
+    /// What Steam charges for them through the bundle: the whole bundle price when it is sold only
+    /// whole, otherwise the same items with the bundle discount (the "complete the set" rule).
+    pub price: i64,
+    pub currency: String,
+    /// The comparison can be off (the bundle holds other unowned items, or some missing item has
+    /// no usable current price): no alert is raised for it.
+    pub incomplete: bool,
+}
+
+/// Port of `bundleValue` in `src/lib/bundleValue.ts`, with current prices from `items`. None when
+/// no missing item has a price to compare. A missing item absent from `items` counts as unpriced.
+pub fn bundle_cost(b: &GameBundle, items: &HashMap<u32, &AppDetails>) -> Option<BundleCost> {
+    let mut seen = HashSet::new();
+    let ids: Vec<u32> = b
+        .missing
+        .iter()
+        .copied()
+        .filter(|a| seen.insert(*a))
+        .collect();
+    let free = |id: &u32| items.get(id).is_some_and(|d| d.is_free);
+    let paid: Vec<u32> = ids.into_iter().filter(|id| !free(id)).collect();
+    let price_of = |id: &u32| items.get(id).and_then(|d| d.price.as_ref());
+    let currency = paid.iter().find_map(&price_of)?.currency.clone();
+    let separate: i64 = paid
+        .iter()
+        .filter_map(price_of)
+        .filter(|p| p.currency == currency)
+        .map(|p| p.final_)
+        .sum();
+    let priced = paid
+        .iter()
+        .filter_map(price_of)
+        .filter(|p| p.currency == currency)
+        .count();
+    let unpriced = paid.len() - priced;
+    let price = if b.must_purchase_as_set {
+        b.final_price
+    } else {
+        (separate * i64::from(100 - b.bundle_discount_pct.min(100)) + 50) / 100
+    };
+    Some(BundleCost {
+        count: paid.len() as u32,
+        separate,
+        price,
+        currency,
+        incomplete: b.other_unowned > 0 || unpriced > 0,
+    })
+}
+
+/// How much the bundle saves over buying separately, in whole percent (floored); 0 when it does
+/// not save anything or there is nothing to compare.
+pub fn saving_percent(separate: i64, price: i64) -> u32 {
+    if separate <= 0 || price >= separate {
+        return 0;
+    }
+    ((separate - price) * 100 / separate) as u32
+}
+
+/// Decides the alert for one bundle, like `judge_cheaper`. `prev` is the stored saving (None =
+/// never seen: only records a baseline, so the first check after an update never floods). Alerts
+/// when the saving reaches `threshold` after being below it, or while above it when it grew by
+/// BUNDLE_REALERT points over the stored value. Off at threshold 0 (the stored state is kept).
+/// Returns (alert percent, new state).
+pub fn judge_bundle(prev: Option<u32>, now: u32, threshold: u32) -> (Option<u32>, Option<u32>) {
+    if threshold == 0 {
+        return (None, prev);
+    }
+    let Some(old) = prev else {
+        return (None, Some(now));
+    };
+    if now < threshold {
+        return (None, Some(now));
+    }
+    if old < threshold || now >= old + BUNDLE_REALERT {
+        return (Some(now), Some(now));
+    }
+    (None, Some(old))
+}
+
+pub fn bundle_url(bundleid: u32) -> String {
+    format!("https://store.steampowered.com/bundle/{bundleid}/")
+}
+
+/// The scan's bundles with the price, discount and name Steam reports now. Bundles Steam did not
+/// return (no longer sold, or the fetch failed) are left out: their state is kept untouched.
+pub fn refresh_bundles(
+    scanned: &[GameBundle],
+    details: &HashMap<u32, SteamBundle>,
+) -> Vec<GameBundle> {
+    scanned
+        .iter()
+        .filter_map(|g| {
+            let d = details.get(&g.bundleid)?;
+            Some(GameBundle {
+                name: d.name.clone(),
+                final_price: d.final_price,
+                bundle_discount_pct: d.bundle_discount_pct,
+                must_purchase_as_set: d.must_purchase_as_set,
+                ..g.clone()
+            })
+        })
+        .collect()
+}
+
+/// Stored state of a bundle for one game: its saving in percent. Key = (bundleid, game appid).
+pub type BundleKey = (u32, u32);
+
+/// The bundle alerts of a check and the state changes to store (None = forget the bundle). Muted
+/// games raise nothing and forget their bundles, so unmuting records a baseline again. Bundles
+/// that cannot be compared reliably keep their stored state.
+pub fn bundle_alerts(
+    bundles: &[GameBundle],
+    game_names: &HashMap<u32, String>,
+    items: &HashMap<u32, &AppDetails>,
+    prev: &HashMap<BundleKey, u32>,
+    muted: &HashSet<u32>,
+    threshold: u32,
+) -> (Vec<Alert>, Vec<(BundleKey, Option<u32>)>) {
+    let mut alerts = Vec::new();
+    let mut states = Vec::new();
+    for b in bundles {
+        let key = (b.bundleid, b.game_appid);
+        if muted.contains(&b.game_appid) {
+            states.push((key, None));
+            continue;
+        }
+        let Some(cost) = bundle_cost(b, items).filter(|c| !c.incomplete) else {
+            continue;
+        };
+        let now = saving_percent(cost.separate, cost.price);
+        let (alert, state) = judge_bundle(prev.get(&key).copied(), now, threshold);
+        states.push((key, state));
+        if let Some(pct) = alert {
+            alerts.push(Alert {
+                appid: b.game_appid,
+                name: game_names
+                    .get(&b.game_appid)
+                    .cloned()
+                    .unwrap_or_else(|| b.name.clone()),
+                kind: AlertKind::Bundle,
+                discount: pct,
+                price: cost.price,
+                currency: cost.currency,
+                steam_price: Some(cost.separate),
+                url: Some(bundle_url(b.bundleid)),
+                bundle_name: Some(b.name.clone()),
+            });
+        }
+    }
+    (alerts, states)
+}
+
+fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
+    let conn = db.conn.lock().unwrap();
+    let mut st = conn.prepare("SELECT bundleid, game_appid, saving_pct FROM bundle_state")?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                (r.get::<_, u32>(0)?, r.get::<_, u32>(1)?),
+                r.get::<_, u32>(2)?,
+            ))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(rows)
+}
+
+fn store_bundle_state(db: &Db, states: &[(BundleKey, Option<u32>)]) -> AppResult<()> {
+    let mut conn = db.conn.lock().unwrap();
+    let tx = conn.transaction()?;
+    for ((bundleid, game), pct) in states {
+        match pct {
+            Some(p) => tx.execute(
+                "INSERT INTO bundle_state(bundleid, game_appid, saving_pct) VALUES(?1,?2,?3)
+                 ON CONFLICT(bundleid, game_appid) DO UPDATE SET saving_pct=excluded.saving_pct",
+                params![bundleid, game, p],
+            )?,
+            None => tx.execute(
+                "DELETE FROM bundle_state WHERE bundleid=?1 AND game_appid=?2",
+                params![bundleid, game],
+            )?,
+        };
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// A saved scan older than this is not trusted for bundle alerts: items bought since would still
+/// be priced as missing.
+const BUNDLE_SCAN_MAX_AGE: i64 = 14 * 86_400;
+
+/// Whether a scan saved at `scanned_at` (0 = unknown, trusted) is still fresh enough at `now`.
+pub fn scan_fresh_for_bundles(scanned_at: i64, now: i64) -> bool {
+    scanned_at <= 0 || now - scanned_at <= BUNDLE_SCAN_MAX_AGE
+}
+
+/// Prices of every item a bundle comparison may need: the DLCs saved with the scan (including the
+/// covered and region-locked ones the price check does not follow) overridden by the fresh prices
+/// of the check.
+pub fn bundle_price_map<'a>(
+    scan_items: &'a [crate::scan::MissingDlc],
+    fresh: &HashMap<u32, &'a AppDetails>,
+) -> HashMap<u32, &'a AppDetails> {
+    let mut m: HashMap<u32, &AppDetails> =
+        scan_items.iter().map(|i| (i.dlc.appid, &i.dlc)).collect();
+    m.extend(fresh.iter().map(|(k, v)| (*k, *v)));
+    m
+}
+
+/// Stored bundle states whose (bundle, game) is no longer in the scan: to forget.
+pub fn stale_bundle_states(
+    prev: &HashMap<BundleKey, u32>,
+    scanned: &[GameBundle],
+) -> Vec<(BundleKey, Option<u32>)> {
+    let keep: HashSet<BundleKey> = scanned.iter().map(|b| (b.bundleid, b.game_appid)).collect();
+    let mut gone: Vec<BundleKey> = prev.keys().filter(|k| !keep.contains(k)).copied().collect();
+    gone.sort_unstable();
+    gone.into_iter().map(|k| (k, None)).collect()
+}
+
+/// Forgets every stored bundle saving (another account or region: they belong to the old one).
+pub fn clear_bundle_state(db: &Db) -> AppResult<()> {
+    db.conn
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM bundle_state", [])?;
+    Ok(())
+}
+
+/// Bundle alerts for the bundles of the last saved scan (no new discovery: only their prices are
+/// refreshed, at most a day old, in batches). Does nothing when the threshold is off.
+async fn bundle_step(
+    steam: &Steam,
+    db: &Db,
+    cc: &str,
+    items: &HashMap<u32, &AppDetails>,
+    muted: &HashSet<u32>,
+    threshold: u32,
+) -> AppResult<Vec<Alert>> {
+    if threshold == 0 {
+        return Ok(Vec::new());
+    }
+    let scan: Option<ScanResult> = db
+        .cache_get_aged(crate::scan::LAST_SCAN_KEY)?
+        .and_then(|(v, _)| serde_json::from_str(&v).ok());
+    let Some(scan) = scan.filter(|r| scan_fresh_for_bundles(r.scanned_at, now())) else {
+        return Ok(Vec::new());
+    };
+    let prev = load_bundle_state(db)?;
+    let mut states = stale_bundle_states(&prev, &scan.bundles);
+    if scan.bundles.is_empty() {
+        store_bundle_state(db, &states)?;
+        return Ok(Vec::new());
+    }
+    let mut ids: Vec<u32> = scan.bundles.iter().map(|b| b.bundleid).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let details = steam.bundle_details(db, &ids, cc, |_, _| {}).await?;
+    let bundles = refresh_bundles(&scan.bundles, &details);
+    let names: HashMap<u32, String> = scan
+        .items
+        .iter()
+        .map(|m| (m.game_appid, m.game_name.clone()))
+        .collect();
+    let prices = bundle_price_map(&scan.items, items);
+    let (alerts, changed) = bundle_alerts(&bundles, &names, &prices, &prev, muted, threshold);
+    states.extend(changed);
+    store_bundle_state(db, &states)?;
+    Ok(alerts)
+}
+
 /// Setting that holds the muted list (JSON array of `Muted`).
 const MUTED_SETTING: &str = "muted";
 /// Most entries the muted list keeps.
@@ -297,6 +585,7 @@ pub fn item_alerts(
             currency: p.currency.clone(),
             steam_price: None,
             url: None,
+            bundle_name: None,
         });
     }
     if let Some((pct, g)) = cheaper
@@ -311,6 +600,7 @@ pub fn item_alerts(
             currency: g.currency.clone(),
             steam_price: Some(p.final_),
             url: Some(g.url.clone()).filter(|u| !u.is_empty()),
+            bundle_name: None,
         });
     }
     out
@@ -333,6 +623,7 @@ fn kind_str(k: AlertKind) -> &'static str {
         AlertKind::Sale => "sale",
         AlertKind::Low => "low",
         AlertKind::Cheaper => "cheaper",
+        AlertKind::Bundle => "bundle",
     }
 }
 
@@ -345,8 +636,8 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
-            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency, steam_price, url)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         )?;
         for a in alerts {
             st.execute(params![
@@ -358,7 +649,8 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
                 a.price,
                 a.currency,
                 a.steam_price,
-                a.url
+                a.url,
+                a.bundle_name
             ])?;
         }
     }
@@ -374,7 +666,7 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
 pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
     let conn = db.conn.lock().unwrap();
     let mut st = conn.prepare(
-        "SELECT at, appid, name, kind, discount, price, currency, steam_price, url FROM alert_log ORDER BY at DESC, id ASC",
+        "SELECT at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name FROM alert_log ORDER BY at DESC, id ASC",
     )?;
     let mut out = Vec::new();
     for row in st.query_map([], |r| {
@@ -388,12 +680,15 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
             r.get::<_, String>(6)?,
             r.get::<_, Option<i64>>(7)?,
             r.get::<_, Option<String>>(8)?,
+            r.get::<_, Option<String>>(9)?,
         ))
     })? {
-        let (at, appid, name, kind, discount, price, currency, steam_price, url) = row?;
+        let (at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name) =
+            row?;
         let kind = match kind.as_str() {
             "low" => AlertKind::Low,
             "cheaper" => AlertKind::Cheaper,
+            "bundle" => AlertKind::Bundle,
             _ => AlertKind::Sale,
         };
         out.push(LoggedAlert {
@@ -407,6 +702,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
                 currency,
                 steam_price,
                 url,
+                bundle_name,
             },
         });
     }
@@ -665,6 +961,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             }
         }
     }
+    let priced: HashMap<u32, &AppDetails> = fresh.iter().map(|d| (d.appid, *d)).collect();
     let mut states = Vec::new();
     for d in fresh {
         let Some(p) = &d.price else { continue };
@@ -690,6 +987,10 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         states.push((d.appid, next));
     }
     store_prev(db, &states)?;
+    match bundle_step(&steam, db, &cc, &priced, &muted, threshold).await {
+        Ok(a) => s.alerts.extend(a),
+        Err(e) => errors.push(format!("bundles: {e}")),
+    }
     if s.failed > 0 {
         errors.push(format!("steam: {} items not checked", s.failed));
     }
@@ -698,7 +999,8 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let rank = |k: AlertKind| match k {
         AlertKind::Low => 0,
         AlertKind::Cheaper => 1,
-        AlertKind::Sale => 2,
+        AlertKind::Bundle => 2,
+        AlertKind::Sale => 3,
     };
     s.alerts.sort_by(|a, b| {
         rank(a.kind)
@@ -907,6 +1209,7 @@ mod tests {
             currency: "BRL".into(),
             steam_price: None,
             url: None,
+            bundle_name: None,
         };
         log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
         log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
@@ -1173,6 +1476,7 @@ mod tests {
             currency: "BRL".into(),
             steam_price: Some(10000),
             url: Some("https://gg.deals/game/g/".into()),
+            bundle_name: None,
         };
         let sale = Alert {
             kind: AlertKind::Sale,
@@ -1187,6 +1491,252 @@ mod tests {
         let json = serde_json::to_value(&log[0]).unwrap();
         assert_eq!(json["kind"], "cheaper");
         assert_eq!(json["steamPrice"], 10000);
+    }
+
+    fn game_bundle(missing: &[u32], price: i64, disc: u32, whole: bool, other: u32) -> GameBundle {
+        GameBundle {
+            game_appid: 10,
+            bundleid: 500,
+            name: "Big Pack".into(),
+            missing: missing.to_vec(),
+            other_unowned: other,
+            final_price: price,
+            bundle_discount_pct: disc,
+            must_purchase_as_set: whole,
+        }
+    }
+    fn dlc(appid: u32, final_: i64, free: bool) -> AppDetails {
+        let mut d = details(appid, Some(10));
+        d.is_free = free;
+        d.price = if free || final_ == 0 {
+            None
+        } else {
+            Some(price(0, final_))
+        };
+        d
+    }
+    fn index(v: &[AppDetails]) -> HashMap<u32, &AppDetails> {
+        v.iter().map(|d| (d.appid, d)).collect()
+    }
+
+    #[test]
+    fn bundle_cost_applies_the_discount_to_what_is_missing() {
+        let v = [dlc(1, 4000, false), dlc(2, 6000, false)];
+        let c = bundle_cost(&game_bundle(&[1, 2, 2], 99999, 30, false, 0), &index(&v)).unwrap();
+        assert_eq!((c.count, c.separate, c.price), (2, 10000, 7000));
+        assert!(!c.incomplete);
+        assert_eq!(c.currency, "BRL");
+        assert_eq!(saving_percent(c.separate, c.price), 30);
+    }
+
+    #[test]
+    fn bundle_sold_whole_costs_its_full_price() {
+        let v = [dlc(1, 4000, false), dlc(2, 6000, false)];
+        let c = bundle_cost(&game_bundle(&[1, 2], 8000, 30, true, 0), &index(&v)).unwrap();
+        assert_eq!((c.separate, c.price), (10000, 8000));
+        assert_eq!(saving_percent(c.separate, c.price), 20);
+        let dear = bundle_cost(&game_bundle(&[1, 2], 12000, 0, true, 0), &index(&v)).unwrap();
+        assert_eq!(saving_percent(dear.separate, dear.price), 0);
+    }
+
+    #[test]
+    fn bundle_cost_ignores_free_items_and_flags_unknown_prices() {
+        let v = [dlc(1, 4000, false), dlc(2, 0, true), dlc(3, 0, false)];
+        let c = bundle_cost(&game_bundle(&[1, 2], 1, 50, false, 0), &index(&v)).unwrap();
+        assert_eq!((c.count, c.separate, c.incomplete), (1, 4000, false));
+        // 3 has no price, 9 is not known at all, other unowned apps in the bundle.
+        assert!(
+            bundle_cost(&game_bundle(&[1, 3], 1, 50, false, 0), &index(&v))
+                .unwrap()
+                .incomplete
+        );
+        assert!(
+            bundle_cost(&game_bundle(&[1, 9], 1, 50, false, 0), &index(&v))
+                .unwrap()
+                .incomplete
+        );
+        assert!(
+            bundle_cost(&game_bundle(&[1, 2], 1, 50, false, 2), &index(&v))
+                .unwrap()
+                .incomplete
+        );
+        assert_eq!(
+            bundle_cost(&game_bundle(&[3, 9], 1, 50, false, 0), &index(&v)),
+            None
+        );
+    }
+
+    #[test]
+    fn saving_percent_is_floored_and_never_negative() {
+        assert_eq!(saving_percent(10000, 7001), 29);
+        assert_eq!(saving_percent(10000, 10000), 0);
+        assert_eq!(saving_percent(0, 0), 0);
+        assert_eq!(saving_percent(5000, 9000), 0);
+    }
+
+    #[test]
+    fn bundle_first_sighting_is_a_baseline_even_above_the_threshold() {
+        assert_eq!(judge_bundle(None, 40, 20), (None, Some(40)));
+        assert_eq!(judge_bundle(None, 5, 20), (None, Some(5)));
+    }
+
+    #[test]
+    fn bundle_alerts_on_crossing_and_on_a_ten_point_gain_only() {
+        assert_eq!(judge_bundle(Some(5), 25, 20), (Some(25), Some(25)));
+        assert_eq!(judge_bundle(Some(25), 25, 20), (None, Some(25)));
+        assert_eq!(judge_bundle(Some(25), 34, 20), (None, Some(25)));
+        assert_eq!(judge_bundle(Some(25), 35, 20), (Some(35), Some(35)));
+        // Below the threshold: the real value is stored, and crossing again alerts.
+        assert_eq!(judge_bundle(Some(30), 10, 20), (None, Some(10)));
+        assert_eq!(judge_bundle(Some(10), 22, 20), (Some(22), Some(22)));
+        // Off: nothing changes.
+        assert_eq!(judge_bundle(Some(10), 50, 0), (None, Some(10)));
+    }
+
+    #[test]
+    fn bundle_alerts_build_the_alert_and_respect_mutes_and_state() {
+        let v = [dlc(1, 4000, false), dlc(2, 6000, false)];
+        let items = index(&v);
+        let names: HashMap<u32, String> = [(10, "Base Game".to_string())].into();
+        let b = [game_bundle(&[1, 2], 99999, 30, false, 0)];
+        let none = HashMap::new();
+        // First sighting: baseline only.
+        let (a, st) = bundle_alerts(&b, &names, &items, &none, &HashSet::new(), 20);
+        assert!(a.is_empty());
+        assert_eq!(st, vec![((500, 10), Some(30))]);
+        // Known below the threshold: alerts with the bundle's data.
+        let prev: HashMap<BundleKey, u32> = [((500, 10), 5)].into();
+        let (a, st) = bundle_alerts(&b, &names, &items, &prev, &HashSet::new(), 20);
+        assert_eq!(st, vec![((500, 10), Some(30))]);
+        assert_eq!(a.len(), 1);
+        let al = &a[0];
+        assert_eq!(
+            (al.appid, al.kind, al.discount),
+            (10, AlertKind::Bundle, 30)
+        );
+        assert_eq!((al.price, al.steam_price), (7000, Some(10000)));
+        assert_eq!(al.name, "Base Game");
+        assert_eq!(al.bundle_name.as_deref(), Some("Big Pack"));
+        assert_eq!(
+            al.url.as_deref(),
+            Some("https://store.steampowered.com/bundle/500/")
+        );
+        // Muted base game: no alert, state forgotten.
+        let muted: HashSet<u32> = [10].into();
+        let (a, st) = bundle_alerts(&b, &names, &items, &prev, &muted, 20);
+        assert!(a.is_empty());
+        assert_eq!(st, vec![((500, 10), None)]);
+        // Incomplete comparison: nothing, state untouched.
+        let inc = [game_bundle(&[1, 2], 1, 30, false, 1)];
+        let (a, st) = bundle_alerts(&inc, &names, &items, &prev, &HashSet::new(), 20);
+        assert!(a.is_empty() && st.is_empty());
+    }
+
+    #[test]
+    fn bundle_prices_come_from_the_scan_and_fresh_wins() {
+        let mk = |a, f| crate::scan::MissingDlc {
+            game_appid: 10,
+            game_name: "G".into(),
+            dlc: dlc(a, f, false),
+            covered_by: if a == 2 {
+                vec!["Pass".into()]
+            } else {
+                Vec::new()
+            },
+            includes: Vec::new(),
+        };
+        let scanned = [mk(1, 4000), mk(2, 6000)];
+        let newer = [dlc(1, 3000, false)];
+        let m = bundle_price_map(&scanned, &index(&newer));
+        assert_eq!(m[&1].price.as_ref().unwrap().final_, 3000);
+        // A covered item (absent from the price check) still gets its saved price.
+        assert_eq!(m[&2].price.as_ref().unwrap().final_, 6000);
+        let b = game_bundle(&[1, 2], 99999, 30, false, 0);
+        assert!(!bundle_cost(&b, &m).unwrap().incomplete);
+        assert!(bundle_cost(&b, &index(&newer)).unwrap().incomplete);
+    }
+
+    #[test]
+    fn old_scans_are_not_trusted_for_bundles() {
+        let day = 86_400;
+        assert!(scan_fresh_for_bundles(0, 99 * day));
+        assert!(scan_fresh_for_bundles(100 * day, 110 * day));
+        assert!(!scan_fresh_for_bundles(100 * day, 115 * day));
+    }
+
+    #[test]
+    fn stale_bundle_states_are_forgotten() {
+        let prev: HashMap<BundleKey, u32> =
+            [((500, 10), 30), ((501, 10), 5), ((500, 11), 7)].into();
+        let scanned = [game_bundle(&[1, 2], 1, 1, false, 0)];
+        assert_eq!(
+            stale_bundle_states(&prev, &scanned),
+            vec![((500, 11), None), ((501, 10), None)]
+        );
+        let db = Db::open_in_memory().unwrap();
+        store_bundle_state(&db, &[((1, 10), Some(30))]).unwrap();
+        clear_bundle_state(&db).unwrap();
+        assert!(load_bundle_state(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn bundle_state_roundtrips_and_forgets() {
+        let db = Db::open_in_memory().unwrap();
+        store_bundle_state(&db, &[((1, 10), Some(30)), ((2, 10), Some(5))]).unwrap();
+        store_bundle_state(&db, &[((1, 10), Some(40)), ((2, 10), None)]).unwrap();
+        let s = load_bundle_state(&db).unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[&(1, 10)], 40);
+    }
+
+    #[test]
+    fn refresh_takes_current_prices_and_drops_unreturned_bundles() {
+        let old = [
+            game_bundle(&[1, 2], 9000, 10, false, 0),
+            GameBundle {
+                bundleid: 501,
+                ..game_bundle(&[1, 2], 9000, 10, false, 0)
+            },
+        ];
+        let mut d = HashMap::new();
+        d.insert(
+            500,
+            SteamBundle {
+                bundleid: 500,
+                name: "Renamed".into(),
+                included_appids: vec![1, 2],
+                final_price: 5000,
+                bundle_discount_pct: 40,
+                must_purchase_as_set: true,
+            },
+        );
+        let r = refresh_bundles(&old, &d);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].final_price, r[0].bundle_discount_pct), (5000, 40));
+        assert!(r[0].must_purchase_as_set);
+        assert_eq!(r[0].name, "Renamed");
+        assert_eq!(r[0].missing, vec![1, 2]);
+    }
+
+    #[test]
+    fn bundle_alerts_round_trip_through_the_history() {
+        let db = Db::open_in_memory().unwrap();
+        let al = Alert {
+            appid: 10,
+            name: "Base Game".into(),
+            kind: AlertKind::Bundle,
+            discount: 30,
+            price: 7000,
+            currency: "BRL".into(),
+            steam_price: Some(10000),
+            url: Some(bundle_url(500)),
+            bundle_name: Some("Big Pack".into()),
+        };
+        log_alerts(&db, 100, std::slice::from_ref(&al)).unwrap();
+        assert_eq!(alert_log(&db).unwrap()[0].alert, al);
+        let json = serde_json::to_value(&alert_log(&db).unwrap()[0]).unwrap();
+        assert_eq!(json["kind"], "bundle");
+        assert_eq!(json["bundleName"], "Big Pack");
     }
 
     #[test]

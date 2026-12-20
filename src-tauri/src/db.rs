@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS alert_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, appid INTEGER NOT NULL,
   name TEXT NOT NULL, kind TEXT NOT NULL, discount INTEGER NOT NULL, price INTEGER NOT NULL,
   currency TEXT NOT NULL, steam_price INTEGER, url TEXT);
+-- Last judged saving (percent) of each Steam bundle that completes a game (see watch::judge_bundle).
+CREATE TABLE IF NOT EXISTS bundle_state (
+  bundleid INTEGER NOT NULL, game_appid INTEGER NOT NULL, saving_pct INTEGER NOT NULL,
+  PRIMARY KEY(bundleid, game_appid));
 -- One Steam price per item per day (the day's latest), for the price chart.
 CREATE TABLE IF NOT EXISTS price_history (
   appid INTEGER NOT NULL, day INTEGER NOT NULL, currency TEXT NOT NULL,
@@ -38,10 +42,11 @@ CREATE TABLE IF NOT EXISTS price_history (
 
 /// Columns added after the first release: `CREATE TABLE IF NOT EXISTS` does not add them to an
 /// existing database, so each one is added when missing.
-const ADDED_COLUMNS: [(&str, &str, &str); 3] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 4] = [
     ("watch_state", "cheaper_pct", "INTEGER"),
     ("alert_log", "steam_price", "INTEGER"),
     ("alert_log", "url", "TEXT"),
+    ("alert_log", "bundle_name", "TEXT"),
 ];
 
 fn migrate(conn: &Connection) -> AppResult<()> {

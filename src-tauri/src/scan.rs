@@ -3,7 +3,9 @@ use crate::{
     db::Db,
     error::AppResult,
     ownership,
-    sources::steam::{AppDetails, OwnedGame, Steam, SteamBundle},
+    sources::steam::{
+        AppDetails, OwnedGame, Steam, SteamBundle, page_extras, validate_extras, wants_dlc_page,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -488,6 +490,7 @@ pub async fn run(
             total,
         });
     }
+    add_page_dlcs(steam, db, cc, lang, &mut dlc_by_game, &on_progress).await;
     let all: Vec<u32> = dlc_by_game
         .iter()
         .flat_map(|(_, ids)| ids.clone())
@@ -563,6 +566,77 @@ pub async fn run(
         scanned_at: 0,
         bundles,
     })
+}
+
+/// Consecutive DLC page failures after which the phase gives up.
+const DLC_PAGE_MAX_FAILS: u32 = 3;
+
+/// Third DLC source: for games with a long known list (`wants_dlc_page`) reads the store DLC page
+/// and adds ids the other two sources missed, but only those the store confirms as DLC of that
+/// very game (others are dropped, counted in a debug log). Best effort: a failure keeps the lists
+/// as they were. Runs as the `dlcpage` progress phase; a scan cancel drops the whole future.
+async fn add_page_dlcs(
+    steam: &Steam,
+    db: &Db,
+    cc: &str,
+    lang: &str,
+    dlc_by_game: &mut [(OwnedGame, Vec<u32>)],
+    on_progress: &impl Fn(Progress),
+) {
+    let picked: Vec<usize> = (0..dlc_by_game.len())
+        .filter(|&i| wants_dlc_page(dlc_by_game[i].1.len()))
+        .collect();
+    let total = picked.len() as u32;
+    let mut extras: Vec<(usize, Vec<u32>)> = Vec::new();
+    let mut fails = 0u32;
+    for (n, &i) in picked.iter().enumerate() {
+        let (g, base) = &dlc_by_game[i];
+        match steam.store_dlc_page(db, g.appid, cc).await {
+            Ok(page) => {
+                fails = 0;
+                let e = page_extras(base, &page);
+                if !e.is_empty() {
+                    extras.push((i, e));
+                }
+            }
+            Err(e) => {
+                eprintln!("dlc page of {} skipped: {e}", g.appid);
+                fails += 1;
+            }
+        }
+        on_progress(Progress {
+            phase: "dlcpage",
+            done: n as u32 + 1,
+            total,
+        });
+        // The store is rejecting requests: stop hammering it (best effort phase, the lists from
+        // the other two sources stay as they are).
+        if fails >= DLC_PAGE_MAX_FAILS {
+            eprintln!("dlc page: {fails} failures in a row, phase stopped");
+            break;
+        }
+    }
+    if extras.is_empty() {
+        return;
+    }
+    let ids: Vec<u32> = extras.iter().flat_map(|(_, e)| e.clone()).collect();
+    let details = match steam
+        .items_details(db, &ids, cc, lang, DAY, |_, _| {})
+        .await
+    {
+        Ok(f) => f.items,
+        Err(e) => {
+            eprintln!("dlc page validation skipped: {e}");
+            return;
+        }
+    };
+    let mut dropped_total = 0;
+    for (i, e) in extras {
+        let (kept, dropped) = validate_extras(dlc_by_game[i].0.appid, &e, &details);
+        dropped_total += dropped;
+        dlc_by_game[i].1.extend(kept);
+    }
+    eprintln!("dlc page: {dropped_total} ids dropped (not DLC of that game or not listed)");
 }
 
 /// Coverage verdicts and pass contents, both keyed by (game, pass).

@@ -170,7 +170,7 @@ export default function MissingDlcs() {
       <button className="primary" onClick={() => scan()} disabled={scanning}>{t("dlc.scan")}</button>
       {" "}<button onClick={() => scan(true)} disabled={scanning} title={t("dlc.scanFresh.help")}>{t("dlc.scanFresh")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
-      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
+      {scanning && progress && <p>{t(progress.phase === "dlcpage" ? "scan.progressDlcPage" : progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
       {!scanning && cancelled && !err && <p className="help">{t("scan.cancelled")}</p>}
       {err && <p className="error">{err}</p>}

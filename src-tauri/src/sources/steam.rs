@@ -165,6 +165,107 @@ const META_TTL: i64 = 30 * DAY_SECS;
 const NO_PRICE: &str = "none";
 /// Max app ids per GetDLCForAppsSolr call (500 tested).
 const INDEX_BATCH: usize = 500;
+/// DLC ids asked per call of the store's DLC page (500 is honored).
+const DLC_PAGE_COUNT: usize = 500;
+/// Safety stop for the DLC page loop (500 ids a page).
+const DLC_PAGE_MAX_CALLS: usize = 20;
+/// Games whose known DLC list (appdetails + Solr) has at least this many ids get their store DLC
+/// page read. Why: the Solr index is capped at 20 ids per game, so a list of 20 or more means the
+/// cap may have hidden some, and appdetails also truncates or omits ids for big games (measured:
+/// Monster Hunter World 200 of 230, EU4 33 of 75). Smaller lists matched the page in every sample.
+pub const DLC_PAGE_MIN_KNOWN: usize = 20;
+
+/// Whether a game with `known` DLC ids is worth a call to the store DLC page.
+pub fn wants_dlc_page(known: usize) -> bool {
+    known >= DLC_PAGE_MIN_KNOWN
+}
+
+/// One response of the store DLC page.
+#[derive(Debug, PartialEq)]
+pub struct DlcPage {
+    /// Unique DLC ids of this page, in order.
+    pub ids: Vec<u32>,
+    pub total: usize,
+    /// Rows the page returned (bundle rows and repeated ids included): how far `start` advances.
+    pub rows: usize,
+}
+
+/// Where the next call of the DLC page loop starts: None when everything was read. An empty page
+/// while `total_count` says more exist is a soft block or throttle, not the end: an error, so the
+/// partial list is never cached as complete.
+pub fn next_page_start(start: usize, page: &DlcPage) -> AppResult<Option<usize>> {
+    if page.rows == 0 {
+        if start < page.total {
+            return Err(AppError::Other(format!(
+                "dlc page: empty answer at {start} of {}",
+                page.total
+            )));
+        }
+        return Ok(None);
+    }
+    let next = start + page.rows;
+    Ok((next < page.total).then_some(next))
+}
+
+/// Reads `data-ds-appid="N"` from the `results_html` of the DLC page JSON.
+pub fn parse_dlc_page(json: &str) -> AppResult<DlcPage> {
+    let v: Value = serde_json::from_str(json)?;
+    if v["success"].as_i64() == Some(0) || v["success"] == false {
+        return Err(AppError::Other("dlc page: success=0".into()));
+    }
+    let html = v["results_html"].as_str().unwrap_or("");
+    const KEY: &str = "data-ds-appid=\"";
+    let mut ids = Vec::new();
+    let mut rows = 0usize;
+    let mut rest = html;
+    while let Some(i) = rest.find(KEY) {
+        rows += 1;
+        rest = &rest[i + KEY.len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        // Bundles carry comma lists ("1,2"): not a single DLC, skipped.
+        if let Ok(id) = rest[..end].parse::<u32>()
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    let total = match &v["total_count"] {
+        Value::Number(n) => n.as_u64().unwrap_or(0),
+        Value::String(s) => s.parse().unwrap_or(0),
+        _ => 0,
+    } as usize;
+    Ok(DlcPage { ids, total, rows })
+}
+
+/// Page ids a game's list lacks, each once, in page order.
+pub fn page_extras(base: &[u32], page: &[u32]) -> Vec<u32> {
+    let known: HashSet<u32> = base.iter().copied().collect();
+    let mut seen = HashSet::new();
+    page.iter()
+        .copied()
+        .filter(|id| !known.contains(id) && seen.insert(*id))
+        .collect()
+}
+
+/// Keeps the extras that are DLC whose base game is `game`; the rest are dropped.
+/// Returns (kept, dropped count).
+pub fn validate_extras(
+    game: u32,
+    extras: &[u32],
+    details: &HashMap<u32, AppDetails>,
+) -> (Vec<u32>, usize) {
+    let kept: Vec<u32> = extras
+        .iter()
+        .copied()
+        .filter(|id| {
+            details
+                .get(id)
+                .is_some_and(|d| d.kind == "dlc" && d.parent == Some(game))
+        })
+        .collect();
+    let dropped = extras.len() - kept.len();
+    (kept, dropped)
+}
 
 /// A game's DLC list is kept 30 to 59 days, spread by appid so a library cached in one scan does not
 /// expire all on the same day (3,000 games would take over an hour to refetch).
@@ -728,6 +829,63 @@ impl Steam {
         out
     }
 
+    /// Every DLC id on the store's DLC page of a game (cached 7 days under `dlcpage:{appid}:{cc}`;
+    /// errors are never cached). Pages through `total_count`, one limiter wait per call, one retry.
+    pub async fn store_dlc_page(&self, db: &Db, appid: u32, cc: &str) -> AppResult<Vec<u32>> {
+        let ck = format!("dlcpage:{appid}:{cc}");
+        if let Some((c, age)) = db.cache_get_aged(&ck)?
+            && age <= WEEK_SECS
+            && let Ok(ids) = serde_json::from_str::<Vec<u32>>(&c)
+        {
+            return Ok(ids);
+        }
+        let url = format!(
+            "https://store.steampowered.com/dlc/{appid}/x/ajaxgetfilteredrecommendations/render/"
+        );
+        let mut all: Vec<u32> = Vec::new();
+        let mut start = 0usize;
+        for _ in 0..DLC_PAGE_MAX_CALLS {
+            let query = [
+                ("query", String::new()),
+                ("start", start.to_string()),
+                ("count", DLC_PAGE_COUNT.to_string()),
+                ("tagids", String::new()),
+                ("sort", "app_dlc_rank".to_string()),
+                ("app_types", String::new()),
+                ("curations", String::new()),
+                ("reset", "false".to_string()),
+                ("cc", cc.to_string()),
+            ];
+            let mut res = Err(AppError::Other("no attempt".into()));
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                }
+                self.store_limit.wait().await;
+                res = self
+                    .get_en(&url, &query)
+                    .await
+                    .and_then(|b| parse_dlc_page(&b));
+                if res.is_ok() {
+                    break;
+                }
+            }
+            let page = res?;
+            let next = next_page_start(start, &page)?;
+            for id in page.ids {
+                if !all.contains(&id) {
+                    all.push(id);
+                }
+            }
+            match next {
+                Some(n) => start = n,
+                None => break,
+            }
+        }
+        db.cache_put(&ck, &serde_json::to_string(&all)?)?;
+        Ok(all)
+    }
+
     /// Name, type and price for many apps, `BATCH` ids per call. Name/type/base game are cached
     /// `META_TTL` (`item:` keys) and prices `price_max_age` (`price:` keys), so a daily rescan only
     /// refetches prices: one call per batch instead of two. Ids the store does not return
@@ -1104,6 +1262,19 @@ impl Steam {
         )
     }
 
+    /// Like `get_query`, asking for English (the DLC page ignores `l`).
+    async fn get_en(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
+        let r = self
+            .http
+            .get(url)
+            .header("Accept-Language", "en")
+            .query(query)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(r.text().await?)
+    }
+
     async fn get_query(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
         let r = self
             .http
@@ -1133,6 +1304,76 @@ mod tests {
     }
 
     use super::*;
+
+    const DLC_PAGE_FAKE: &str = r#"{"success":1,"total_count":"4","start":0,"results_html":"<a data-ds-appid=\"11\"></a><a data-ds-appid=\"12\"></a><a data-ds-appid=\"11\"></a><a data-ds-appid=\"13,14\"></a><a data-ds-appid=\"15\">"}"#;
+
+    #[test]
+    fn dlc_page_parses_unique_ids_and_total() {
+        let p = parse_dlc_page(DLC_PAGE_FAKE).unwrap();
+        assert_eq!(p.ids, vec![11, 12, 15]);
+        assert_eq!(p.total, 4);
+        // 5 rows: the repeated id and the bundle row count for paging.
+        assert_eq!(p.rows, 5);
+        assert!(parse_dlc_page(r#"{"success":0}"#).is_err());
+        let empty = parse_dlc_page(r#"{"success":1,"total_count":0,"results_html":""}"#).unwrap();
+        assert!(empty.ids.is_empty() && empty.total == 0);
+    }
+
+    #[test]
+    fn dlc_page_paging_advances_by_rows_and_rejects_empty_pages() {
+        let page = |rows, total| DlcPage {
+            ids: Vec::new(),
+            total,
+            rows,
+        };
+        assert_eq!(next_page_start(0, &page(5, 12)).unwrap(), Some(5));
+        assert_eq!(next_page_start(10, &page(2, 12)).unwrap(), None);
+        // Empty answer while more exist: error (never cached); empty and done: fine.
+        assert!(next_page_start(0, &page(0, 12)).is_err());
+        assert_eq!(next_page_start(0, &page(0, 0)).unwrap(), None);
+        assert_eq!(next_page_start(12, &page(0, 12)).unwrap(), None);
+    }
+
+    #[test]
+    fn dlc_page_selection_rule() {
+        assert!(!wants_dlc_page(0));
+        assert!(!wants_dlc_page(19));
+        assert!(wants_dlc_page(20));
+        assert!(wants_dlc_page(200));
+    }
+
+    #[test]
+    fn page_extras_dedupes_and_drops_known() {
+        assert_eq!(page_extras(&[1, 2], &[2, 3, 3, 4, 1]), vec![3, 4]);
+        assert!(page_extras(&[1], &[1]).is_empty());
+    }
+
+    #[test]
+    fn validate_extras_keeps_only_dlc_of_the_game() {
+        let mk = |appid, kind: &str, parent| AppDetails {
+            appid,
+            name: String::new(),
+            kind: kind.into(),
+            is_free: false,
+            dlc: Vec::new(),
+            price: None,
+            header_image: None,
+            parent,
+            region_locked: false,
+        };
+        let details: HashMap<u32, AppDetails> = [
+            (3, mk(3, "dlc", Some(100))),
+            (4, mk(4, "dlc", Some(200))),
+            (5, mk(5, "music", Some(100))),
+            (6, mk(6, "dlc", None)),
+        ]
+        .into_iter()
+        .collect();
+        let (kept, dropped) = validate_extras(100, &[3, 4, 5, 6, 7], &details);
+        assert_eq!(kept, vec![3]);
+        assert_eq!(dropped, 4);
+    }
+
     fn fx(name: &str) -> String {
         std::fs::read_to_string(format!(
             "{}/tests/fixtures/{name}",

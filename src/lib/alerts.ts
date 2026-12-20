@@ -1,9 +1,11 @@
 import { formatPrice } from "./format";
 import type { TranslationKey } from "../i18n/en";
 
-export type Alert = { appid: number; name: string; kind: "sale" | "low" | "cheaper"; discount: number; price: number; currency: string;
+export type Alert = { appid: number; name: string; kind: "sale" | "low" | "cheaper" | "bundle"; discount: number; price: number; currency: string;
   /** Cheaper alerts: the Steam price it is compared with (cents of `currency`) and the GG.deals page. */
   steamPrice?: number | null; url?: string | null;
+  /** Bundle alerts: `name` is the game it completes, `price` the cost through the bundle, `steamPrice` the separate cost, `discount` the saving %. */
+  bundleName?: string | null;
 };
 export type CheckSummary = {
   at: number; checked: number; failed: number; alerts: Alert[]; error: string | null;
@@ -31,20 +33,23 @@ export function alertNotification(alerts: Alert[], t: T, lang: string): { title:
   if (alerts.length === 0) return null;
   const fmt = (cents: number, a: Alert) => formatPrice(cents, a.currency, lang);
   const detail = (a: Alert) =>
-    a.kind !== "cheaper" ? `-${a.discount}% · ${fmt(a.price, a)}`
+    a.kind === "bundle" ? t("alert.bundleBody", { price: fmt(a.price, a), pct: a.discount })
+    : a.kind !== "cheaper" ? `-${a.discount}% · ${fmt(a.price, a)}`
       : a.steamPrice != null
         ? t("alert.cheaperBody", { price: fmt(a.price, a), steamPrice: fmt(a.steamPrice, a) })
         : t("alert.cheaperNoSteam", { pct: a.discount, price: fmt(a.price, a) });
-  const mark = (a: Alert) => (a.kind === "low" ? "★ " : a.kind === "cheaper" ? "↓ " : "");
+  const mark = (a: Alert) => (a.kind === "low" ? "★ " : a.kind === "cheaper" ? "↓ " : a.kind === "bundle" ? "▣ " : "");
   if (alerts.length === 1) {
     const a = alerts[0];
-    const title = a.kind === "cheaper" ? t("alert.cheaperOne", { name: a.name, pct: a.discount })
+    const title = a.kind === "bundle" ? t("alert.bundleOne", { bundle: a.bundleName ?? "", game: a.name })
+      : a.kind === "cheaper" ? t("alert.cheaperOne", { name: a.name, pct: a.discount })
       : t(a.kind === "low" ? "alert.lowOne" : "alert.saleOne", { name: a.name });
     return { title, body: detail(a) };
   }
   const lows = alerts.filter((a) => a.kind === "low").length;
   const lines = alerts.slice(0, LISTED).map((a) =>
-    a.kind === "cheaper" ? `${mark(a)}${a.name}: ${detail(a)}` : `${mark(a)}${a.name} (${detail(a)})`);
+    a.kind === "bundle" ? `${mark(a)}${t("alert.bundleLine", { game: a.name, bundle: a.bundleName ?? "", price: fmt(a.price, a), pct: a.discount })}`
+    : a.kind === "cheaper" ? `${mark(a)}${a.name}: ${detail(a)}` : `${mark(a)}${a.name} (${detail(a)})`);
   if (alerts.length > LISTED) lines.push(t("alert.more", { n: alerts.length - LISTED }));
   return {
     title: lows > 0 ? t("alert.manyWithLow", { n: alerts.length, lows }) : t("alert.many", { n: alerts.length }),

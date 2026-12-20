@@ -9,7 +9,7 @@ export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
 export type KeyCheck = { tested: boolean; error: string | null };
-export type ScanProgress = { phase: "games" | "dlcs" | "passes" | "bundles"; done: number; total: number };
+export type ScanProgress = { phase: "games" | "dlcpage" | "dlcs" | "passes" | "bundles"; done: number; total: number };
 /** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). includes: missing DLCs of the game that the pass names. */
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[]; includes?: number[] };
 /** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */

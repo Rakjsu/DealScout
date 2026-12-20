@@ -216,6 +216,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
             </select>
           </label>
           <p className="help">{has.ggdeals ? t("watch.cheaperHelp") : t("watch.cheaperHelpNoKey")}</p>
+          <p className="help">{t("watch.bundleHelp")}</p>
           <p className="help">
             {watch.running ? t("watch.running") : watch.last
               ? t("watch.last", { when: when(watch.last.at), n: watch.last.checked, alerts: watch.last.alerts.length })

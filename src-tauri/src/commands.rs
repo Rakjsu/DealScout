@@ -53,6 +53,7 @@ pub fn save_settings(
         for key in [LAST_WISHLIST_KEY, scan::LAST_SCAN_KEY, watch::DLC_KEY] {
             db.cache_delete(key)?;
         }
+        watch::clear_bundle_state(&db)?;
         state.clear_last();
     }
     Ok(())

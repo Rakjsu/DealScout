@@ -23,7 +23,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **18, 53** | Atualizar sem cache; silenciar avisos de um jogo ou item | Feito e confirmado no app. |
 | ✅ | **55, 60, 57** | Comparar todos em blocos; Tentar de novo e idade do preço; aviso de teste | Feito e confirmado no app. |
 | ✅ | **31, 41** | Histórico de preço com gráfico; Comparar todos nas DLCs | Confirmado no app; o gráfico só aparece com 2+ dias de preço guardado. |
-| Depois | resto | Funcionalidades maiores (32, 12, 30…) | Rendem mais com a base acima pronta. |
+| 🟡 | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito; falta testar no app. |
+| Depois | resto | Funcionalidades maiores (30, 36, 35…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -67,13 +68,13 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
 | 31 | ◐ | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
-| 32 | ⬜ | Avisar quando o item está num bundle mais barato. | Economia extra. |
+| 32 | 🟡 | Avisar quando o item está num bundle mais barato. | Economia extra. |
 
 ## D. Precisão da lista de DLCs
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 12 | ⬜ | Junta a página `store.steampowered.com/dlc/<appid>/` à lista da API, validando pelo jogo-base. | Acha DLCs que a API omite em jogos grandes (21 só no Monster Hunter: World). |
+| 12 | 🟡 | Junta a página `store.steampowered.com/dlc/<appid>/` à lista da API, validando pelo jogo-base. | Acha DLCs que a API omite em jogos grandes (21 só no Monster Hunter: World). |
 | 38 | ⬜ | Conferir à mão algumas das 170 DLCs extras que vêm do índice de busca da Steam e não da página do jogo. | Confirma que são DLCs de verdade e não itens antigos. |
 | 34 | ⬜ | DLCs de jogos que saíram da loja, via Steamworks. | Cobre jogos removidos da Steam. |
 | 35 | ⬜ | Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | DLCs de jogos que você usa emprestado. |
@@ -111,6 +112,11 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta testar (itens 32 e 12)
+- **32 — aviso de pacote mais barato:** a checagem automática pega os pacotes oficiais da Steam achados na última verificação das DLCs (não procura pacotes novos; só atualiza o preço deles, cache de 1 dia, lotes de 50) e compara completar o jogo pelo pacote (regra "complete o conjunto": só o que falta, com o desconto do pacote; pacote "só inteiro" custa o preço cheio) com comprar as mesmas DLCs separadas. Avisa ("Pacote mais barato", com link do pacote em Ofertas encontradas) quando a economia cruza o limite de "mais barato fora da Steam" ou sobe 10 pontos; na primeira vez só anota, para não chover aviso depois da atualização. Usa o mesmo percentual da configuração (Desligado desliga os dois). Jogo silenciado não avisa; comparação incompleta (item sem preço, pacote com outros jogos que você não tem) não avisa; verificação das DLCs com mais de 14 dias não é usada.
+- **12 — página de DLCs da loja:** medido antes em 6 jogos públicos grandes: a lista do jogo para em 200 (Monster Hunter: World tem 230) e omite coleções e pacotes de unidades (Europa Universalis IV: 33 de 75), e o índice de busca da Steam traz no máximo 20 por jogo. A página `store.steampowered.com/dlc/<appid>/` (endpoint JSON dela, 500 por chamada) trouxe 74 DLCs válidas a mais em 3 dos 6 jogos e nunca menos. Agora a verificação consulta essa página só para jogos com 20+ DLCs conhecidas (fase própria no progresso, mesmo limite de 1,5 s, cache de 7 dias, Cancelar vale), confere cada DLC nova pelo jogo-base (tipo DLC e jogo certo) e descarta o resto. Página incompleta não vai para o cache; após 3 falhas seguidas a fase para e ficam as outras duas fontes.
+- Revisão (2 revisores + verificadores): 7 ajustes — preços dos pacotes também para DLCs cobertas por passe ou bloqueadas na região, texto avisando que "Desligado" desliga os avisos de pacote, verificação antiga não gera aviso, estado de pacotes limpo ao trocar de conta/região ou quando o pacote some; página da loja sem cache de lista incompleta, com freio de falhas e paginação pelas linhas devolvidas.
 
 ## ✅ Feito em 21/12/2026 (itens 31 e 41) — confirmado no app (gráfico do 31 a conferir quando houver 2+ dias de histórico)
 - **31 — histórico de preço:** nova tabela `price_history` guarda o preço da Steam de cada item uma vez por dia (o último do dia vale), sem consulta extra: grava quando a checagem automática, a Lista de desejos ou a verificação das DLCs já buscam preços. Itens grátis ou sem preço ficam de fora; falha ao gravar só vai para o log. Mantém 2 anos (limpeza no máximo uma vez por dia). O painel Comparar mostra um gráfico em degraus (SVG próprio, sem biblioteca) do último ano, com o menor preço registrado em linha tracejada, o preço de agora e data/preço/desconto ao passar o mouse; ao lado, o menor da história segundo GG.deals/ITAD, na moeda deles. Com menos de 2 dias guardados, explica que o gráfico aparece com o tempo.
