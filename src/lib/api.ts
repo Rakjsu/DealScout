@@ -23,7 +23,9 @@ export type LoggedAlert = Alert & { at: number };
 export type GameBundle = { gameAppid: number; bundleid: number; name: string; missing: number[]; otherUnowned: number; finalPrice: number; bundleDiscountPct: number; mustPurchaseAsSet: boolean };
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number; bundles?: GameBundle[] };
 export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
-export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
+export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean;
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+  augmentedSteam?: boolean };
 /** What a rejected command carries: `kind` is the coarse family, `code` the stable reason the UI translates. */
 export type AppError = ErrorInfo & { kind: string };
 
@@ -32,6 +34,8 @@ export const api = {
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
   /** Saves a key in the system keychain, then tests it when possible (the key is kept either way). */
   saveApiKey: (service: KeyService, key: string) => invoke<KeyCheck>("save_api_key", { service, key }),
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+  setAugmentedSteam: (enabled: boolean) => invoke<void>("set_augmented_steam", { enabled }),
   deleteApiKey: (service: KeyService) => invoke<void>("delete_api_key", { service }),
   getWishlist: (lang: string, fresh = false) => invoke<WishlistResult>("get_wishlist", { lang, fresh }),
   isScanning: () => invoke<boolean>("is_scanning"),

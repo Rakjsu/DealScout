@@ -35,6 +35,8 @@ const SOURCE_KEYS: Record<string, TranslationKey> = {
   steam: "source.steam",
   ggdeals: "source.ggdeals",
   itad: "source.itad",
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+  augmented: "source.augmented",
 };
 
 /** Every code the backend can send (the tests check each has a sentence in both languages). */
@@ -52,7 +54,7 @@ export function errorInfoText(info: ErrorInfo, t: T): string {
 }
 
 /** Like errorInfoText, naming `source` when the backend did not (a failure of one price source). */
-export function sourceErrorText(info: ErrorInfo, source: "steam" | "ggdeals" | "itad", t: T): string {
+export function sourceErrorText(info: ErrorInfo, source: "steam" | "ggdeals" | "itad" | "augmented", t: T): string {
   return errorInfoText({ ...info, params: { ...info.params, source: info.params?.source ?? source } }, t);
 }
 

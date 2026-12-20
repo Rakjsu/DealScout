@@ -8,7 +8,16 @@ export type Deal = {
   shopId: number; shop: string; price: Money; regular: Money; cut: number;
   voucher: string | null; storeLow: Money | null; url: string;
 };
-export type ItadPrices = { deals: Deal[]; historyLow: Money | null };
+export type ItadPrices = {
+  deals: Deal[]; historyLow: Money | null;
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66): set only when the data came via that source.
+  /** "augmented" when this came via Augmented Steam (unofficial) instead of the ITAD API. */
+  via?: string | null;
+  /** The game's IsThereAnyDeal page (known via Augmented Steam). */
+  infoUrl?: string | null;
+  /** Store and date (Unix seconds) of `historyLow` (known via Augmented Steam). */
+  historyLowShop?: string | null; historyLowAt?: number | null;
+};
 export type GgPrices = {
   title: string; url: string; currency: string;
   currentRetail: number | null; currentKeyshops: number | null;
@@ -21,8 +30,11 @@ export type Comparison = {
 };
 export type CompareResult = {
   items: Record<string, Comparison>;
+  /** True when the IsThereAnyDeal slot is filled: by the owner's key, or by Augmented Steam. */
   hasGgdealsKey: boolean; hasItadKey: boolean;
   ggdealsError: ErrorInfo | null; itadError: ErrorInfo | null;
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+  viaAugmented?: boolean;
 };
 
 /** `fresh`: ignore the caches of GG.deals and IsThereAnyDeal for these ids. */
@@ -43,6 +55,13 @@ export function bestOfficial(c: Comparison | undefined): Money | null {
   if (all.length === 0) return null;
   const cur = all[0].currency;
   return all.filter((m) => m.currency === cur).reduce((a, b) => (b.amount < a.amount ? b : a));
+}
+
+// Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+/** The all-time low an IsThereAnyDeal-shaped answer carries, with its store and date (Unix seconds) when known. */
+export function lowDetail(i: ItadPrices | null | undefined): { low: Money; shop: string | null; at: number | null } | null {
+  if (!i?.historyLow) return null;
+  return { low: i.historyLow, shop: i.historyLowShop ?? null, at: i.historyLowAt ?? null };
 }
 
 /** Cheapest key-reseller price (GG.deals only). */

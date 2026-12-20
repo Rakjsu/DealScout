@@ -71,3 +71,9 @@ describe("summaryErrorText", () => {
     expect(summaryErrorText({ ...base, error: { code: "unknown", message: "wishlist: boom" } }, pt)).toBe("Erro inesperado (detalhe: wishlist: boom).");
   });
 });
+
+// Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+it("names Augmented Steam as a source", () => {
+  expect(sourceErrorText({ code: "rateLimited", params: { source: "augmented" } }, "itad", en)).toContain("Augmented Steam");
+});
+

@@ -23,6 +23,12 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   // Outcome of the last save of each key (tested, or why the test failed).
   const [checks, setChecks] = useState<Partial<Record<KeyService, KeyCheck>>>({});
   const [saving, setSaving] = useState(false);
+  // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+  const [augmented, setAugmented] = useState(false);
+  async function toggleAugmented(on: boolean) {
+    setErr(""); setMsg("");
+    try { await api.setAugmentedSteam(on); setAugmented(on); } catch (e) { setErr(errorText(e, t)); }
+  }
   // The SteamID stored before this visit to Settings ("" on first use).
   const [savedId, setSavedId] = useState("");
   const muted = useMuted();
@@ -97,6 +103,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
       setSavedId(s.steamId ?? "");
       if (s.region) setRegion(s.region);
       setHas({ steam: s.hasSteamKey, ggdeals: s.hasGgdealsKey, itad: s.hasItadKey });
+      setAugmented(!!s.augmentedSteam); // item 66
     }).catch((e) => setErr(errorText(e, t)));
   }, []);
 
@@ -184,6 +191,12 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           {keyStatus(s)}
         </div>
       ))}
+      {/* Augmented Steam (temporary, remove when the ITAD key exists — item 66) */}
+      <label className="check">
+        <input type="checkbox" aria-describedby="augmented-help" checked={augmented} onChange={(e) => toggleAugmented(e.target.checked)} />
+        {t("settings.augmented")}
+      </label>
+      <p className="help" id="augmented-help">{t("settings.augmentedHelp")}{has.itad && <> {t("settings.augmentedIdle")}</>}</p>
       <button className="primary" onClick={saveAll} disabled={saving}>{saving ? t("settings.saving") : t("settings.save")}</button>
       </div>
       <div className="card">

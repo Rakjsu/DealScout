@@ -5,11 +5,11 @@ A Windows desktop app that keeps an eye on the games you want on Steam.
 - **Wishlist:** your Steam wishlist with current prices, discounts and the lowest price ever recorded.
 - **Missing DLCs:** scans the games you own and lists their DLCs you do not have yet (season passes you already own the contents of are marked as covered).
 - **Best deals now:** everything on sale from both lists in one place.
-- **Compare:** prices in other official stores and key shops for any item, through [GG.deals](https://gg.deals/) (and [IsThereAnyDeal](https://isthereanydeal.com/) when you have a key).
+- **Compare:** prices in other official stores and key shops for any item, through [GG.deals](https://gg.deals/) (and [IsThereAnyDeal](https://isthereanydeal.com/) when you have a key; without a key you can opt in to the temporary Augmented Steam source, see below).
 - **Price alerts:** a background check (every few hours, also from the tray) notifies you when something goes on sale, its discount grows, or it reaches its lowest price ever.
 - English and Brazilian Portuguese.
 
-DealScout is not affiliated with or endorsed by Valve, GG.deals or IsThereAnyDeal.
+DealScout is not affiliated with or endorsed by Valve, GG.deals, IsThereAnyDeal or Augmented Steam.
 
 ![Best deals now: wishlist games and missing DLCs on sale, with lowest-price badges](docs/images/best-deals.png)
 
@@ -54,6 +54,7 @@ Pushing a tag such as `v0.2.0` makes GitHub Actions build the installer and atta
 
 - Steam Store and Web APIs: wishlist, library, prices (at most one store call every 1.5 s, to respect Steam's rate limit).
 - Prices outside Steam: data provided by [GG.deals](https://gg.deals/); optional [IsThereAnyDeal](https://isthereanydeal.com/).
+- Augmented Steam (temporary, off by default, unofficial): an opt-in setting that, while you have no IsThereAnyDeal key, asks `api.augmentedsteam.com` for per-store prices and the all-time low. The data is IsThereAnyDeal's, served by the Augmented Steam extension's server; it may stop working at any time and will be removed once an IsThereAnyDeal key is in use. Never used when you have an IsThereAnyDeal key.
 
 ## Third-party
 

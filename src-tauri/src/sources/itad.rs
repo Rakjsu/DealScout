@@ -54,6 +54,19 @@ pub struct ItadPrices {
     pub deals: Vec<Deal>,
     /// Lowest price ever across stores.
     pub history_low: Option<Money>,
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66): set only when the
+    // data came through that source instead of the official API.
+    /// "augmented" when this answer came via Augmented Steam.
+    #[serde(default)]
+    pub via: Option<String>,
+    /// The game's page on IsThereAnyDeal (only known via Augmented Steam).
+    #[serde(default)]
+    pub info_url: Option<String>,
+    /// Store and date (Unix seconds) of `history_low` (only known via Augmented Steam).
+    #[serde(default)]
+    pub history_low_shop: Option<String>,
+    #[serde(default)]
+    pub history_low_at: Option<i64>,
 }
 
 fn money(v: &Value) -> Option<Money> {
@@ -121,6 +134,7 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<String, ItadPrices>> {
                 ItadPrices {
                     deals,
                     history_low: money(&g["historyLow"]["all"]),
+                    ..Default::default()
                 },
             ))
         })
@@ -339,6 +353,7 @@ mod tests {
                 amount: 1,
                 currency: "BRL".into(),
             }),
+            ..Default::default()
         };
         db.cache_put("itad:p:g1:BR", &serde_json::to_string(&p).unwrap())
             .unwrap();

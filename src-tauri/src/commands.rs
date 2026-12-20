@@ -3,6 +3,7 @@ use crate::{
     error::{AppError, AppResult, Code, ErrorInfo, Source},
     scan, secrets,
     sources::{
+        augmented::{self, Augmented},
         ggdeals::{GgDeals, GgPrices},
         itad::{Itad, ItadPrices},
         steam::{AppDetails, Steam},
@@ -21,6 +22,8 @@ pub struct Settings {
     has_steam_key: bool,
     has_ggdeals_key: bool,
     has_itad_key: bool,
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+    augmented_steam: bool,
 }
 
 #[tauri::command]
@@ -31,7 +34,22 @@ pub fn get_settings(db: State<'_, Db>) -> AppResult<Settings> {
         has_steam_key: secrets::get(secrets::STEAM_KEY)?.is_some(),
         has_ggdeals_key: secrets::get(secrets::GGDEALS_KEY)?.is_some(),
         has_itad_key: secrets::get(secrets::ITAD_KEY)?.is_some(),
+        augmented_steam: augmented::enabled(&db),
     })
+}
+
+// Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+/// Turns the unofficial Augmented Steam price source on or off (off by default).
+#[tauri::command]
+pub fn set_augmented_steam(db: State<'_, Db>, enabled: bool) -> AppResult<()> {
+    db.set_setting(augmented::SETTING, if enabled { "1" } else { "0" })
+}
+
+// Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+/// Whether Compare and the lows use Augmented Steam: turned on, and no ITAD key (the official
+/// IsThereAnyDeal source wins when there is one).
+fn augmented_active(db: &Db, itad_key: &Option<String>) -> bool {
+    itad_key.is_none() && augmented::enabled(db)
 }
 
 #[tauri::command]
@@ -175,9 +193,13 @@ pub struct Comparison {
 pub struct CompareResult {
     items: HashMap<u32, Comparison>,
     has_ggdeals_key: bool,
+    /// True when the IsThereAnyDeal slot is filled: by the owner's key, or by Augmented Steam.
     has_itad_key: bool,
     ggdeals_error: Option<ErrorInfo>,
+    /// Also carries the Augmented Steam error (its `params.source` says so).
     itad_error: Option<ErrorInfo>,
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+    via_augmented: bool,
 }
 
 /// Upper bound per call: a whole wishlist, not the whole DLC list (GG.deals quota).
@@ -189,6 +211,7 @@ pub async fn compare_prices(
     db: State<'_, Db>,
     gg: State<'_, GgDeals>,
     itad: State<'_, Itad>,
+    aug: State<'_, Augmented>, // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
     ids: Vec<u32>,
     fresh: Option<bool>,
 ) -> AppResult<CompareResult> {
@@ -221,6 +244,15 @@ pub async fn compare_prices(
             }),
         None => HashMap::new(),
     };
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+    let via_augmented = augmented_active(&db, &itad_key);
+    let aug_items = if via_augmented {
+        let a = aug.prices(&db, &ids, &cc, fresh).await;
+        itad_error = a.error.map(|e| e.with_source(Source::Augmented).info());
+        a.items
+    } else {
+        HashMap::new()
+    };
     let items = ids
         .iter()
         .map(|id| {
@@ -228,7 +260,11 @@ pub async fn compare_prices(
                 *id,
                 Comparison {
                     gg: gg_prices.get(id).cloned().flatten(),
-                    itad: itad_prices.get(id).cloned(),
+                    itad: itad_prices
+                        .get(id)
+                        .cloned()
+                        // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+                        .or_else(|| aug_items.get(id).map(|a| a.to_itad())),
                     gg_fetched_at: gg_prices
                         .contains_key(id)
                         .then(|| {
@@ -244,7 +280,14 @@ pub async fn compare_prices(
                                 .ok()
                                 .flatten()
                         })
-                        .flatten(),
+                        .flatten()
+                        // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+                        .or_else(|| {
+                            aug_items
+                                .contains_key(id)
+                                .then(|| augmented::fetched_at(&db, *id, &cc).ok().flatten())
+                                .flatten()
+                        }),
                 },
             )
         })
@@ -252,9 +295,10 @@ pub async fn compare_prices(
     Ok(CompareResult {
         items,
         has_ggdeals_key: gg_key.is_some(),
-        has_itad_key: itad_key.is_some(),
+        has_itad_key: itad_key.is_some() || via_augmented,
         ggdeals_error,
         itad_error,
+        via_augmented,
     })
 }
 
@@ -263,7 +307,15 @@ pub async fn compare_prices(
 pub fn history_lows(
     db: State<'_, Db>,
 ) -> AppResult<HashMap<u32, crate::sources::ggdeals::HistoryLow>> {
-    crate::sources::ggdeals::cached_lows(&db, &region(&db)?)
+    let cc = region(&db)?;
+    let mut lows = crate::sources::ggdeals::cached_lows(&db, &cc)?;
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66): its cached lows only
+    // (no network call here); the lower of the two, same currency.
+    // The setting is checked first so the keyring is only read when the source is on.
+    if augmented::enabled(&db) && secrets::get(secrets::ITAD_KEY)?.is_none() {
+        augmented::merge_lows(&mut lows, augmented::cached_lows(&db, &cc)?);
+    }
+    Ok(lows)
 }
 
 #[derive(Serialize)]
@@ -649,6 +701,18 @@ pub fn is_scanning(state: State<'_, scan::ScanState>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn augmented_steam_yields_to_an_itad_key() {
+        let db = Db::open_in_memory().unwrap();
+        let key = Some("k".to_string());
+        assert!(!augmented_active(&db, &None), "off by default");
+        db.set_setting(augmented::SETTING, "1").unwrap();
+        assert!(augmented_active(&db, &None));
+        assert!(!augmented_active(&db, &key), "the official source wins");
+        db.set_setting(augmented::SETTING, "0").unwrap();
+        assert!(!augmented_active(&db, &None));
+    }
+
     use super::*;
     #[test]
     fn validates_inputs() {

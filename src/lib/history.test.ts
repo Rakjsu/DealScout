@@ -36,4 +36,16 @@ describe("chartGeometry", () => {
     const g = chartGeometry([pts[0], { ...pts[0], day: 105 }], 200, 100, 10)!;
     expect(g.dots.map((d) => d.y)).toEqual([50, 50]);
   });
+  it("marks an all-time low below the data and widens the scale to fit it", () => {
+    const g = chartGeometry(pts, 200, 100, 10, 1250)!;
+    expect(g.refY).toBe(90); // the new bottom of the scale
+    expect(g.minY).toBeLessThan(90); // the recorded low now sits above it
+    expect(g.dots[0].y).toBe(10);
+  });
+  it("marks a low equal to the recorded one on the same line, and ignores one above the data", () => {
+    expect(chartGeometry(pts, 200, 100, 10, 2500)!.refY).toBe(90);
+    expect(chartGeometry(pts, 200, 100, 10, 9000)!.refY).toBeNull();
+    expect(chartGeometry(pts, 200, 100, 10)!.refY).toBeNull();
+    expect(chartGeometry(pts, 200, 100, 10, null)!.refY).toBeNull();
+  });
 });

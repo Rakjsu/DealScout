@@ -6,6 +6,8 @@ pub enum Source {
     Steam,
     GgDeals,
     Itad,
+    // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+    Augmented,
 }
 impl Source {
     pub fn id(self) -> &'static str {
@@ -13,6 +15,7 @@ impl Source {
             Source::Steam => "steam",
             Source::GgDeals => "ggdeals",
             Source::Itad => "itad",
+            Source::Augmented => "augmented",
         }
     }
     fn label(self) -> &'static str {
@@ -20,6 +23,7 @@ impl Source {
             Source::Steam => "Steam",
             Source::GgDeals => "GG.deals",
             Source::Itad => "IsThereAnyDeal",
+            Source::Augmented => "Augmented Steam",
         }
     }
 }

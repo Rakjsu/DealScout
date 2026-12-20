@@ -41,7 +41,8 @@ export function CompareNotices({ cmp, ids }: { cmp: Cmp; ids: number[] }) {
       {r.itadError && <span className="error" role="alert">{sourceErrorText(r.itadError, "itad", t)} </span>}
       {t("compare.colKeyshopHelp")} · {t("compare.dataFrom")}{" "}
       {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
-      {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button>}
+      {/* Augmented Steam (temporary, remove when the ITAD key exists — item 66) */}
+      {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>{r.viaAugmented ? t("compare.viaAugmented") : "IsThereAnyDeal"}</button>}
     </p></>
   );
 }

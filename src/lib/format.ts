@@ -16,6 +16,17 @@ export function formatDay(day: number, locale: string): string {
   return new Date(day * 86_400_000).toLocaleDateString(locale, { dateStyle: "short", timeZone: "UTC" });
 }
 
+type Tr0 = (k: import("../i18n/en").TranslationKey, p?: Record<string, string | number>) => string;
+/**
+ * "Lowest ever: R$ 12,99 at Steam on 27/06/2024"; without the store or date (the official ITAD
+ * source does not send them) just "Lowest ever in any store: R$ 12,99".
+ */
+export function lowAtText(t: Tr0, locale: string, d: { low: { amount: number; currency: string }; shop: string | null; at: number | null }): string {
+  const price = formatPrice(d.low.amount, d.low.currency, locale);
+  if (!d.shop || d.at == null) return t("compare.allTimeLow", { price });
+  return t("compare.allTimeLowAt", { price, shop: d.shop, date: new Date(d.at * 1000).toLocaleDateString(locale, { dateStyle: "short" }) });
+}
+
 type Tr = (k: import("../i18n/en").TranslationKey, p?: Record<string, string | number>) => string;
 type Release = { date?: number | null; precision?: string | null; text?: string | null } | null | undefined;
 

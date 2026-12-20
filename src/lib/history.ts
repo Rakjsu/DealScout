@@ -21,18 +21,22 @@ export type ChartGeometry = {
   /** y of the lowest recorded price (for the dashed line). */
   minY: number;
   currentY: number;
+  /** y of an all-time low from a price source, when one was given (the scale grows to include it). */
+  refY: number | null;
 };
 
 /**
  * Scales the points into a width x height box with `pad` margins. x is proportional to the day,
  * y to the price (higher price = higher on screen). Null with fewer than two points.
+ * `refLow` (same currency, cents): an all-time low to mark; when below every point the scale widens to fit it.
  */
-export function chartGeometry(points: HistoryPoint[], width: number, height: number, pad: number): ChartGeometry | null {
+export function chartGeometry(points: HistoryPoint[], width: number, height: number, pad: number, refLow?: number | null): ChartGeometry | null {
   if (points.length < 2) return null;
   const first = points[0].day;
   const span = Math.max(1, points[points.length - 1].day - first);
   const prices = points.map((p) => p.final);
-  const lo = Math.min(...prices);
+  const dataLo = Math.min(...prices);
+  const lo = refLow != null && refLow < dataLo ? refLow : dataLo;
   const hi = Math.max(...prices);
   const innerW = width - 2 * pad;
   const innerH = height - 2 * pad;
@@ -45,5 +49,5 @@ export function chartGeometry(points: HistoryPoint[], width: number, height: num
     path += ` H${dots[i].x.toFixed(1)} V${dots[i].y.toFixed(1)}`;
   }
   path += ` H${right.toFixed(1)}`;
-  return { dots, path, minY: y(lo), currentY: dots[dots.length - 1].y };
+  return { dots, path, minY: y(dataLo), currentY: dots[dots.length - 1].y, refY: refLow != null && refLow <= hi ? y(refLow) : null };
 }

@@ -1,0 +1,180 @@
+{
+ "prices": {
+  "app/440": {
+   "current": {
+    "shop": {
+     "id": 61,
+     "name": "Steam"
+    },
+    "price": {
+     "amount": 0,
+     "amountInt": 0,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 0,
+     "amountInt": 0,
+     "currency": "BRL"
+    },
+    "cut": 0,
+    "voucher": null,
+    "flag": "H",
+    "drm": [],
+    "platforms": [
+     {
+      "id": 1,
+      "name": "Windows"
+     },
+     {
+      "id": 3,
+      "name": "Linux"
+     }
+    ],
+    "timestamp": "2025-12-18T19:17:30+01:00",
+    "expiry": null,
+    "url": "https://itad.link/018d9386-dbe3-70ab-8839-0b6bdba07044/?app=9qnmkv"
+   },
+   "lowest": {
+    "shop": {
+     "id": 61,
+     "name": "Steam"
+    },
+    "price": {
+     "amount": 19.92,
+     "amountInt": 1992,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 19.92,
+     "amountInt": 1992,
+     "currency": "BRL"
+    },
+    "cut": 0,
+    "timestamp": "2018-05-31T01:18:01+02:00"
+   },
+   "bundled": 0,
+   "urls": {
+    "info": "https://isthereanydeal.com/game/id:018d937e-fde4-72ff-a7af-45e4955a8dd6/info/",
+    "history": "https://isthereanydeal.com/game/id:018d937e-fde4-72ff-a7af-45e4955a8dd6/history/"
+   }
+  },
+  "app/220": {
+   "current": {
+    "shop": {
+     "id": 61,
+     "name": "Steam"
+    },
+    "price": {
+     "amount": 6.79,
+     "amountInt": 679,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 33.99,
+     "amountInt": 3399,
+     "currency": "BRL"
+    },
+    "cut": 80,
+    "voucher": null,
+    "flag": null,
+    "drm": [],
+    "platforms": [
+     {
+      "id": 1,
+      "name": "Windows"
+     },
+     {
+      "id": 3,
+      "name": "Linux"
+     }
+    ],
+    "timestamp": "2026-12-17T19:26:22+01:00",
+    "expiry": "2027-01-04T19:00:00+01:00",
+    "url": "https://itad.link/018d9386-7132-719b-89e1-e11b8c591ee7/?app=9qnmkv"
+   },
+   "lowest": {
+    "shop": {
+     "id": 61,
+     "name": "Steam"
+    },
+    "price": {
+     "amount": 1.99,
+     "amountInt": 199,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 20,
+     "amountInt": 2000,
+     "currency": "BRL"
+    },
+    "cut": 90,
+    "timestamp": "2017-12-21T20:16:13+01:00"
+   },
+   "bundled": 0,
+   "urls": {
+    "info": "https://isthereanydeal.com/game/id:018d937f-012f-73b8-ab2c-898516969e6a/info/",
+    "history": "https://isthereanydeal.com/game/id:018d937f-012f-73b8-ab2c-898516969e6a/history/"
+   }
+  },
+  "app/292030": {
+   "current": {
+    "shop": {
+     "id": 4,
+     "name": "Blizzard"
+    },
+    "price": {
+     "amount": 63.99,
+     "amountInt": 6399,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 159.99,
+     "amountInt": 15999,
+     "currency": "BRL"
+    },
+    "cut": 60,
+    "voucher": null,
+    "flag": "S",
+    "drm": [
+     {
+      "id": 4,
+      "name": "Blizzard"
+     }
+    ],
+    "platforms": [
+     {
+      "id": 1,
+      "name": "Windows"
+     }
+    ],
+    "timestamp": "2026-12-08T19:51:22+01:00",
+    "expiry": null,
+    "url": "https://itad.link/01a03ad0-d2bb-70b0-a2de-a6e8b1fc8a49/?app=9qnmkv"
+   },
+   "lowest": {
+    "shop": {
+     "id": 61,
+     "name": "Steam"
+    },
+    "price": {
+     "amount": 12.99,
+     "amountInt": 1299,
+     "currency": "BRL"
+    },
+    "regular": {
+     "amount": 129.99,
+     "amountInt": 12999,
+     "currency": "BRL"
+    },
+    "cut": 90,
+    "timestamp": "2024-06-27T19:30:27+02:00"
+   },
+   "bundled": 0,
+   "urls": {
+    "info": "https://isthereanydeal.com/game/id:018d937f-1212-7232-b23f-a046f6fd4a57/info/",
+    "history": "https://isthereanydeal.com/game/id:018d937f-1212-7232-b23f-a046f6fd4a57/history/"
+   }
+  }
+ },
+ "bundles": []
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestKeyshop, bestOfficial, fetchedAtOf, lowMark, outsideSavings, savingVsSteam, type CompareResult, type Comparison, type Deal } from "./compare";
+import { bestKeyshop, bestOfficial, fetchedAtOf, lowDetail, lowMark, outsideSavings, savingVsSteam, type CompareResult, type Comparison, type Deal } from "./compare";
 import type { AppDetails } from "./api";
 
 const deal = (shop: string, amount: number, currency = "BRL"): Deal => ({
@@ -83,3 +83,19 @@ describe("outsideSavings", () => {
     expect([...out]).toEqual([[1, 300]]);
   });
 });
+
+// Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+describe("lowDetail", () => {
+  it("carries the low with its store and date when known", () => {
+    const low = { amount: 1299, currency: "BRL" };
+    expect(lowDetail({ deals: [], historyLow: low, via: "augmented", historyLowShop: "Steam", historyLowAt: 5 })).toEqual({ low, shop: "Steam", at: 5 });
+    expect(lowDetail({ deals: [], historyLow: low })).toEqual({ low, shop: null, at: null });
+    expect(lowDetail({ deals: [], historyLow: null })).toBeNull();
+    expect(lowDetail(null)).toBeNull();
+  });
+  it("an Augmented Steam deal feeds the best-store column like any ITAD deal", () => {
+    const c: Comparison = { gg: null, itad: { deals: [deal("Blizzard", 6399)], historyLow: null, via: "augmented" } };
+    expect(bestOfficial(c)).toEqual({ amount: 6399, currency: "BRL" });
+  });
+});
+

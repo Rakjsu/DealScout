@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { fetchedAtOf, type CompareResult, type Money } from "./compare";
-import { formatPrice, formatWhen } from "./format";
+import { fetchedAtOf, lowDetail, type CompareResult, type Money } from "./compare";
+import { formatPrice, formatWhen, lowAtText } from "./format";
 import { PriceHistoryChart } from "./PriceHistoryChart";
 import { useI18n } from "../i18n";
 import { sourceErrorText } from "./errors";
@@ -53,7 +53,7 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
       {result.hasItadKey ? (
         <div className="compare-src">
           {result.itadError && <p className="error" role="alert">{sourceErrorText(result.itadError, "itad", t)}{retry}</p>}
-          {!result.itadError && !c?.itad?.deals.length && <p className="help">{t("compare.notFound", { source: "IsThereAnyDeal" })}</p>}
+          {!result.itadError && !c?.itad?.deals.length && !c?.itad?.historyLow && <p className="help">{t("compare.notFound", { source: result.viaAugmented ? "Augmented Steam" : "IsThereAnyDeal" })}</p>}
           {!!c?.itad?.deals.length && (
             <table>
               <thead><tr><th>{t("compare.store")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th className="num">{t("compare.storeLow")}</th><th /></tr></thead>
@@ -70,8 +70,11 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
               </tbody>
             </table>
           )}
-          {c?.itad?.historyLow && <p className="help">{t("compare.allTimeLow", { price: money(c.itad.historyLow) })}</p>}
-          <p className="help">{t("compare.dataFrom")} <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button></p>
+          {c?.itad?.historyLow && <p className="help">{lowAtText(t, lang, lowDetail(c.itad)!)}</p>}
+          {/* Augmented Steam (temporary, remove when the ITAD key exists — item 66): credit ITAD and name the unofficial route. */}
+          {result.viaAugmented
+            ? <p className="help">{t("compare.dataFrom")} <button className="link" onClick={() => openUrl(c?.itad?.infoUrl || "https://isthereanydeal.com/")}>{t("compare.viaAugmented")}</button></p>
+            : <p className="help">{t("compare.dataFrom")} <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button></p>}
         </div>
       ) : (
         <p className="help">{t("compare.noItadKey")}</p>

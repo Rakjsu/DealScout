@@ -130,6 +130,8 @@ pub fn run() {
             app.manage(sources::steam::Steam::new());
             app.manage(sources::ggdeals::GgDeals::new());
             app.manage(sources::itad::Itad::new());
+            // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+            app.manage(sources::augmented::Augmented::new());
             app.manage(scan::ScanState::default());
             app.manage(watch::WatchState::default());
             // Without a tray (some Linux desktops) closing the window just quits.
@@ -155,6 +157,8 @@ pub fn run() {
             commands::delete_api_key,
             commands::compare_prices,
             commands::history_lows,
+            // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+            commands::set_augmented_steam,
             commands::price_history,
             commands::best_deals,
             commands::get_wishlist,
