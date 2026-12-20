@@ -100,7 +100,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 |---|---|---|---|
 | 63 | ✅ | Arquivo LICENSE (ex.: MIT) e licença, repositório e autores no `Cargo.toml` e no `package.json`. | Sem licença, ninguém pode usar nem contribuir legalmente. |
 | 64 | ✅ | Decidir o que fazer com a `steam_api64.dll` que está no git: conferir se a Valve permite redistribuir e, na dúvida, tirá-la do repositório e copiá-la no build. | Não publicar um binário de terceiros no histórico, que é difícil de apagar depois. |
-| 20 | ◐ | README completo: o que o app faz, captura de tela, como instalar, pré-requisitos de compilação (cmake/NASM no Windows; `libdbus-1-dev` e `pkg-config` no Linux), como obter cada chave, onde elas ficam e o crédito ao GG.deals. | Quem chega consegue instalar e configurar. |
+| 20 | ✅ | README completo: o que o app faz, captura de tela, como instalar, pré-requisitos de compilação (cmake/NASM no Windows; `libdbus-1-dev` e `pkg-config` no Linux), como obter cada chave, onde elas ficam e o crédito ao GG.deals. | Quem chega consegue instalar e configurar. |
 | 21 | ✅ | Limpar as linhas repetidas do `.gitignore`. O SteamID de teste já é falso. | Repositório limpo. |
 | 23 | ✅ | CI mais completa: cache de cargo e npm, `cargo fmt --check`, `clippy`, checagem de tipos, auditoria de dependências, Dependabot e rodar também em Linux. | Pega erros e dependências vulneráveis antes de publicar. |
 | 14 | ✅ | Definir a CSP (hoje `csp: null`). | Fecha brecha para conteúdo externo malicioso. |
@@ -115,6 +115,10 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## ✅ Feito em 21/12/2026 (item 20) — README completo
+- **20 — captura de tela:** o README ganhou a imagem `docs/images/best-deals.png` (aba Melhores ofertas, em inglês). Feita com dados de exemplo: o app rodou no navegador com respostas falsas (`mockIPC` do Tauri), só jogos públicos e preços fictícios, SteamID de teste. Nada da biblioteca real aparece. Os arquivos da prévia não ficaram no repositório.
+- **33** adiado pelo dono para o futuro.
 
 ## ❌ Fechados em 21/12/2026 (itens 35 e 34)
 - **35 — Compartilhamento Familiar:** descartado pelo dono, não vai entrar.

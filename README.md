@@ -11,6 +11,10 @@ A Windows desktop app that keeps an eye on the games you want on Steam.
 
 DealScout is not affiliated with or endorsed by Valve, GG.deals or IsThereAnyDeal.
 
+![Best deals now: wishlist games and missing DLCs on sale, with lowest-price badges](docs/images/best-deals.png)
+
+<sub>Screenshot with sample data.</sub>
+
 ## Install
 
 Download `DealScout_x.y.z_x64-setup.exe` from the [Releases](../../releases) page and run it. It installs to `C:\Program Files\DealScout` and asks for administrator rights. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info → Run anyway**.
