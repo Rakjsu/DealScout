@@ -8,7 +8,7 @@ use crate::{
     scan::ScanState,
     secrets,
     sources::{
-        ggdeals::GgDeals,
+        ggdeals::{GgDeals, GgPrices},
         steam::{AppDetails, Price, Steam},
     },
 };
@@ -27,6 +27,7 @@ const INTERVAL_SETTING: &str = "check_hours";
 const NOTIFY_SETTING: &str = "notify";
 pub const TRAY_SETTING: &str = "keep_in_tray";
 const LAST_SETTING: &str = "last_check";
+const CHEAPER_SETTING: &str = "cheaper_pct";
 pub const DEFAULT_HOURS: u32 = 6;
 pub const HOURS: [u32; 4] = [3, 6, 12, 24];
 /// Prices younger than this are reused (a page just loaded them).
@@ -45,6 +46,8 @@ pub struct Prev {
     pub final_: i64,
     pub currency: String,
     pub low_notified: bool,
+    /// "Cheaper outside Steam" state: None = never judged, Some(0) = not cheaper, Some(n) = cheaper by n%.
+    pub cheaper: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -52,6 +55,8 @@ pub struct Prev {
 pub enum AlertKind {
     Sale,
     Low,
+    /// An official store outside Steam is at least the chosen percent cheaper than Steam.
+    Cheaper,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -64,6 +69,12 @@ pub struct Alert {
     /// Cents of `currency`.
     pub price: i64,
     pub currency: String,
+    /// Cheaper alerts only: the Steam price (final cents, same currency) it is compared with.
+    #[serde(default)]
+    pub steam_price: Option<i64>,
+    /// Cheaper alerts only: the GG.deals page of the item (https).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -97,6 +108,8 @@ pub fn judge(
         final_: p.final_,
         currency: p.currency.clone(),
         low_notified: false,
+        // Not judged here: the caller fills it from judge_cheaper (None keeps the stored one).
+        cheaper: prev.and_then(|q| q.cheaper),
     };
     let Some(prev) = prev.filter(|q| q.currency == p.currency) else {
         // A sale already running at the first sighting never alerts "lowest", even when its
@@ -115,6 +128,80 @@ pub fn judge(
     (None, next)
 }
 
+/// Re-alert while still cheaper when the gap grew by at least this many percentage points.
+const CHEAPER_REALERT: u32 = 10;
+/// Allowed "cheaper outside Steam" thresholds in percent; 0 = off.
+pub const CHEAPER_CHOICES: [u32; 5] = [0, 10, 20, 30, 50];
+pub const DEFAULT_CHEAPER: u32 = 20;
+
+/// How much cheaper (whole percent, floored) the cheapest official store is than Steam. None when
+/// it cannot be told: no GG.deals data, no known offer, another currency or no Steam price.
+/// Some(0) when Steam itself is the cheapest.
+pub fn cheaper_percent(steam: &Price, gg: Option<&GgPrices>) -> Option<u32> {
+    let gg = gg.filter(|g| g.currency == steam.currency)?;
+    let retail = gg.current_retail?;
+    if steam.final_ <= 0 {
+        return None;
+    }
+    if retail >= steam.final_ {
+        return Some(0);
+    }
+    let pct = (steam.final_ - retail).max(0) * 100 / steam.final_;
+    Some(pct as u32)
+}
+
+/// Decides the "cheaper outside Steam" alert for one wishlist item. `prev` is the stored state
+/// (None = never judged: only records a baseline, so the feature never floods on arrival).
+/// Returns (alert percent, new state). Alerts when the gap reaches `threshold` after being below
+/// it, or while above it when it grew by CHEAPER_REALERT points over the stored value. Without
+/// usable GG.deals data (or with the feature off) the stored state is kept.
+pub fn judge_cheaper(
+    prev: Option<u32>,
+    steam: &Price,
+    gg: Option<&GgPrices>,
+    threshold: u32,
+) -> (Option<u32>, Option<u32>) {
+    if threshold == 0 {
+        return (None, prev);
+    }
+    let Some(now) = cheaper_percent(steam, gg) else {
+        return (None, prev);
+    };
+    // The real percent is stored even below the threshold, so changing the setting later compares
+    // against what was true, not against a flattened 0 (no flood when the threshold is lowered).
+    let Some(old) = prev else {
+        return (None, Some(now));
+    };
+    if now < threshold {
+        return (None, Some(now));
+    }
+    if old < threshold || now >= old + CHEAPER_REALERT {
+        return (Some(now), Some(now));
+    }
+    (None, Some(old))
+}
+
+/// Which wishlist ids join the GG.deals lookup for the "cheaper" check: fresh wishlist items with
+/// a Steam price, not already in `have` (the on-sale lookups, which keep priority), in appid order,
+/// at most `room`. Returns (ids to add, how many were left out).
+pub fn cheaper_extra_ids(
+    items: &[(u32, i64)],
+    wishlist: &HashSet<u32>,
+    have: &HashSet<u32>,
+    room: usize,
+) -> (Vec<u32>, usize) {
+    let mut extra: Vec<u32> = items
+        .iter()
+        .filter(|&&(id, price)| price > 0 && wishlist.contains(&id) && !have.contains(&id))
+        .map(|&(id, _)| id)
+        .collect();
+    extra.sort_unstable();
+    extra.dedup();
+    let dropped = extra.len().saturating_sub(room);
+    extra.truncate(room);
+    (extra, dropped)
+}
+
 /// How many alerts the history keeps (oldest dropped first).
 pub const LOG_KEEP: i64 = 500;
 
@@ -131,6 +218,7 @@ fn kind_str(k: AlertKind) -> &'static str {
     match k {
         AlertKind::Sale => "sale",
         AlertKind::Low => "low",
+        AlertKind::Cheaper => "cheaper",
     }
 }
 
@@ -143,8 +231,8 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
-            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency, steam_price, url)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         )?;
         for a in alerts {
             st.execute(params![
@@ -154,7 +242,9 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
                 kind_str(a.kind),
                 a.discount,
                 a.price,
-                a.currency
+                a.currency,
+                a.steam_price,
+                a.url
             ])?;
         }
     }
@@ -170,7 +260,7 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
 pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
     let conn = db.conn.lock().unwrap();
     let mut st = conn.prepare(
-        "SELECT at, appid, name, kind, discount, price, currency FROM alert_log ORDER BY at DESC, id ASC",
+        "SELECT at, appid, name, kind, discount, price, currency, steam_price, url FROM alert_log ORDER BY at DESC, id ASC",
     )?;
     let mut out = Vec::new();
     for row in st.query_map([], |r| {
@@ -182,11 +272,14 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
             r.get::<_, u32>(4)?,
             r.get::<_, i64>(5)?,
             r.get::<_, String>(6)?,
+            r.get::<_, Option<i64>>(7)?,
+            r.get::<_, Option<String>>(8)?,
         ))
     })? {
-        let (at, appid, name, kind, discount, price, currency) = row?;
+        let (at, appid, name, kind, discount, price, currency, steam_price, url) = row?;
         let kind = match kind.as_str() {
             "low" => AlertKind::Low,
+            "cheaper" => AlertKind::Cheaper,
             _ => AlertKind::Sale,
         };
         out.push(LoggedAlert {
@@ -198,6 +291,8 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
                 discount,
                 price,
                 currency,
+                steam_price,
+                url,
             },
         });
     }
@@ -214,8 +309,9 @@ pub fn clear_alert_log(db: &Db) -> AppResult<()> {
 
 fn load_prev(db: &Db) -> AppResult<HashMap<u32, Prev>> {
     let conn = db.conn.lock().unwrap();
-    let mut st =
-        conn.prepare("SELECT appid, discount, final, currency, low_notified FROM watch_state")?;
+    let mut st = conn.prepare(
+        "SELECT appid, discount, final, currency, low_notified, cheaper_pct FROM watch_state",
+    )?;
     let rows = st
         .query_map([], |r| {
             Ok((
@@ -225,6 +321,7 @@ fn load_prev(db: &Db) -> AppResult<HashMap<u32, Prev>> {
                     final_: r.get(2)?,
                     currency: r.get(3)?,
                     low_notified: r.get::<_, i64>(4)? != 0,
+                    cheaper: r.get::<_, Option<u32>>(5)?,
                 },
             ))
         })?
@@ -237,9 +334,10 @@ fn store_prev(db: &Db, states: &[(u32, Prev)]) -> AppResult<()> {
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
-            "INSERT INTO watch_state(appid, discount, final, currency, low_notified)
-             VALUES(?1,?2,?3,?4,?5) ON CONFLICT(appid) DO UPDATE SET discount=excluded.discount,
-             final=excluded.final, currency=excluded.currency, low_notified=excluded.low_notified",
+            "INSERT INTO watch_state(appid, discount, final, currency, low_notified, cheaper_pct)
+             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(appid) DO UPDATE SET discount=excluded.discount,
+             final=excluded.final, currency=excluded.currency, low_notified=excluded.low_notified,
+             cheaper_pct=COALESCE(excluded.cheaper_pct, watch_state.cheaper_pct)",
         )?;
         for (id, s) in states {
             st.execute(params![
@@ -247,7 +345,8 @@ fn store_prev(db: &Db, states: &[(u32, Prev)]) -> AppResult<()> {
                 s.discount,
                 s.final_,
                 s.currency,
-                s.low_notified as i64
+                s.low_notified as i64,
+                s.cheaper
             ])?;
         }
     }
@@ -269,10 +368,26 @@ pub fn flag(db: &Db, key: &str) -> bool {
 pub fn notify_enabled(db: &Db) -> bool {
     flag(db, NOTIFY_SETTING)
 }
-pub fn save_settings(db: &Db, hours: u32, notify: bool, keep_in_tray: bool) -> AppResult<()> {
-    if !HOURS.contains(&hours) {
+/// The "cheaper outside Steam" threshold in percent (0 = off).
+pub fn cheaper_pct(db: &Db) -> u32 {
+    db.get_setting(CHEAPER_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|h| h.parse().ok())
+        .filter(|h| CHEAPER_CHOICES.contains(h))
+        .unwrap_or(DEFAULT_CHEAPER)
+}
+pub fn save_settings(
+    db: &Db,
+    hours: u32,
+    notify: bool,
+    keep_in_tray: bool,
+    cheaper: u32,
+) -> AppResult<()> {
+    if !HOURS.contains(&hours) || !CHEAPER_CHOICES.contains(&cheaper) {
         return Err(AppError::InvalidInput);
     }
+    db.set_setting(CHEAPER_SETTING, &cheaper.to_string())?;
     db.set_setting(INTERVAL_SETTING, &hours.to_string())?;
     db.set_setting(NOTIFY_SETTING, if notify { "1" } else { "0" })?;
     db.set_setting(TRAY_SETTING, if keep_in_tray { "1" } else { "0" })
@@ -350,9 +465,13 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
     let mut errors = Vec::new();
     let steam_id = db.get_setting("steam_id")?;
     let has_account = steam_id.is_some();
+    let mut wishlist: HashSet<u32> = HashSet::new();
     if let Some(steamid) = steam_id {
         match steam.wishlist(db, &steamid).await {
-            Ok(w) => ids.extend(w),
+            Ok(w) => {
+                wishlist.extend(w.iter().copied());
+                ids.extend(w)
+            }
             Err(e) => errors.push(format!("wishlist: {e}")),
         }
     }
@@ -390,13 +509,38 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
         .take(MAX_LOW_LOOKUPS)
         .map(|(id, _)| id)
         .collect();
+    let gg_key = secrets::get(secrets::GGDEALS_KEY)?;
+    let threshold = cheaper_pct(db);
+    let mut extra_lookups: Vec<u32> = Vec::new();
+    if threshold > 0 && gg_key.is_some() {
+        // Wishlist items with a Steam price are also compared with other official stores; the
+        // on-sale lookups above keep priority when the quota cap applies.
+        let have: HashSet<u32> = lookups.iter().copied().collect();
+        let items: Vec<(u32, i64)> = fresh
+            .iter()
+            .filter_map(|d| Some((d.appid, d.price.as_ref()?.final_)))
+            .collect();
+        let room = MAX_LOW_LOOKUPS.saturating_sub(lookups.len());
+        let (extra, dropped) = cheaper_extra_ids(&items, &wishlist, &have, room);
+        if dropped > 0 {
+            eprintln!(
+                "price check: {dropped} wishlist items left out of the GG.deals lookup (cap {MAX_LOW_LOOKUPS})"
+            );
+        }
+        extra_lookups = extra;
+    }
     let mut lows = HashMap::new();
-    if !lookups.is_empty()
-        && let Some(key) = secrets::get(secrets::GGDEALS_KEY)?
-    {
-        match app.state::<GgDeals>().prices(db, &key, &lookups, &cc).await {
-            Ok(m) => lows = m,
-            Err(e) => errors.push(e.to_string()),
+    // Two separate lookups: a failure in the extra wishlist part must not drop the lowest-ever
+    // data of the on-sale items (they are cached for 6h, so the second call is cheap on retry).
+    if let Some(key) = &gg_key {
+        for ids in [&lookups, &extra_lookups] {
+            if ids.is_empty() {
+                continue;
+            }
+            match app.state::<GgDeals>().prices(db, key, ids, &cc).await {
+                Ok(m) => lows.extend(m),
+                Err(e) => errors.push(e.to_string()),
+            }
         }
     }
     let mut states = Vec::new();
@@ -408,7 +552,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
             .and_then(|g| g.as_ref())
             .filter(|g| g.currency == p.currency)
             .and_then(|g| g.historical_retail);
-        let (alert, next) = judge(prev.get(&d.appid), p, low);
+        let (alert, mut next) = judge(prev.get(&d.appid), p, low);
         if let Some(kind) = alert {
             s.alerts.push(Alert {
                 appid: d.appid,
@@ -417,7 +561,28 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
                 discount: p.discount_percent,
                 price: p.final_,
                 currency: p.currency.clone(),
+                steam_price: None,
+                url: None,
             });
+        }
+        if wishlist.contains(&d.appid) {
+            let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
+            let (cheaper, state) = judge_cheaper(next.cheaper, p, gg, threshold);
+            next.cheaper = state;
+            if let (Some(pct), Some(g)) = (cheaper, gg)
+                && let Some(retail) = g.current_retail
+            {
+                s.alerts.push(Alert {
+                    appid: d.appid,
+                    name: d.name.clone(),
+                    kind: AlertKind::Cheaper,
+                    discount: pct,
+                    price: retail,
+                    currency: g.currency.clone(),
+                    steam_price: Some(p.final_),
+                    url: Some(g.url.clone()).filter(|u| !u.is_empty()),
+                });
+            }
         }
         states.push((d.appid, next));
     }
@@ -425,11 +590,18 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
     if s.failed > 0 {
         errors.push(format!("steam: {} items not checked", s.failed));
     }
-    // Lowest-ever first, then bigger discounts.
+    // Lowest-ever first, then cheaper-outside-Steam, then sales; bigger discounts first inside a
+    // kind, appid last so the order is the same on every run.
+    let rank = |k: AlertKind| match k {
+        AlertKind::Low => 0,
+        AlertKind::Cheaper => 1,
+        AlertKind::Sale => 2,
+    };
     s.alerts.sort_by(|a, b| {
-        (b.kind == AlertKind::Low)
-            .cmp(&(a.kind == AlertKind::Low))
+        rank(a.kind)
+            .cmp(&rank(b.kind))
             .then(b.discount.cmp(&a.discount))
+            .then(a.appid.cmp(&b.appid))
     });
     if !errors.is_empty() {
         s.error = Some(errors.join("; "));
@@ -508,6 +680,7 @@ mod tests {
             final_: 10000,
             currency: "BRL".into(),
             low_notified,
+            cheaper: None,
         }
     }
 
@@ -537,6 +710,8 @@ mod tests {
             discount: 50,
             price: 1990,
             currency: "BRL".into(),
+            steam_price: None,
+            url: None,
         };
         log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
         log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
@@ -613,10 +788,210 @@ mod tests {
         assert_eq!(load_prev(&db).unwrap()[&7], prev(10, false));
         assert_eq!(interval_hours(&db).unwrap(), 6);
         assert!(notify_enabled(&db) && flag(&db, TRAY_SETTING));
-        save_settings(&db, 12, false, false).unwrap();
+        save_settings(&db, 12, false, false, 30).unwrap();
         assert_eq!(interval_hours(&db).unwrap(), 12);
         assert!(!notify_enabled(&db) && !flag(&db, TRAY_SETTING));
-        assert!(save_settings(&db, 5, true, true).is_err());
+        assert!(save_settings(&db, 5, true, true, 20).is_err());
+        assert!(save_settings(&db, 6, true, true, 15).is_err());
+        assert_eq!(cheaper_pct(&db), 30, "a refused save changes nothing");
+    }
+
+    fn gg(currency: &str, retail: Option<i64>) -> GgPrices {
+        GgPrices {
+            title: "G".into(),
+            url: "https://gg.deals/game/g/".into(),
+            currency: currency.into(),
+            current_retail: retail,
+            current_keyshops: None,
+            historical_retail: None,
+            historical_keyshops: None,
+        }
+    }
+    /// Steam at 100.00 BRL; the store price decides the gap.
+    fn cheaper_now(prev: Option<u32>, retail: i64, threshold: u32) -> (Option<u32>, Option<u32>) {
+        judge_cheaper(
+            prev,
+            &price(0, 10000),
+            Some(&gg("BRL", Some(retail))),
+            threshold,
+        )
+    }
+
+    #[test]
+    fn cheaper_percent_is_floored_and_needs_same_currency() {
+        let steam = price(0, 10000);
+        assert_eq!(
+            cheaper_percent(&steam, Some(&gg("BRL", Some(7001)))),
+            Some(29)
+        );
+        assert_eq!(
+            cheaper_percent(&steam, Some(&gg("BRL", Some(7000)))),
+            Some(30)
+        );
+        assert_eq!(cheaper_percent(&steam, Some(&gg("USD", Some(100)))), None);
+        assert_eq!(cheaper_percent(&steam, Some(&gg("BRL", None))), None);
+        assert_eq!(cheaper_percent(&steam, None), None);
+        assert_eq!(
+            cheaper_percent(&price(0, 0), Some(&gg("BRL", Some(0)))),
+            None
+        );
+        // Steam itself is the cheapest (or tied): not cheaper.
+        assert_eq!(
+            cheaper_percent(&steam, Some(&gg("BRL", Some(10000)))),
+            Some(0)
+        );
+        assert_eq!(
+            cheaper_percent(&steam, Some(&gg("BRL", Some(12000)))),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn cheaper_first_sighting_is_a_baseline_never_an_alert() {
+        assert_eq!(cheaper_now(None, 5000, 20), (None, Some(50)));
+        assert_eq!(cheaper_now(None, 9500, 20), (None, Some(5)));
+    }
+
+    #[test]
+    fn cheaper_alerts_when_crossing_the_threshold() {
+        assert_eq!(cheaper_now(Some(0), 7500, 20), (Some(25), Some(25)));
+        assert_eq!(cheaper_now(Some(0), 8000, 20), (Some(20), Some(20)));
+        assert_eq!(cheaper_now(Some(0), 8100, 20), (None, Some(19)));
+    }
+
+    #[test]
+    fn cheaper_does_not_repeat_but_realerts_when_it_grows_by_ten_points() {
+        assert_eq!(cheaper_now(Some(25), 7500, 20), (None, Some(25)));
+        assert_eq!(cheaper_now(Some(25), 7000, 20), (None, Some(25)));
+        assert_eq!(cheaper_now(Some(25), 6500, 20), (Some(35), Some(35)));
+        // Dipping but still above the threshold keeps the stored value.
+        assert_eq!(cheaper_now(Some(40), 7800, 20), (None, Some(40)));
+    }
+
+    #[test]
+    fn cheaper_resets_below_the_threshold_and_alerts_again() {
+        let (a, state) = cheaper_now(Some(30), 9500, 20);
+        assert_eq!((a, state), (None, Some(5)));
+        assert_eq!(cheaper_now(state, 7000, 20), (Some(30), Some(30)));
+        // Steam became the cheapest: reset as well.
+        assert_eq!(cheaper_now(Some(30), 10000, 20), (None, Some(0)));
+    }
+
+    #[test]
+    fn lowering_the_threshold_does_not_flood_alerts() {
+        // Judged at threshold 50 with a 30% gap: the real percent is stored.
+        let (a, state) = cheaper_now(Some(30), 7000, 50);
+        assert_eq!((a, state), (None, Some(30)));
+        // Threshold lowered to 20: already that cheaper, no alert without a real change.
+        assert_eq!(cheaper_now(state, 7000, 20), (None, Some(30)));
+        // A first judgement below the threshold also keeps the real value.
+        assert_eq!(cheaper_now(None, 7000, 50), (None, Some(30)));
+        // Raising the threshold: crossing it later still alerts.
+        assert_eq!(cheaper_now(Some(30), 4000, 50), (Some(60), Some(60)));
+    }
+
+    #[test]
+    fn cheaper_lookup_ids_dedupe_cap_and_wishlist_gate() {
+        let wishlist: HashSet<u32> = [1, 2, 3, 4, 5].into();
+        let have: HashSet<u32> = [2].into();
+        // 9 is not in the wishlist (DLC only), 3 has no price, 2 is already looked up.
+        let items = [
+            (5, 100),
+            (1, 100),
+            (2, 100),
+            (3, 0),
+            (9, 100),
+            (4, 100),
+            (1, 100),
+        ];
+        assert_eq!(
+            cheaper_extra_ids(&items, &wishlist, &have, 10),
+            (vec![1, 4, 5], 0)
+        );
+        // Cap: the lowest appids stay, the rest is counted as dropped.
+        assert_eq!(
+            cheaper_extra_ids(&items, &wishlist, &have, 2),
+            (vec![1, 4], 1)
+        );
+        assert_eq!(cheaper_extra_ids(&items, &wishlist, &have, 0), (vec![], 3));
+    }
+
+    #[test]
+    fn cheaper_keeps_state_without_usable_data_and_is_off_at_zero() {
+        let steam = price(0, 10000);
+        assert_eq!(judge_cheaper(Some(30), &steam, None, 20), (None, Some(30)));
+        assert_eq!(judge_cheaper(None, &steam, None, 20), (None, None));
+        let none = gg("BRL", None);
+        assert_eq!(
+            judge_cheaper(Some(30), &steam, Some(&none), 20),
+            (None, Some(30))
+        );
+        let usd = gg("USD", Some(10));
+        assert_eq!(
+            judge_cheaper(Some(0), &steam, Some(&usd), 20),
+            (None, Some(0))
+        );
+        assert_eq!(cheaper_now(Some(0), 1000, 0), (None, Some(0)));
+        assert_eq!(cheaper_now(None, 1000, 0), (None, None));
+    }
+
+    #[test]
+    fn cheaper_state_roundtrips_and_is_kept_for_items_not_judged() {
+        let db = Db::open_in_memory().unwrap();
+        let mut p = prev(10, false);
+        p.cheaper = Some(35);
+        store_prev(&db, &[(7, p.clone()), (8, prev(0, false))]).unwrap();
+        let loaded = load_prev(&db).unwrap();
+        assert_eq!(loaded[&7].cheaper, Some(35));
+        assert_eq!(loaded[&8].cheaper, None, "never judged stays NULL");
+        // A later check that did not judge the item (cheaper None) must not erase the state.
+        let mut again = prev(20, true);
+        again.cheaper = None;
+        store_prev(&db, &[(7, again)]).unwrap();
+        let loaded = load_prev(&db).unwrap();
+        assert_eq!(loaded[&7].cheaper, Some(35));
+        assert_eq!(loaded[&7].discount, 20);
+        // Judged again: replaced, including a reset to 0.
+        let mut reset = prev(20, true);
+        reset.cheaper = Some(0);
+        store_prev(&db, &[(7, reset)]).unwrap();
+        assert_eq!(load_prev(&db).unwrap()[&7].cheaper, Some(0));
+    }
+
+    #[test]
+    fn judge_carries_the_stored_cheaper_state() {
+        let mut p = prev(0, false);
+        p.cheaper = Some(25);
+        assert_eq!(judge(Some(&p), &price(0, 10000), None).1.cheaper, Some(25));
+        assert_eq!(judge(None, &price(0, 10000), None).1.cheaper, None);
+    }
+
+    #[test]
+    fn cheaper_alerts_round_trip_through_the_history() {
+        let db = Db::open_in_memory().unwrap();
+        let cheaper = Alert {
+            appid: 9,
+            name: "Game 9".into(),
+            kind: AlertKind::Cheaper,
+            discount: 30,
+            price: 7000,
+            currency: "BRL".into(),
+            steam_price: Some(10000),
+            url: Some("https://gg.deals/game/g/".into()),
+        };
+        let sale = Alert {
+            kind: AlertKind::Sale,
+            steam_price: None,
+            url: None,
+            ..cheaper.clone()
+        };
+        log_alerts(&db, 100, &[cheaper.clone(), sale.clone()]).unwrap();
+        let log = alert_log(&db).unwrap();
+        assert_eq!(log[0].alert, cheaper);
+        assert_eq!(log[1].alert, sale);
+        let json = serde_json::to_value(&log[0]).unwrap();
+        assert_eq!(json["kind"], "cheaper");
+        assert_eq!(json["steamPrice"], 10000);
     }
 
     #[test]

@@ -38,12 +38,12 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
     return () => { off.then((f) => f()); };
   }, []);
 
-  async function saveWatch(next: Partial<Pick<WatchInfo, "intervalHours" | "notify" | "keepInTray">>) {
+  async function saveWatch(next: Partial<Pick<WatchInfo, "intervalHours" | "notify" | "keepInTray" | "cheaperPct">>) {
     if (!watch) return;
     const w = { ...watch, ...next };
     setErr(""); setMsg("");
     try {
-      await api.saveWatch(w.intervalHours, w.notify, w.keepInTray);
+      await api.saveWatch(w.intervalHours, w.notify, w.keepInTray, w.cheaperPct);
       await loadWatch();
     } catch (e) { setErr(errorText(e, t)); }
   }
@@ -177,6 +177,13 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
               {[3, 6, 12, 24].map((h) => <option key={h} value={h}>{t("watch.hours", { n: h })}</option>)}
             </select>
           </label>
+          <label>
+            {t("watch.cheaper")}
+            <select value={watch.cheaperPct} onChange={(e) => saveWatch({ cheaperPct: Number(e.target.value) })}>
+              {[0, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.cheaperOff") : t("watch.cheaperOption", { n })}</option>)}
+            </select>
+          </label>
+          <p className="help">{has.ggdeals ? t("watch.cheaperHelp") : t("watch.cheaperHelpNoKey")}</p>
           <p className="help">
             {watch.running ? t("watch.running") : watch.last
               ? t("watch.last", { when: when(watch.last.at), n: watch.last.checked, alerts: watch.last.alerts.length })

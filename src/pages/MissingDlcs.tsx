@@ -14,6 +14,8 @@ import { useCompare } from "../lib/useCompare";
 import { lowMark } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
+import { CompleteCostLine } from "../lib/CompleteCostLine";
+import { MAX_COMPARE_IDS } from "../lib/completeCost";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
@@ -91,6 +93,25 @@ export default function MissingDlcs() {
   const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
   const isOpen = (g: GameGroup) => open.get(g.appid) ?? g.size <= COLLAPSE_OVER;
   const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
+  // Games whose cost to complete was asked for.
+  const [costOpen, setCostOpen] = useState<Set<number>>(new Set());
+  const costIds = (g: GameGroup) => g.items.slice(0, MAX_COMPARE_IDS).map((d) => d.appid);
+  function askCost(g: GameGroup, refresh: boolean) {
+    setCostOpen((s) => new Set(s).add(g.appid));
+    const ids = costIds(g);
+    // A call already in flight for any of these ids covers them: no second one.
+    if (ids.some((id) => cmp.isLoading(id))) return;
+    if (refresh || ids.some((id) => !cmp.results.has(id))) cmp.fetchAll(ids);
+  }
+  // Filters can add DLCs to an open line after its comparison: fetch the ones never compared.
+  useEffect(() => {
+    for (const g of view.groups) {
+      if (!costOpen.has(g.appid)) continue;
+      const ids = costIds(g);
+      const missing = ids.filter((id) => !cmp.results.has(id) && !cmp.isLoading(id) && !cmp.error(id));
+      if (missing.length > 0) cmp.fetchAll(missing);
+    }
+  }, [view, costOpen, cmp.results, cmp.anyLoading]);
   const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
 
   return (
@@ -151,11 +172,20 @@ export default function MissingDlcs() {
                   {g.bestDiscount > 0 && <> · {t("group.bestDiscount", { discount: g.bestDiscount })}</>}
                 </span>
                 <span className="spacer" />
+                <button className="link" onClick={() => askCost(g, false)} disabled={g.items.length === 0 || costIds(g).some((id) => cmp.isLoading(id))}>{t("cost.button")}</button>
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
                   {isOpen(g) ? t("action.collapse") : t("action.expand")}
                 </button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>
+              {costOpen.has(g.appid) && (
+                <CompleteCostLine
+                  items={g.items} results={cmp.results}
+                  loading={costIds(g).some((id) => cmp.isLoading(id))}
+                  error={costIds(g).map((id) => cmp.error(id)).find((e) => e) ?? ""}
+                  onRefresh={() => askCost(g, true)}
+                />
+              )}
               {isOpen(g) && (
                 <table>
                   <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>

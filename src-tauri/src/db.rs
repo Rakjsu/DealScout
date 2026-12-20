@@ -13,13 +13,37 @@ CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, sto
 DROP TABLE IF EXISTS coupons;
 CREATE TABLE IF NOT EXISTS watch_state (
   appid INTEGER PRIMARY KEY, discount INTEGER NOT NULL, final INTEGER NOT NULL,
-  currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0);
+  currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0,
+  -- NULL = never judged for \"cheaper outside Steam\"; 0 = not cheaper; n = cheaper by n% (see watch).
+  cheaper_pct INTEGER);
 -- Every alert the price check raised, newest kept (see watch::LOG_KEEP).
 CREATE TABLE IF NOT EXISTS alert_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, appid INTEGER NOT NULL,
   name TEXT NOT NULL, kind TEXT NOT NULL, discount INTEGER NOT NULL, price INTEGER NOT NULL,
-  currency TEXT NOT NULL);
+  currency TEXT NOT NULL, steam_price INTEGER, url TEXT);
 ";
+
+/// Columns added after the first release: `CREATE TABLE IF NOT EXISTS` does not add them to an
+/// existing database, so each one is added when missing.
+const ADDED_COLUMNS: [(&str, &str, &str); 3] = [
+    ("watch_state", "cheaper_pct", "INTEGER"),
+    ("alert_log", "steam_price", "INTEGER"),
+    ("alert_log", "url", "TEXT"),
+];
+
+fn migrate(conn: &Connection) -> AppResult<()> {
+    for (table, column, ty) in ADDED_COLUMNS {
+        let has: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+            params![table, column],
+            |r| r.get(0),
+        )?;
+        if !has {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"))?;
+        }
+    }
+    Ok(())
+}
 
 impl Db {
     pub fn open(path: &Path) -> AppResult<Db> {
@@ -31,6 +55,7 @@ impl Db {
     }
     fn init(conn: Connection) -> AppResult<Db> {
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Db {
             conn: Mutex::new(conn),
         })
@@ -125,6 +150,37 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migration_adds_columns_to_an_old_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE watch_state (appid INTEGER PRIMARY KEY, discount INTEGER NOT NULL,
+               final INTEGER NOT NULL, currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE alert_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+               appid INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+               discount INTEGER NOT NULL, price INTEGER NOT NULL, currency TEXT NOT NULL);
+             INSERT INTO watch_state VALUES(1, 10, 900, 'USD', 0);",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let c = db.conn.lock().unwrap();
+        let cheaper: Option<i64> = c
+            .query_row(
+                "SELECT cheaper_pct FROM watch_state WHERE appid = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cheaper, None, "existing rows start as never judged");
+        c.execute(
+            "INSERT INTO alert_log(at,appid,name,kind,discount,price,currency,steam_price,url)
+             VALUES(1,1,'n','cheaper',20,800,'USD',1000,'https://x')",
+            [],
+        )
+        .unwrap();
+        // Running it again on a migrated database changes nothing.
+        migrate(&c).unwrap();
+    }
     #[test]
     fn settings_roundtrip() {
         let db = Db::open_in_memory().unwrap();

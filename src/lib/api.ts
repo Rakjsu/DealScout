@@ -34,8 +34,8 @@ export const api = {
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),
-  saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean) =>
-    invoke<void>("save_watch", { intervalHours, notify, keepInTray }),
+  saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean, cheaperPct: number) =>
+    invoke<void>("save_watch", { intervalHours, notify, keepInTray, cheaperPct }),
   checkNow: () => invoke<CheckSummary>("check_now"),
   setTrayLabels: (open: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, check, quit }),
 };

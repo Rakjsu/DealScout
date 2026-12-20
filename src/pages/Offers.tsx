@@ -15,7 +15,7 @@ export default function Offers() {
   const cmp = useCompare();
   // The open comparison, by row (the same item can be listed by several checks).
   const [openRow, setOpenRow] = useState<string | null>(null);
-  const rowKey = (a: LoggedAlert) => `${a.at}-${a.appid}`;
+  const rowKey = (a: LoggedAlert) => `${a.at}-${a.appid}-${a.kind}`;
   function toggleCompare(a: LoggedAlert) {
     const k = rowKey(a);
     if (openRow === k) { setOpenRow(null); return; }
@@ -57,11 +57,12 @@ export default function Offers() {
                   <tr>
                     <td>{formatWhen(a.at, lang)}</td>
                     <td>{a.name}</td>
-                    <td>{a.kind === "low" ? <span className="badge">{t("offers.kindLow")}</span> : t("offers.kindSale")}</td>
-                    <td>-{a.discount}%</td>
+                    <td>{a.kind === "low" ? <span className="badge">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge">{t("offers.kindCheaper")}</span> : t("offers.kindSale")}</td>
+                    <td>{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : `-${a.discount}%`}</td>
                     <td>{formatPrice(a.price, a.currency, lang)}</td>
                     <td className="actions">
                       <button onClick={() => openUrl("https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
+                      {a.url && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}
                       <button className="link" onClick={() => toggleCompare(a)} aria-expanded={openRow === rowKey(a)}>{t("compare.button")}</button>
                     </td>
                   </tr>
@@ -72,6 +73,9 @@ export default function Offers() {
               ))}
             </tbody>
           </table>
+          {log.some((a) => a.kind === "cheaper") && (
+            <p className="help">{t("compare.dataFrom")} <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button></p>
+          )}
         </>
       )}
     </section>

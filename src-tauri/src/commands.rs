@@ -168,6 +168,7 @@ pub struct CompareResult {
 }
 
 /// Upper bound per call: a whole wishlist, not the whole DLC list (GG.deals quota).
+// Keep in sync with MAX_COMPARE_IDS in src/lib/completeCost.ts.
 const MAX_COMPARE: usize = 1000;
 
 #[tauri::command]
@@ -424,6 +425,8 @@ pub struct WatchInfo {
     interval_hours: u32,
     notify: bool,
     keep_in_tray: bool,
+    /// "Cheaper outside Steam" threshold in percent (0 = off).
+    cheaper_pct: u32,
     running: bool,
     last: Option<watch::CheckSummary>,
     /// Unix seconds; 0 = as soon as the app has been open for a minute and a half.
@@ -438,6 +441,7 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         interval_hours: hours,
         notify: watch::notify_enabled(&db),
         keep_in_tray: watch::flag(&db, watch::TRAY_SETTING),
+        cheaper_pct: watch::cheaper_pct(&db),
         running: w.is_running(),
         next_due: watch::next_due(last.as_ref(), hours),
         last,
@@ -450,8 +454,9 @@ pub fn save_watch(
     interval_hours: u32,
     notify: bool,
     keep_in_tray: bool,
+    cheaper_pct: u32,
 ) -> AppResult<()> {
-    watch::save_settings(&db, interval_hours, notify, keep_in_tray)
+    watch::save_settings(&db, interval_hours, notify, keep_in_tray, cheaper_pct)
 }
 
 #[tauri::command]

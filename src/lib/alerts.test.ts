@@ -17,6 +17,26 @@ describe("alertNotification", () => {
     expect(n.body.split("\n")).toHaveLength(5);
     expect(n.body).toContain("2");
   });
+  it("words a cheaper-outside-Steam alert", () => {
+    const c: Alert = { ...a("Game", "cheaper"), discount: 30, price: 7000, steamPrice: 10000, url: "https://gg.deals/game/x/" };
+    const n = alertNotification([c], t, "en")!;
+    expect(n.title).toBe("Game is 30% cheaper outside Steam");
+    expect(n.body).toBe("$70.00 (Steam: $100.00)");
+    const pt = alertNotification([c], (k, p) => translate("pt-BR", k, p), "pt-BR")!;
+    expect(pt.title).toBe("Game está 30% mais barato fora da Steam");
+  });
+  it("marks cheaper items in a list", () => {
+    const c: Alert = { ...a("Cheap", "cheaper"), steamPrice: 3000, price: 2000, discount: 33 };
+    const n = alertNotification([c, a("Sale")], t, "en")!;
+    const lines = n.body.split("\n");
+    expect(lines[0]).toBe("↓ Cheap: $20.00 (Steam: $30.00)");
+    expect(lines[1]).toBe("Sale (-50% · $19.99)");
+    expect(n.title).toContain("2");
+  });
+  it("words a cheaper alert without the Steam price", () => {
+    const c: Alert = { ...a("Cheap", "cheaper"), steamPrice: null, price: 2000, discount: 33 };
+    expect(alertNotification([c], t, "en")!.body).toBe("-33% vs Steam · $20.00");
+  });
   it("is nothing without alerts", () => {
     expect(alertNotification([], t, "en")).toBeNull();
   });
