@@ -27,7 +27,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
 | ✅ | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito e confirmado no app. |
-| Depois | resto | Funcionalidades maiores (35, 33, 34…) | Rendem mais com a base acima pronta. |
+| Depois | resto | Funcionalidades maiores (33…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -79,8 +79,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 |---|---|---|---|
 | 12 | ✅ | Junta a página `store.steampowered.com/dlc/<appid>/` à lista da API, validando pelo jogo-base. | Acha DLCs que a API omite em jogos grandes (21 só no Monster Hunter: World). |
 | 38 | ✅ | Conferir à mão algumas das 170 DLCs extras que vêm do índice de busca da Steam e não da página do jogo. | Confirma que são DLCs de verdade e não itens antigos. |
-| 34 | ⬜ | DLCs de jogos que saíram da loja, via Steamworks. | Cobre jogos removidos da Steam. |
-| 35 | ⬜ | Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | DLCs de jogos que você usa emprestado. |
+| 34 | ❌ | ~~DLCs de jogos que saíram da loja, via Steamworks.~~ | Fechado em 21/12/2026 sem fonte: a Steam não lista DLCs de jogos removidos (busca, página de DLCs e detalhes voltam vazios; o Steamworks só lista as DLCs do jogo em execução). Só 3 de 611 jogos estavam nessa situação. |
+| 35 | ❌ | ~~Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado".~~ | Descartado pelo dono em 21/12/2026: não vai entrar. |
 | 36 | ◐ | Mostrar "em breve" (precisa buscar a data de lançamento). | Você sabe de DLCs que vão sair. |
 | 30 | ❌ | ~~Adicionar item à mão na lista de desejos.~~ | Descartado pelo dono em 21/12/2026: desnecessário. |
 | 33 | ⬜ | Listas de desejos do GOG e da Epic. | Uma lista só para todas as lojas. |
@@ -115,6 +115,10 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## ❌ Fechados em 21/12/2026 (itens 35 e 34)
+- **35 — Compartilhamento Familiar:** descartado pelo dono, não vai entrar.
+- **34 — DLCs de jogos que saíram da loja:** pesquisado e fechado sem fonte. Numa biblioteca de 611 jogos, só 3 estão fora da loja. Para eles e para jogos públicos removidos (ex.: 9930, 12750, 321040), o índice de busca de DLCs volta vazio, a página `/dlc/<appid>/` redireciona para a home da loja e o GetItems responde "oculto" sem DLC ligada. O Steamworks só lista DLCs do jogo em execução: o app teria de se apresentar como cada jogo removido, aparecendo "jogando" para os amigos e podendo marcar tempo de jogo, sem garantia de lista. O cache interno da Steam (`appinfo.vdf`) tem formato não documentado. Comportamento mantido: jogo fora da loja não gera DLCs faltando.
 
 ## ✅ Feito em 21/12/2026 (itens 38 e 26) — confirmado no app
 - **38 — DLCs extras do índice de busca:** conferidas na loja, sem mudança de código. Numa biblioteca de 611 jogos, o índice (GetDLCForAppsSolr) trouxe 2.272 DLCs, com 46 jogos no teto de 20. Amostra de 24 jogos com a página do jogo lida na hora: dos 388 ids do índice, 27 (7%) não estão na lista do jogo; os 27 são DLC de verdade, do jogo certo e à venda (0 de outro tipo, de outro jogo ou removidos). No cache, os 1.057 ids do índice com detalhe são todos DLC. Não entrou filtro novo: sem nenhum caso inválido, uma regra "jogo-base igual" só derrubaria itens válidos (cache antigo sem jogo-base, DLC listada em vários jogos).
