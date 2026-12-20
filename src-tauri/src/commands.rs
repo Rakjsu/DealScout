@@ -256,6 +256,37 @@ pub fn history_lows(
     crate::sources::ggdeals::cached_lows(&db, &region(&db)?)
 }
 
+#[derive(Serialize)]
+pub struct HistoryPoint {
+    day: i64,
+    #[serde(rename = "final")]
+    final_: i64,
+    discount: u32,
+}
+
+#[derive(Serialize)]
+pub struct PriceHistory {
+    currency: String,
+    points: Vec<HistoryPoint>,
+}
+
+/// What the app has stored of this item's Steam price (no network): one point per day.
+#[tauri::command]
+pub fn price_history(db: State<'_, Db>, appid: u32) -> AppResult<PriceHistory> {
+    let (currency, points) = db.price_history(appid, now_secs())?.unwrap_or_default();
+    Ok(PriceHistory {
+        currency,
+        points: points
+            .into_iter()
+            .map(|(day, final_, discount)| HistoryPoint {
+                day,
+                final_,
+                discount,
+            })
+            .collect(),
+    })
+}
+
 fn region(db: &Db) -> AppResult<String> {
     Ok(db.get_setting("region")?.unwrap_or_else(|| "us".into()))
 }
@@ -397,6 +428,7 @@ pub async fn get_wishlist(
             },
         )
         .await?;
+    crate::sources::steam::record_history(&db, found.items.values());
     let r = WishlistResult {
         // Keep the wishlist's own order; an id listed twice shows once.
         items: ids.iter().filter_map(|id| found.items.remove(id)).collect(),
@@ -444,6 +476,8 @@ pub async fn scan_missing_dlcs(
         return Ok(());
     }
     if let Ok(r) = &mut outcome {
+        // `failed` batches are not in the scan's items, so only fresh prices get here.
+        crate::sources::steam::record_history(&db, r.items.iter().map(|m| &m.dlc));
         r.scanned_at = now_secs();
         save_last(&db, scan::LAST_SCAN_KEY, &*r);
     }

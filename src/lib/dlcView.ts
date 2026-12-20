@@ -100,6 +100,8 @@ export type GameGroup = {
   cheapest: number;
   /** Items of this game before filters (deduplicated): a stable size for the collapse default. */
   size: number;
+  /** Sum of the savings outside Steam of the shown items (cents); 0 without the outside view. */
+  outsideSaving: number;
 };
 
 export type DlcView = {
@@ -123,6 +125,11 @@ export function buildDlcView(
   sort: SortKey,
   hiddenGames: ReadonlySet<number>,
   locale: string,
+  /**
+   * Saving outside Steam by DLC appid (see outsideSavings). When given, only DLCs in it are
+   * shown, ordered by saving (biggest first), and games by their total saving.
+   */
+  outside: ReadonlyMap<number, number> | null = null,
 ): DlcView {
   const byGame = new Map<number, { name: string; items: Map<number, AppDetails>; covered: Map<number, string[]> }>();
   const sizes = new Map<number, number>();
@@ -145,14 +152,16 @@ export function buildDlcView(
     full.set(m.gameAppid, all);
     const covered = m.coveredBy ?? [];
     if (passes(m.dlc, f) && !f.showCovered && covered.length > 0) { filteredOut++; hiddenCovered++; continue; }
-    if (!passes(m.dlc, f)) { filteredOut++; continue; }
+    if (!passes(m.dlc, f) || (outside && !outside.has(m.dlc.appid))) { filteredOut++; continue; }
     const g = byGame.get(m.gameAppid) ?? { name: m.gameName, items: new Map(), covered: new Map() };
     g.items.set(m.dlc.appid, m.dlc);
     if (covered.length > 0) g.covered.set(m.dlc.appid, covered);
     byGame.set(m.gameAppid, g);
   }
   const groups: GameGroup[] = [...byGame.entries()].map(([appid, g]) => {
-    const items = sortItems([...g.items.values()], sort, locale);
+    const sorted = sortItems([...g.items.values()], sort, locale);
+    // Biggest saving outside Steam first; the stable sort keeps the chosen order for ties.
+    const items = outside ? sorted.sort((a, b) => (outside.get(b.appid) ?? 0) - (outside.get(a.appid) ?? 0)) : sorted;
     // Totals and sorting count only what you would buy: a shown covered pass is not.
     const passValues = new Map<number, PassValue>();
     const includedIn = new Map<number, string[]>();
@@ -181,6 +190,7 @@ export function buildDlcView(
       savings: counted.reduce((s, d) => s + savingsOf(d), 0),
       cheapest: Math.min(...counted.map(priceKey)),
       size: sizes.get(appid) ?? items.length,
+      outsideSaving: outside ? items.reduce((s, d) => s + (outside.get(d.appid) ?? 0), 0) : 0,
     };
   });
   const groupCmp: Record<SortKey, (a: GameGroup, b: GameGroup) => number> = {
@@ -190,7 +200,8 @@ export function buildDlcView(
     // Cheapest item first; games with no priced item go last (explicit compare: Infinity - Infinity is NaN).
     price: (a, b) => (a.cheapest === b.cheapest ? 0 : a.cheapest < b.cheapest ? -1 : 1),
   };
-  groups.sort((a, b) => groupCmp[sort](a, b) || a.name.localeCompare(b.name, locale));
+  const cmpGroups = outside ? (a: GameGroup, b: GameGroup) => b.outsideSaving - a.outsideSaving : groupCmp[sort];
+  groups.sort((a, b) => cmpGroups(a, b) || a.name.localeCompare(b.name, locale));
   return { groups, filteredOut, hiddenCovered, inHiddenGames, hiddenPresent: hiddenSeen.size, shown: groups.reduce((s, g) => s + g.items.length, 0) };
 }
 

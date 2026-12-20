@@ -183,3 +183,25 @@ describe("pass value", () => {
     expect(g2.passValues.get(50)?.separate).toBe(9000);
   });
 });
+
+describe("buildDlcView outside Steam", () => {
+  const list = [
+    m(10, "Alpha", paid), m(10, "Alpha", sale50),
+    m(20, "Zeta", sale80),
+    m(30, "Mid", free),
+  ];
+  it("keeps only DLCs cheaper outside, biggest saving first, games by total saving", () => {
+    const outside = new Map([[1, 100], [2, 400], [3, 450]]);
+    const v = buildDlcView(list, all, "name", new Set(), "en", outside);
+    expect(v.groups.map((g) => g.name)).toEqual(["Alpha", "Zeta"]);
+    expect(v.groups[0].items.map((d) => d.appid)).toEqual([2, 1]);
+    expect(v.groups[0].outsideSaving).toBe(500);
+    expect(v.filteredOut).toBe(1);
+    const small = buildDlcView(list, all, "name", new Set(), "en", new Map([[1, 100], [3, 450]]));
+    expect(small.groups.map((g) => g.name)).toEqual(["Zeta", "Alpha"]);
+  });
+  it("shows nothing when no DLC is cheaper outside, and is unchanged without the map", () => {
+    expect(buildDlcView(list, all, "name", new Set(), "en", new Map()).shown).toBe(0);
+    expect(buildDlcView(list, all, "name", new Set(), "en").shown).toBe(4);
+  });
+});

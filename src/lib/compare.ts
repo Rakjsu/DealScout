@@ -78,3 +78,16 @@ export function savingVsSteam(d: AppDetails, best: Money | null): { amount: numb
   if (diff <= 0) return null;
   return { amount: diff, percent: Math.round((diff * 100) / p.final) };
 }
+
+/**
+ * Saving (cents) of the best official store over Steam, by item, for the items whose comparison
+ * is known and beats Steam. Items not compared, or with no cheaper store, are left out.
+ */
+export function outsideSavings(items: Iterable<AppDetails>, results: ReadonlyMap<number, CompareResult>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const d of items) {
+    const s = savingVsSteam(d, bestOfficial(results.get(d.appid)?.items[d.appid]));
+    if (s) out.set(d.appid, s.amount);
+  }
+  return out;
+}

@@ -10,3 +10,8 @@ export function formatPrice(cents: number, currency: string, locale: string): st
     return `${(cents / 100).toFixed(2)} ${currency}`;
   }
 }
+
+/** A Unix day (seconds / 86400) as a short date ("19/12/2026"), the same calendar day everywhere. */
+export function formatDay(day: number, locale: string): string {
+  return new Date(day * 86_400_000).toLocaleDateString(locale, { dateStyle: "short", timeZone: "UTC" });
+}

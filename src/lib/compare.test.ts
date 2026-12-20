@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestKeyshop, bestOfficial, fetchedAtOf, lowMark, savingVsSteam, type Comparison, type Deal } from "./compare";
+import { bestKeyshop, bestOfficial, fetchedAtOf, lowMark, outsideSavings, savingVsSteam, type CompareResult, type Comparison, type Deal } from "./compare";
 import type { AppDetails } from "./api";
 
 const deal = (shop: string, amount: number, currency = "BRL"): Deal => ({
@@ -62,5 +62,24 @@ describe("savingVsSteam", () => {
     expect(fetchedAtOf({ gg: null, itad: null })).toBeNull();
     expect(fetchedAtOf({ gg: null, itad: null, ggFetchedAt: 200 })).toBe(200);
     expect(fetchedAtOf({ gg: null, itad: null, ggFetchedAt: 200, itadFetchedAt: 100 })).toBe(100);
+  });
+});
+
+describe("outsideSavings", () => {
+  const app = (appid: number, final: number, currency = "BRL"): AppDetails => ({
+    appid, name: "x", kind: "dlc", isFree: false, dlc: [], headerImage: null,
+    price: { currency, initial: final, final, discountPercent: 0 },
+  });
+  const res = (appid: number, c: Comparison): CompareResult => ({
+    items: { [appid]: c }, hasGgdealsKey: true, hasItadKey: false, ggdealsError: null, itadError: null,
+  });
+  it("lists only compared items whose best official price beats Steam", () => {
+    const results = new Map<number, CompareResult>([
+      [1, res(1, { gg: gg(700, null), itad: null })],
+      [2, res(2, { gg: gg(1200, null), itad: null })],
+      [3, res(3, { gg: gg(100, null, "USD"), itad: null })],
+    ]);
+    const out = outsideSavings([app(1, 1000), app(2, 1000), app(3, 1000), app(4, 1000)], results);
+    expect([...out]).toEqual([[1, 300]]);
   });
 });

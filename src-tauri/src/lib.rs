@@ -155,6 +155,7 @@ pub fn run() {
             commands::delete_api_key,
             commands::compare_prices,
             commands::history_lows,
+            commands::price_history,
             commands::best_deals,
             commands::get_wishlist,
             commands::scan_missing_dlcs,

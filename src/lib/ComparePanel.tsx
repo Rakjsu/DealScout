@@ -1,6 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { fetchedAtOf, type CompareResult, type Money } from "./compare";
 import { formatPrice, formatWhen } from "./format";
+import { PriceHistoryChart } from "./PriceHistoryChart";
 import { useI18n } from "../i18n";
 
 /** One expanded row under an item: prices outside Steam, with each source credited and linked. */
@@ -81,5 +82,5 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
       )}
     </>
   );
-  return <tr className="compare-row"><td colSpan={cols}><div className="compare-panel">{body}</div></td></tr>;
+  return <tr className="compare-row"><td colSpan={cols}><div className="compare-panel">{body}<PriceHistoryChart appid={appid} c={c} /></div></td></tr>;
 }

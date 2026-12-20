@@ -14,6 +14,7 @@ import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
 import { Fragment } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 
 const VIEW_KEY = "dealscout_wishlist_view";
 
@@ -30,7 +31,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     if (!items?.length) return;
     setCompared(true);
     // The backend caps one call at 1000 ids; a wishlist rarely gets near it.
-    await cmp.fetchChunked(items.slice(0, 1000).map((d) => d.appid));
+    await cmp.fetchChunked(items.slice(0, MAX_COMPARE_ALL).map((d) => d.appid));
   }
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
@@ -118,31 +119,11 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
             {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
-            <button onClick={compareAll} disabled={!!cmp.progress}>
-              {cmp.progress ? t("compare.allProgress", { done: cmp.progress.done, total: cmp.progress.total }) : t("compare.all")}
-            </button>
-            {cmp.progress && (cmp.cancelling
-              ? <span className="help">{t("compare.cancelling")}</span>
-              : <button className="link" onClick={cmp.cancel}>{t("compare.cancel")}</button>)}
+            <CompareAllButton cmp={cmp} onClick={compareAll} />
           </div>
           {items.length > shown.length && <p className="help">{plural(t, items.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</p>}
           {shown.length === 0 && <p>{t("filter.noMatch")}</p>}
-          {compared && (() => {
-            const r = cmp.latest;
-            const e = cmp.stopMessage || items.map((d) => cmp.error(d.appid)).find(Boolean);
-            const errLine = e ? <p className="error">{e}</p> : null;
-            if (!r) return errLine;
-            if (!r.hasGgdealsKey && !r.hasItadKey) return <>{errLine}<p className="help">{t("compare.noKeys")}</p></>;
-            return (
-              <>{errLine}<p className="help">
-                {r.ggdealsError && <span className="error">{t("compare.sourceError", { source: "GG.deals", message: r.ggdealsError })} </span>}
-                {r.itadError && <span className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: r.itadError })} </span>}
-                {t("compare.colKeyshopHelp")} · {t("compare.dataFrom")}{" "}
-                {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
-                {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button>}
-              </p></>
-            );
-          })()}
+          {compared && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} />}
           {shown.length > 0 && (
             <table>
               <thead><tr>

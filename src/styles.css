@@ -173,6 +173,13 @@ td.saving { color: var(--ok); font-weight: 600; }
 .group > table > thead > tr > th:nth-child(2) { width: 9em; }
 .group > table > thead > tr > th:nth-child(3) { width: 6.5em; }
 .group > table > thead > tr > th:nth-child(4) { width: 16em; }
+.group > table.with-compare > thead > tr > th:nth-child(2) { width: 7em; }
+.group > table.with-compare > thead > tr > th:nth-child(3) { width: 5em; }
+.group > table.with-compare > thead > tr > th:nth-child(4) { width: 7.5em; }
+.group > table.with-compare > thead > tr > th:nth-child(5) { width: 9.5em; }
+.group > table.with-compare > thead > tr > th:nth-child(6) { width: 6.5em; }
+.group > table.with-compare > thead > tr > th:nth-child(7) { width: 8.5em; }
+.group > table.with-compare td.actions button { display: block; margin: 2px 0 2px auto; }
 .group > table > thead > tr > thead th:first-child, .group > table > thead > tr > thead th:last-child { border-radius: 0; }
 
 /* ---- compare panel -------------------------------------------------------------- */
@@ -202,3 +209,5 @@ tr.compare-row > td { background: var(--bg-deep); padding: var(--space-3); }
   .group > table > thead > tr > th:nth-child(4) { width: 13em; }
   .app-header-inner { gap: var(--space-3); }
 }
+.compare-title { margin: 0 0 var(--space-1); font-size: 0.9rem; }
+.price-history { display: block; background: var(--bg-deep); border-radius: var(--radius); }

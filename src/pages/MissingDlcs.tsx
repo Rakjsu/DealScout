@@ -13,10 +13,12 @@ import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
-import { lowMark } from "../lib/compare";
+import { bestKeyshop, bestOfficial, lowMark, outsideSavings, savingVsSteam, type Money } from "../lib/compare";
+import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
+import { pendingIds } from "../lib/chunks";
 import { MAX_COMPARE_IDS } from "../lib/completeCost";
 import { gameBundleValues, MAX_BUNDLES_SHOWN } from "../lib/bundleValue";
 
@@ -24,6 +26,7 @@ const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
 const HIDDEN_KEY = "dealscout_hidden_games";
 const ONLY_LOW_KEY = "dealscout_dlc_only_low";
+const ONLY_OUTSIDE_KEY = "dealscout_dlc_only_outside";
 
 function initialSort(): SortKey {
   const s = loadPref(SORT_KEY, { sort: "discount" as SortKey }).sort;
@@ -57,6 +60,11 @@ export default function MissingDlcs() {
   useEffect(() => savePref(HIDDEN_KEY, { ids: [...hidden] }), [hidden]);
   const [onlyLow, setOnlyLow] = useState(() => loadPref(ONLY_LOW_KEY, { on: false }).on);
   useEffect(() => savePref(ONLY_LOW_KEY, { on: onlyLow }), [onlyLow]);
+  const [onlyOutside, setOnlyOutside] = useState(() => loadPref(ONLY_OUTSIDE_KEY, { on: false }).on);
+  useEffect(() => savePref(ONLY_OUTSIDE_KEY, { on: onlyOutside }), [onlyOutside]);
+  // Columns and the outside filter appear once any answer exists (compare all, one row or a game's cost).
+  const hasResults = cmp.results.size > 0;
+  const moneyText = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   // Reloaded when a comparison ends: it may have cached new historical lows.
   const lows = useLows(cmp.anyLoading);
 
@@ -91,11 +99,37 @@ export default function MissingDlcs() {
     }
   }
 
-  const view = useMemo(() => {
+  // Saving outside Steam per DLC, from the same results map as the columns and the game cost line.
+  const outside = useMemo(
+    () => (hasResults ? outsideSavings((items ?? []).map((m) => m.dlc), cmp.results) : new Map<number, number>()),
+    [items, hasResults, cmp.results],
+  );
+  const base = useMemo(() => {
     const all = items ?? [];
-    const base = onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
-    return buildDlcView(base, filters, sort, hidden, lang);
-  }, [items, filters, sort, hidden, lang, onlyLow, lows]);
+    return onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
+  }, [items, onlyLow, lows]);
+  const view = useMemo(
+    () => buildDlcView(base, filters, sort, hidden, lang, onlyOutside && hasResults ? outside : null),
+    [base, filters, sort, hidden, lang, onlyOutside, hasResults, outside],
+  );
+  // "Compare all" works on the DLCs that pass the other filters, not only on those already known
+  // to be cheaper outside Steam (that filter needs the results this run produces).
+  const runView = useMemo(
+    () => (onlyOutside && hasResults ? buildDlcView(base, filters, sort, hidden, lang, null) : view),
+    [base, filters, sort, hidden, lang, onlyOutside, hasResults, view],
+  );
+  // Every DLC to compare, once each (the same DLC can belong to two games), capped for one run.
+  const viewIds = useMemo(() => [...new Set(runView.groups.flatMap((g) => g.items.map((d) => d.appid)))], [runView]);
+  const runIds = viewIds.slice(0, MAX_COMPARE_ALL);
+  const [compared, setCompared] = useState(false);
+  const [allDone, setAllDone] = useState(false);
+  async function compareAll() {
+    if (runIds.length === 0) return;
+    if (pendingIds(runIds, cmp.results).length === 0) { setAllDone(true); return; }
+    setAllDone(false);
+    setCompared(true);
+    await cmp.fetchChunked(runIds);
+  }
   // Bundles per game, from every scanned item of the game (filters do not hide items from the math).
   const bundleLines = useMemo(() => {
     const out = new Map<number, ReturnType<typeof gameBundleValues>>();
@@ -115,18 +149,20 @@ export default function MissingDlcs() {
     setCostOpen((s) => new Set(s).add(g.appid));
     const ids = costIds(g);
     // A call already in flight for any of these ids covers them: no second one.
-    if (ids.some((id) => cmp.isLoading(id))) return;
+    // While "Compare all" runs its chunks pace the quota; the effect below fetches the rest afterwards.
+    if (cmp.progress || ids.some((id) => cmp.isLoading(id))) return;
     if (refresh || ids.some((id) => !cmp.results.has(id))) cmp.fetchAll(ids);
   }
   // Filters can add DLCs to an open line after its comparison: fetch the ones never compared.
   useEffect(() => {
+    if (cmp.progress) return;
     for (const g of view.groups) {
       if (!costOpen.has(g.appid)) continue;
       const ids = costIds(g);
       const missing = ids.filter((id) => !cmp.results.has(id) && !cmp.isLoading(id) && !cmp.error(id));
       if (missing.length > 0) cmp.fetchAll(missing);
     }
-  }, [view, costOpen, cmp.results, cmp.anyLoading]);
+  }, [view, costOpen, cmp.results, cmp.anyLoading, cmp.progress]);
   const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
 
   return (
@@ -155,10 +191,12 @@ export default function MissingDlcs() {
             <DiscountSelect value={filters.minDiscount} onChange={(n) => set({ minDiscount: n })} />
             <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
             <label className="check"><input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} />{t("low.filter")}</label>
+            {hasResults && <label className="check"><input type="checkbox" checked={onlyOutside} onChange={(e) => setOnlyOutside(e.target.checked)} />{t("compare.onlyOutside")}</label>}
             <label className="check"><input type="checkbox" checked={filters.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
             <label className="check"><input type="checkbox" checked={filters.showNoPrice} onChange={(e) => set({ showNoPrice: e.target.checked })} />{t("filter.showNoPrice")}</label>
             <label className="check"><input type="checkbox" checked={filters.showApps} onChange={(e) => set({ showApps: e.target.checked })} />{t("filter.showApps")}</label>
             <label className="check"><input type="checkbox" checked={filters.showCovered} onChange={(e) => set({ showCovered: e.target.checked })} />{t("filter.showCovered")}</label>
+            <CompareAllButton cmp={cmp} onClick={compareAll} disabled={runIds.length === 0} />
           </div>
 
           <p className="help">
@@ -178,6 +216,9 @@ export default function MissingDlcs() {
             )}
           </p>
           {view.shown === 0 && <p>{t("filter.noMatch")}</p>}
+          {allDone && !cmp.progress && <p className="help">{t("compare.allDone")}</p>}
+          {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
+          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={runIds} />}
 
           {view.groups.map((g) => (
             <div key={g.appid} className="group">
@@ -234,8 +275,12 @@ export default function MissingDlcs() {
                 />
               )}
               {isOpen(g) && (
-                <table>
-                  <thead><tr><th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th /></tr></thead>
+                <table className={hasResults ? "with-compare" : undefined}>
+                  <thead><tr>
+                    <th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
+                    {hasResults && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
+                    <th />
+                  </tr></thead>
                   <tbody>
                     {g.items.map((d) => (
                       <Fragment key={d.appid}>
@@ -269,13 +314,22 @@ export default function MissingDlcs() {
                           </div></div>
                         </td>
                         <PriceCells d={d} />
+                        {hasResults && (() => {
+                          const c = cmp.result(d.appid)?.items[d.appid];
+                          const sv = savingVsSteam(d, bestOfficial(c));
+                          return <>
+                            <td className="num">{moneyText(bestOfficial(c))}</td>
+                            <td className={sv ? "num saving" : "num"}>{sv ? t("compare.saving", { amount: formatPrice(sv.amount, d.price!.currency, lang), percent: sv.percent }) : "—"}</td>
+                            <td className="num">{moneyText(bestKeyshop(c))}</td>
+                          </>;
+                        })()}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
                           <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                         </td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={4} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={hasResults ? 7 : 4} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                       </Fragment>
                     ))}

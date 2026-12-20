@@ -44,6 +44,25 @@ pub struct AppDetails {
     pub region_locked: bool,
 }
 
+/// Stores today's price of every item that has one (free and unpriced items are skipped) for the
+/// price chart. Never fails the caller: a problem is only logged.
+pub fn record_history<'a>(db: &Db, items: impl IntoIterator<Item = &'a AppDetails>) {
+    let rows: Vec<(u32, String, i64, u32)> = items
+        .into_iter()
+        .filter(|d| !d.is_free && !d.region_locked)
+        .filter_map(|d| {
+            let p = d.price.as_ref()?;
+            Some((d.appid, p.currency.clone(), p.final_, p.discount_percent))
+        })
+        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    if let Err(e) = db.record_prices(&rows, now) {
+        eprintln!("could not record the price history: {e}");
+    }
+}
+
 pub fn parse_owned(json: &str) -> AppResult<Vec<OwnedGame>> {
     #[derive(Deserialize)]
     struct R {

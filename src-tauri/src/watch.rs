@@ -609,6 +609,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         .values()
         .filter(|d| !failed.contains(&d.appid))
         .collect();
+    crate::sources::steam::record_history(db, fresh.iter().copied());
     let prev = load_prev(db)?;
     // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
     // alerts and stay out of the GG.deals lookups.

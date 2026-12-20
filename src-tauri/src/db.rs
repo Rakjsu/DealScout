@@ -2,6 +2,15 @@ use crate::error::AppResult;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Mutex};
 
+const SECS_PER_DAY: i64 = 86_400;
+/// Rows older than this are deleted (two years).
+const HISTORY_KEEP_DAYS: i64 = 730;
+/// The chart shows at most this many days.
+const HISTORY_SHOWN_DAYS: i64 = 365;
+
+/// Currency and `(day, final, discount)` points of one item's stored history.
+pub type StoredHistory = (String, Vec<(i64, i64, u32)>);
+
 pub struct Db {
     pub(crate) conn: Mutex<Connection>,
 }
@@ -21,6 +30,10 @@ CREATE TABLE IF NOT EXISTS alert_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, appid INTEGER NOT NULL,
   name TEXT NOT NULL, kind TEXT NOT NULL, discount INTEGER NOT NULL, price INTEGER NOT NULL,
   currency TEXT NOT NULL, steam_price INTEGER, url TEXT);
+-- One Steam price per item per day (the day's latest), for the price chart.
+CREATE TABLE IF NOT EXISTS price_history (
+  appid INTEGER NOT NULL, day INTEGER NOT NULL, currency TEXT NOT NULL,
+  final INTEGER NOT NULL, discount INTEGER NOT NULL, PRIMARY KEY(appid, day, currency));
 ";
 
 /// Columns added after the first release: `CREATE TABLE IF NOT EXISTS` does not add them to an
@@ -148,6 +161,70 @@ impl Db {
         self.conn.lock().unwrap().execute_batch("VACUUM")?;
         Ok(())
     }
+    /// Stores today's Steam price of each `(appid, currency, final, discount)` (the day's latest
+    /// replaces earlier ones) in one transaction, and drops rows past the retention once a day.
+    pub fn record_prices(&self, rows: &[(u32, String, i64, u32)], now: i64) -> AppResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let day = now.div_euclid(SECS_PER_DAY);
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        {
+            let mut st = tx.prepare_cached(
+                "INSERT OR REPLACE INTO price_history(appid,day,currency,final,discount)
+                 VALUES(?1,?2,?3,?4,?5)",
+            )?;
+            for (appid, currency, final_, discount) in rows {
+                st.execute(params![appid, day, currency, final_, discount])?;
+            }
+        }
+        let pruned: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'price_history_pruned'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if pruned.as_deref() != Some(day.to_string().as_str()) {
+            tx.execute(
+                "DELETE FROM price_history WHERE day < ?1",
+                [day - HISTORY_KEEP_DAYS],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES('price_history_pruned', ?1)",
+                [day.to_string()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    /// The stored prices of one item, oldest first, last `HISTORY_SHOWN_DAYS` days, in the currency
+    /// of its most recent row. Returns `(currency, [(day, final, discount)])`.
+    pub fn price_history(&self, appid: u32, now: i64) -> AppResult<Option<StoredHistory>> {
+        let conn = self.conn.lock().unwrap();
+        let currency: Option<String> = conn
+            .query_row(
+                "SELECT currency FROM price_history WHERE appid = ?1 ORDER BY day DESC, rowid DESC LIMIT 1",
+                [appid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(currency) = currency else {
+            return Ok(None);
+        };
+        let since = now.div_euclid(SECS_PER_DAY) - HISTORY_SHOWN_DAYS;
+        let mut st = conn.prepare(
+            "SELECT day, final, discount FROM price_history
+             WHERE appid = ?1 AND currency = ?2 AND day >= ?3 ORDER BY day",
+        )?;
+        let points = st
+            .query_map(params![appid, currency, since], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some((currency, points)))
+    }
     pub fn cache_put(&self, key: &str, value: &str) -> AppResult<()> {
         self.conn.lock().unwrap().execute(
             "INSERT INTO cache(key,value,stored_at) VALUES(?1,?2,unixepoch())
@@ -244,5 +321,72 @@ mod tests {
         db.cache_delete("a:2").unwrap();
         assert_eq!(db.cache_get_aged("a:2").unwrap(), None);
         db.vacuum().unwrap();
+    }
+    fn row(appid: u32, cur: &str, f: i64, d: u32) -> (u32, String, i64, u32) {
+        (appid, cur.into(), f, d)
+    }
+    #[test]
+    fn record_prices_keeps_the_days_latest_and_adds_other_days() {
+        let db = Db::open_in_memory().unwrap();
+        let t = 100 * SECS_PER_DAY + 5;
+        db.record_prices(&[row(1, "BRL", 5000, 0)], t).unwrap();
+        db.record_prices(&[row(1, "BRL", 2500, 50), row(2, "BRL", 100, 0)], t + 3600)
+            .unwrap();
+        db.record_prices(&[row(1, "BRL", 4000, 20)], t + SECS_PER_DAY)
+            .unwrap();
+        let (cur, pts) = db.price_history(1, t + SECS_PER_DAY).unwrap().unwrap();
+        assert_eq!(cur, "BRL");
+        assert_eq!(pts, vec![(100, 2500, 50), (101, 4000, 20)]);
+        assert_eq!(db.price_history(3, t).unwrap(), None);
+    }
+    #[test]
+    fn old_rows_are_pruned_and_the_query_is_capped() {
+        let db = Db::open_in_memory().unwrap();
+        let now = 2000 * SECS_PER_DAY;
+        {
+            let c = db.conn.lock().unwrap();
+            for day in [1000, 1269, 1270, 1635, 1999] {
+                c.execute(
+                    "INSERT INTO price_history VALUES(1, ?1, 'USD', 1000, 0)",
+                    [day],
+                )
+                .unwrap();
+            }
+        }
+        // 1635 is exactly 365 days before 2000: shown. 1269 is older than 730 days: pruned.
+        db.record_prices(&[row(1, "USD", 900, 10)], now).unwrap();
+        let (_, pts) = db.price_history(1, now).unwrap().unwrap();
+        let days: Vec<i64> = pts.iter().map(|p| p.0).collect();
+        assert_eq!(days, vec![1635, 1999, 2000]);
+        let stored: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM price_history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, 4, "1000 and 1269 were pruned, 1270 kept");
+    }
+    #[test]
+    fn history_uses_the_most_recent_currency() {
+        let db = Db::open_in_memory().unwrap();
+        let t = 100 * SECS_PER_DAY;
+        db.record_prices(&[row(1, "USD", 10, 0)], t).unwrap();
+        db.record_prices(&[row(1, "BRL", 50, 0)], t + SECS_PER_DAY)
+            .unwrap();
+        db.record_prices(&[row(1, "BRL", 40, 0)], t + 2 * SECS_PER_DAY)
+            .unwrap();
+        let (cur, pts) = db.price_history(1, t + 2 * SECS_PER_DAY).unwrap().unwrap();
+        assert_eq!(cur, "BRL");
+        assert_eq!(pts.len(), 2);
+    }
+    #[test]
+    fn history_currency_tie_on_the_same_day_picks_the_last_written() {
+        let db = Db::open_in_memory().unwrap();
+        let t = 100 * SECS_PER_DAY;
+        db.record_prices(&[row(1, "USD", 10, 0)], t).unwrap();
+        db.record_prices(&[row(1, "BRL", 50, 0)], t).unwrap();
+        let (cur, pts) = db.price_history(1, t).unwrap().unwrap();
+        assert_eq!(cur, "BRL");
+        assert_eq!(pts.len(), 1);
     }
 }
