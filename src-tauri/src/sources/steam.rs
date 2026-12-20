@@ -698,7 +698,7 @@ impl Steam {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .expect("http client"),
-            store_limit: RateLimiter::new(Duration::from_millis(1500)),
+            store_limit: RateLimiter::new(crate::ratelimit::STEAM_STORE_GAP),
             fail_streak: AtomicU32::new(0),
         }
     }

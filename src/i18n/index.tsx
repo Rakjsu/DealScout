@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
 import { en, type TranslationKey } from "./en";
 import { ptBR } from "./pt-BR";
 
@@ -23,15 +23,45 @@ export function translate(lang: LangCode, key: TranslationKey, params?: Record<s
 type Ctx = { t: (k: TranslationKey, p?: Record<string, string | number>) => string; lang: LangCode; setLang: (l: LangCode) => void };
 const I18nContext = createContext<Ctx | null>(null);
 
-function initialLang(): LangCode {
-  const saved = localStorage.getItem(STORAGE_KEY) as LangCode | null;
-  if (saved && saved in dicts) return saved;
-  return navigator.language.toLowerCase().startsWith("pt") ? "pt-BR" : "en";
+export function isLangCode(v: unknown): v is LangCode {
+  return typeof v === "string" && Object.prototype.hasOwnProperty.call(dicts, v);
+}
+
+function detectLang(): LangCode {
+  try {
+    return navigator.language.toLowerCase().startsWith("pt") ? "pt-BR" : "en";
+  } catch {
+    return "en";
+  }
+}
+
+export function initialLang(): LangCode {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (isLangCode(saved)) return saved;
+  } catch {
+    // storage blocked: fall through to the browser language
+  }
+  return detectLang();
+}
+
+function saveLang(l: LangCode) {
+  try {
+    localStorage.setItem(STORAGE_KEY, l);
+  } catch {
+    // storage blocked: the choice still applies for this session
+  }
+}
+
+/** Keeps <html lang> in step with the chosen language (screen readers, hyphenation, spellcheck). */
+export function applyHtmlLang(l: LangCode) {
+  if (typeof document !== "undefined") document.documentElement.lang = l;
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<LangCode>(initialLang);
-  const setLang = (l: LangCode) => { localStorage.setItem(STORAGE_KEY, l); setLangState(l); };
+  useEffect(() => { applyHtmlLang(lang); }, [lang]);
+  const setLang = (l: LangCode) => { saveLang(l); setLangState(l); };
   return <I18nContext.Provider value={{ lang, setLang, t: (k, p) => translate(lang, k, p) }}>{children}</I18nContext.Provider>;
 }
 

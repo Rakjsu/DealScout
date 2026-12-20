@@ -26,6 +26,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
+| 🟡 | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito, falta conferir no app. |
 | Depois | resto | Funcionalidades maiores (35, 33, 34…) | Rendem mais com a base acima pronta. |
 
 ---
@@ -77,7 +78,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 12 | ✅ | Junta a página `store.steampowered.com/dlc/<appid>/` à lista da API, validando pelo jogo-base. | Acha DLCs que a API omite em jogos grandes (21 só no Monster Hunter: World). |
-| 38 | ⬜ | Conferir à mão algumas das 170 DLCs extras que vêm do índice de busca da Steam e não da página do jogo. | Confirma que são DLCs de verdade e não itens antigos. |
+| 38 | ✅ | Conferir à mão algumas das 170 DLCs extras que vêm do índice de busca da Steam e não da página do jogo. | Confirma que são DLCs de verdade e não itens antigos. |
 | 34 | ⬜ | DLCs de jogos que saíram da loja, via Steamworks. | Cobre jogos removidos da Steam. |
 | 35 | ⬜ | Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | DLCs de jogos que você usa emprestado. |
 | 36 | ◐ | Mostrar "em breve" (precisa buscar a data de lançamento). | Você sabe de DLCs que vão sair. |
@@ -110,10 +111,15 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 25 | ✅ | Montar as URLs restantes com `.query()` — principalmente a que leva a chave da Steam no texto da URL —, avisar quando um preço vem malformado (hoje vira R$ 0) e evitar `as u32`. | Menos bugs escondidos e a chave nunca aparece em log. |
-| 26 | ◐ | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
+| 26 | 🟡 | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta conferir (itens 38 e 26)
+- **38 — DLCs extras do índice de busca:** conferidas na loja, sem mudança de código. Numa biblioteca de 611 jogos, o índice (GetDLCForAppsSolr) trouxe 2.272 DLCs, com 46 jogos no teto de 20. Amostra de 24 jogos com a página do jogo lida na hora: dos 388 ids do índice, 27 (7%) não estão na lista do jogo; os 27 são DLC de verdade, do jogo certo e à venda (0 de outro tipo, de outro jogo ou removidos). No cache, os 1.057 ids do índice com detalhe são todos DLC. Não entrou filtro novo: sem nenhum caso inválido, uma regra "jogo-base igual" só derrubaria itens válidos (cache antigo sem jogo-base, DLC listada em vários jogos).
+- **26 — testes e idioma:** a conferência de posse com tempo esgotado agora é testada com tempo simulado (dá o erro certo e o processo filho é encerrado); o limitador da loja tem testes com tempo simulado (1,5 s entre chamadas, chamadas simultâneas entram na fila) e o intervalo virou a constante `STEAM_STORE_GAP`, com teste que impede baixar de 1,5 s; pt-BR e en agora também conferem os mesmos `{marcadores}` em cada texto e nenhum texto vazio. O idioma salvo é lido e gravado com proteção (armazenamento bloqueado ou valor estranho não quebra o app: usa o idioma do sistema), e o `<html lang>` acompanha o idioma escolhido (leitor de tela pronuncia certo).
+- Revisão (2 revisores + verificadores): 1 ajuste confirmado (fixar o intervalo de 1,5 s numa constante testada); 3 apontamentos refutados.
 
 ## ✅ Feito em 21/12/2026 (itens 19 e 59) — confirmado no app
 - **19 — erros traduzidos:** os erros deixaram de chegar à tela como texto em inglês montado no Rust. Cada um tem um código (tempo esgotado, sem conexão, status HTTP, resposta ilegível, limite de uso, chave recusada, serviço recusou, resposta inesperada, Steam bloqueou, conferência de posse demorou/falhou, cofre de senhas, interno) e a fonte (Steam, GG.deals, IsThereAnyDeal); a tela traduz pelo idioma escolhido (`src/lib/errors.ts`) e o texto técnico fica só no log. Vale também para os erros dentro das respostas (GG.deals/ITAD no Comparar, teste de chave, resumo da checagem automática, que agora mostra o primeiro erro e "+N outra(s) falha(s)"). "Chave recusada" só quando a chave foi mesmo enviada. Resumos antigos salvos continuam abrindo. Desconhecido vira "Erro inesperado (detalhe: …)". Teste garante as mesmas chaves em pt-BR e en.

@@ -54,6 +54,17 @@ pub fn parse_child_stdout(stdout: &[u8]) -> AppResult<Vec<u32>> {
         .map_err(|_| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), "invalid result"))
 }
 
+/// Runs the child-wait future under a deadline; a timeout is a coded error and drops the future.
+async fn with_timeout<T>(
+    limit: std::time::Duration,
+    fut: impl std::future::Future<Output = std::io::Result<T>>,
+) -> AppResult<T> {
+    tokio::time::timeout(limit, fut)
+        .await
+        .map_err(|_| AppError::coded(Code::OwnershipTimeout, Some(Source::Steam), "timed out"))?
+        .map_err(|e| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), e.to_string()))
+}
+
 pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
     let exe = std::env::current_exe()
         .map_err(|e| AppError::coded(Code::Internal, None, e.to_string()))?;
@@ -80,10 +91,8 @@ pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
         drop(stdin);
         child.wait_with_output().await
     };
-    let out = tokio::time::timeout(OWNCHECK_TIMEOUT, run)
-        .await
-        .map_err(|_| AppError::coded(Code::OwnershipTimeout, Some(Source::Steam), "timed out"))?
-        .map_err(|e| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), e.to_string()))?;
+    // `run` owns the child (kill_on_drop), so a timeout drops it and kills the process.
+    let out = with_timeout(OWNCHECK_TIMEOUT, run).await?;
     match out.status.code() {
         Some(0) => parse_child_stdout(&out.stdout),
         Some(EXIT_NO_STEAM) => Err(AppError::SteamNotRunning),
@@ -127,5 +136,57 @@ mod tests {
         let e = parse_child_stdout(b"DEALSCOUT_OWNED:76561198000000000\n").unwrap_err();
         assert!(!e.to_string().contains("76561198"));
         assert!(parse_child_stdout(b"").is_err());
+    }
+
+    struct DropFlag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn never_finishing_child_times_out_with_coded_error_and_is_dropped() {
+        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = DropFlag(dropped.clone());
+        let started = tokio::time::Instant::now();
+        let err = with_timeout(OWNCHECK_TIMEOUT, async move {
+            let _flag = flag; // stands in for the child handle owned by the future
+            std::future::pending::<std::io::Result<()>>().await
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Coded {
+                code: Code::OwnershipTimeout,
+                service: Some(Source::Steam),
+                ..
+            }
+        ));
+        assert!(started.elapsed() >= OWNCHECK_TIMEOUT);
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn io_error_is_ownership_failed_and_fast_result_passes() {
+        let err = with_timeout(OWNCHECK_TIMEOUT, async {
+            Err::<(), _>(std::io::Error::other("boom"))
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Coded {
+                code: Code::OwnershipFailed,
+                ..
+            }
+        ));
+        assert_eq!(
+            with_timeout(OWNCHECK_TIMEOUT, async { Ok(7) })
+                .await
+                .unwrap(),
+            7
+        );
     }
 }
