@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
-import { api, errorText, type MissingDlc, type ScanProgress } from "../lib/api";
+import { api, errorText, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { formatPrice, formatWhen } from "../lib/format";
 import {
@@ -16,6 +16,7 @@ import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
 import { MAX_COMPARE_IDS } from "../lib/completeCost";
+import { gameBundleValues, MAX_BUNDLES_SHOWN } from "../lib/bundleValue";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
@@ -34,6 +35,7 @@ function initialHidden(): Set<number> {
 export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
+  const [bundles, setBundles] = useState<GameBundle[]>([]);
   const [failed, setFailed] = useState(0);
   const [scannedAt, setScannedAt] = useState(0);
   const cmp = useCompare();
@@ -60,7 +62,7 @@ export default function MissingDlcs() {
     setScanning(false); setProgress(null);
     try {
       const r = await api.lastScan();
-      if (r) { setItems(r.items); setFailed(r.failedGames + r.failedItems); setScannedAt(r.scannedAt); setErr(""); }
+      if (r) { setItems(r.items); setBundles(r.bundles ?? []); setFailed(r.failedGames + r.failedItems); setScannedAt(r.scannedAt); setErr(""); }
     } catch (e) { setItems(null); setFailed(0); setErr(errorText(e, t)); }
   }
 
@@ -91,6 +93,15 @@ export default function MissingDlcs() {
     const base = onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
     return buildDlcView(base, filters, sort, hidden, lang);
   }, [items, filters, sort, hidden, lang, onlyLow, lows]);
+  // Bundles per game, from every scanned item of the game (filters do not hide items from the math).
+  const bundleLines = useMemo(() => {
+    const out = new Map<number, ReturnType<typeof gameBundleValues>>();
+    for (const g of view.groups) {
+      const v = gameBundleValues(g.appid, bundles, items ?? []);
+      if (v.length > 0) out.set(g.appid, v);
+    }
+    return out;
+  }, [view, bundles, items]);
   const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
   const isOpen = (g: GameGroup) => open.get(g.appid) ?? g.size <= COLLAPSE_OVER;
   const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
@@ -119,7 +130,7 @@ export default function MissingDlcs() {
     <section>
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
-      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
+      {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
       {!scanning && cancelled && !err && <p className="help">{t("scan.cancelled")}</p>}
       {err && <p className="error">{err}</p>}
@@ -181,6 +192,31 @@ export default function MissingDlcs() {
                 </button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>
+              {bundleLines.has(g.appid) && (() => {
+                const all = bundleLines.get(g.appid)!;
+                return (
+                  <div className="help">
+                    <strong>{t("dlc.bundles")}</strong> <span>({t("dlc.bundleApprox")})</span>
+                    {all.slice(0, MAX_BUNDLES_SHOWN).map(({ bundle: b, value: v }) => {
+                      const money = (c: number) => formatPrice(c, v.currency, lang);
+                      const head = b.mustPurchaseAsSet
+                        ? t(v.count === 1 ? "dlc.bundleSetOne" : "dlc.bundleSet", { name: b.name, n: v.count, separate: money(v.separate), price: money(b.finalPrice) })
+                        : t(v.count === 1 ? "dlc.bundleOne" : "dlc.bundle", { name: b.name, n: v.count, separate: money(v.separate), estimate: money(v.estimate), pct: b.bundleDiscountPct });
+                      return (
+                        <div key={b.bundleid}>
+                          {head}
+                          {!v.incomplete && (v.saving > 0 ? t("dlc.bundleSaving", { saving: money(v.saving) }) : t("dlc.bundleNoSaving"))}
+                          {v.otherUnowned > 0 && t(v.otherUnowned === 1 ? "dlc.bundleExtraOne" : "dlc.bundleExtra", { k: v.otherUnowned })}
+                          {v.unpriced > 0 && t(v.unpriced === 1 ? "dlc.bundleUnpricedOne" : "dlc.bundleUnpriced", { k: v.unpriced })}
+                          {" "}
+                          <button className="link" onClick={() => openUrl("https://store.steampowered.com/bundle/" + b.bundleid)}>{t("dlc.bundleLink")}</button>
+                        </div>
+                      );
+                    })}
+                    {all.length > MAX_BUNDLES_SHOWN && <div>{t("dlc.bundleMore", { n: all.length - MAX_BUNDLES_SHOWN })}</div>}
+                  </div>
+                );
+              })()}
               {costOpen.has(g.appid) && (
                 <CompleteCostLine
                   items={g.items} results={cmp.results}

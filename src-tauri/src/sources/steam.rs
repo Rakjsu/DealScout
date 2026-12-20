@@ -251,6 +251,10 @@ pub fn compact_cache(db: &Db) -> AppResult<()> {
     db.set_setting("cache_format", "2")
 }
 const DESC_BATCH: usize = 25;
+/// Ids per GetItems call for bundle lookups (50 verified against the live API).
+const BUNDLE_BATCH: usize = 50;
+const BUNDLES_TTL: i64 = WEEK_SECS;
+const BUNDLE_TTL: i64 = DAY_SECS;
 
 /// Basic info for one app from IStoreBrowseService/GetItems. Its best_purchase_option is not
 /// used: it can be a bundle (e.g. a Deluxe Edition), which is not the item's own price.
@@ -346,6 +350,88 @@ pub fn parse_descriptions(json: &str) -> AppResult<HashMap<u32, String>> {
             let appid = u32::try_from(i["appid"].as_u64()?).ok()?;
             let text = i["full_description_bbcode"].as_str().unwrap_or_default();
             Some((appid, crate::coverage::strip_bbcode(text)))
+        })
+        .collect())
+}
+
+/// A Steam bundle (store page `/bundle/<id>`), as read from GetItems with `include_included_items`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamBundle {
+    pub bundleid: u32,
+    pub name: String,
+    /// Every app in the bundle (games and DLCs).
+    pub included_appids: Vec<u32>,
+    /// Bundle price in the region's currency, in cents.
+    pub final_price: i64,
+    pub bundle_discount_pct: u32,
+    /// When true, Steam sells it only whole: owning part of it does not lower the price.
+    pub must_purchase_as_set: bool,
+}
+
+/// The store sends most numbers as strings ("4619"); accepts both.
+fn num(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+/// GetItems with `include_all_purchase_options`: for each returned app, the ids of the Steam
+/// bundles that contain it (purchase options with a `bundleid`). Apps with none map to an empty list.
+pub fn parse_app_bundles(json: &str) -> AppResult<HashMap<u32, Vec<u32>>> {
+    let v: Value = serde_json::from_str(json)?;
+    let items = v["response"]["store_items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter_map(|i| {
+            let appid = u32::try_from(num(&i["appid"])?).ok()?;
+            let mut ids: Vec<u32> = i["purchase_options"]
+                .as_array()
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|p| u32::try_from(num(&p["bundleid"])?).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            ids.sort_unstable();
+            ids.dedup();
+            Some((appid, ids))
+        })
+        .collect())
+}
+
+/// GetItems on bundle ids with `include_included_items`: name, apps and price of each bundle.
+/// Bundles that are not sold (no purchase option) are skipped.
+pub fn parse_bundles(json: &str) -> AppResult<Vec<SteamBundle>> {
+    let v: Value = serde_json::from_str(json)?;
+    let items = v["response"]["store_items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok(items
+        .iter()
+        .filter(|i| i["success"].as_u64() == Some(1))
+        .filter_map(|i| {
+            let best = &i["best_purchase_option"];
+            let bundleid = u32::try_from(num(&best["bundleid"]).or_else(|| num(&i["id"]))?).ok()?;
+            Some(SteamBundle {
+                bundleid,
+                name: i["name"].as_str()?.to_string(),
+                included_appids: i["included_appids"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| u32::try_from(num(x)?).ok())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                final_price: num(&best["final_price_in_cents"])?,
+                bundle_discount_pct: u32::try_from(num(&best["bundle_discount_pct"]).unwrap_or(0))
+                    .unwrap_or(0),
+                must_purchase_as_set: best["must_purchase_as_set"].as_bool().unwrap_or(false),
+            })
         })
         .collect())
 }
@@ -777,6 +863,153 @@ impl Steam {
             }
         }
         Ok(out)
+    }
+
+    /// Ids of the Steam bundles that contain each app (one GetItems call per `BUNDLE_BATCH` apps).
+    /// Cached a week per app. A chunk that fails twice is skipped (those apps get no bundles).
+    pub async fn bundle_ids_for(
+        &self,
+        db: &Db,
+        appids: &[u32],
+        cc: &str,
+        mut on_progress: impl FnMut(u32, u32),
+    ) -> AppResult<HashMap<u32, Vec<u32>>> {
+        let cc = cc.to_lowercase();
+        let key = |id: u32| format!("bundles:{id}:{cc}");
+        let mut unique = appids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        for id in unique {
+            match db.cache_get(&key(id), BUNDLES_TTL)? {
+                Some(c) => {
+                    out.insert(id, serde_json::from_str(&c).unwrap_or_default());
+                }
+                None => todo.push(id),
+            }
+        }
+        let total = todo.len() as u32;
+        let mut done = 0;
+        for chunk in todo.chunks(BUNDLE_BATCH) {
+            let found = match self.fetch_app_bundles(chunk, &cc).await {
+                Ok(f) => Ok(f),
+                Err(_) => {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.fetch_app_bundles(chunk, &cc).await
+                }
+            };
+            done += chunk.len() as u32;
+            on_progress(done, total);
+            match found {
+                Ok(found) => {
+                    // Apps missing from the response are not cached (may be a transient gap).
+                    for &id in chunk {
+                        if let Some(ids) = found.get(&id) {
+                            db.cache_put(&key(id), &serde_json::to_string(ids)?)?;
+                            out.insert(id, ids.clone());
+                        }
+                    }
+                }
+                Err(e) => eprintln!("bundle ids skipped for {} apps: {e}", chunk.len()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Name, contents and price of each bundle. Cached a day per bundle (prices change).
+    pub async fn bundle_details(
+        &self,
+        db: &Db,
+        bundleids: &[u32],
+        cc: &str,
+        mut on_progress: impl FnMut(u32, u32),
+    ) -> AppResult<HashMap<u32, SteamBundle>> {
+        let cc = cc.to_lowercase();
+        let key = |id: u32| format!("bundle:{id}:{cc}");
+        let mut unique = bundleids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        for id in unique {
+            match db.cache_get(&key(id), BUNDLE_TTL)? {
+                Some(c) if c == NOT_LISTED => {}
+                Some(c) => match serde_json::from_str::<SteamBundle>(&c) {
+                    Ok(b) => {
+                        out.insert(id, b);
+                    }
+                    Err(_) => todo.push(id),
+                },
+                None => todo.push(id),
+            }
+        }
+        let total = todo.len() as u32;
+        let mut done = 0;
+        for chunk in todo.chunks(BUNDLE_BATCH) {
+            let found = match self.fetch_bundles(chunk, &cc).await {
+                Ok(f) => Ok(f),
+                Err(_) => {
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.fetch_bundles(chunk, &cc).await
+                }
+            };
+            done += chunk.len() as u32;
+            on_progress(done, total);
+            match found {
+                Ok(found) => {
+                    let found: HashMap<u32, SteamBundle> =
+                        found.into_iter().map(|b| (b.bundleid, b)).collect();
+                    for &id in chunk {
+                        // Absent bundles are not cached: a transient failure must not hide them.
+                        if let Some(b) = found.get(&id) {
+                            db.cache_put(&key(id), &serde_json::to_string(b)?)?;
+                            out.insert(id, b.clone());
+                        }
+                    }
+                }
+                Err(e) => eprintln!("bundle details skipped for {} bundles: {e}", chunk.len()),
+            }
+        }
+        Ok(out)
+    }
+
+    async fn fetch_app_bundles(&self, ids: &[u32], cc: &str) -> AppResult<HashMap<u32, Vec<u32>>> {
+        let input = serde_json::json!({
+            "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+            "context": { "language": "english", "country_code": cc.to_uppercase() },
+            "data_request": { "include_all_purchase_options": true },
+        });
+        self.store_limit.wait().await;
+        parse_app_bundles(
+            &self
+                .get_query(
+                    "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+                    &[("input_json", input.to_string())],
+                )
+                .await?,
+        )
+    }
+
+    async fn fetch_bundles(&self, ids: &[u32], cc: &str) -> AppResult<Vec<SteamBundle>> {
+        let input = serde_json::json!({
+            "ids": ids.iter().map(|id| serde_json::json!({ "bundleid": id })).collect::<Vec<_>>(),
+            "context": { "language": "english", "country_code": cc.to_uppercase() },
+            "data_request": {
+                "include_all_purchase_options": true,
+                "include_included_items": true,
+                "include_basic_info": true,
+            },
+        });
+        self.store_limit.wait().await;
+        parse_bundles(
+            &self
+                .get_query(
+                    "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/",
+                    &[("input_json", input.to_string())],
+                )
+                .await?,
+        )
     }
 
     async fn fetch_descriptions(&self, ids: &[u32]) -> AppResult<HashMap<u32, String>> {
@@ -1247,6 +1480,70 @@ mod tests {
                 .as_deref(),
             Some(NOT_LISTED)
         );
+    }
+
+    #[test]
+    fn app_bundles_list_bundle_options_only_and_accept_string_numbers() {
+        let json = r#"{"response":{"store_items":[
+          {"appid":10,"purchase_options":[{"packageid":5,"final_price_in_cents":"100"},
+            {"bundleid":22085,"final_price_in_cents":"4200"},{"bundleid":"7"},{"bundleid":22085}]},
+          {"appid":11,"purchase_options":[{"packageid":6}]},
+          {"id":12,"success":2}]}}"#;
+        let m = parse_app_bundles(json).unwrap();
+        assert_eq!(m[&10], vec![7, 22085]);
+        assert!(m[&11].is_empty());
+        assert!(!m.contains_key(&12));
+    }
+
+    #[test]
+    fn bundles_parse_price_discount_and_set_flag() {
+        let json = r#"{"response":{"store_items":[
+          {"id":22085,"success":1,"name":"Ultimate Bundle","included_appids":[236850,"241369"],
+           "best_purchase_option":{"bundleid":22085,"final_price_in_cents":"42142",
+             "bundle_discount_pct":40,"must_purchase_as_set":true}},
+          {"id":3,"success":1,"name":"No price"},
+          {"id":4,"success":2}]}}"#;
+        let b = parse_bundles(json).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            b[0],
+            SteamBundle {
+                bundleid: 22085,
+                name: "Ultimate Bundle".into(),
+                included_appids: vec![236850, 241369],
+                final_price: 42142,
+                bundle_discount_pct: 40,
+                must_purchase_as_set: true,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn bundle_lookups_read_the_cache_without_network() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("bundles:10:br", "[22085]").unwrap();
+        let b = SteamBundle {
+            bundleid: 22085,
+            name: "B".into(),
+            included_appids: vec![10, 11],
+            final_price: 500,
+            bundle_discount_pct: 20,
+            must_purchase_as_set: false,
+        };
+        db.cache_put("bundle:22085:br", &serde_json::to_string(&b).unwrap())
+            .unwrap();
+        db.cache_put("bundle:9:br", NOT_LISTED).unwrap();
+        let ids = Steam::new()
+            .bundle_ids_for(&db, &[10, 10], "BR", |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(ids[&10], vec![22085]);
+        let d = Steam::new()
+            .bundle_details(&db, &[22085, 9], "br", |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[&22085], b);
     }
 
     #[test]

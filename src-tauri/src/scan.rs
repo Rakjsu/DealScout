@@ -3,7 +3,7 @@ use crate::{
     db::Db,
     error::AppResult,
     ownership,
-    sources::steam::{AppDetails, OwnedGame, Steam},
+    sources::steam::{AppDetails, OwnedGame, Steam, SteamBundle},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -39,6 +39,130 @@ pub struct ScanResult {
     /// Unix seconds when the scan finished (0 if unknown).
     #[serde(default)]
     pub scanned_at: i64,
+    /// Steam bundles that hold several of a game's missing DLCs (empty in scans saved before).
+    #[serde(default)]
+    pub bundles: Vec<GameBundle>,
+}
+
+/// An official Steam bundle that contains at least two DLCs a game is missing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameBundle {
+    pub game_appid: u32,
+    pub bundleid: u32,
+    pub name: String,
+    /// Bundle apps that are missing scan items of this game.
+    pub missing: Vec<u32>,
+    /// Bundle apps you do not own that are not this game's missing items nor in the scan at all
+    /// (e.g. other games): the bundle price covers them, so a comparison is incomplete.
+    pub other_unowned: u32,
+    pub final_price: i64,
+    pub bundle_discount_pct: u32,
+    pub must_purchase_as_set: bool,
+}
+
+/// Bundles worth showing: those with at least two of a game's missing items. `ids_by_game` lists
+/// the bundles that contain each game; `owned` must cover the apps of those bundles.
+pub fn build_game_bundles(
+    items: &[MissingDlc],
+    owned: &HashSet<u32>,
+    ids_by_game: &HashMap<u32, Vec<u32>>,
+    bundles: &HashMap<u32, SteamBundle>,
+) -> Vec<GameBundle> {
+    let mut by_game: HashMap<u32, HashSet<u32>> = HashMap::new();
+    for m in items {
+        by_game.entry(m.game_appid).or_default().insert(m.dlc.appid);
+    }
+    let mut games: Vec<u32> = by_game.keys().copied().collect();
+    games.sort_unstable();
+    let mut out = Vec::new();
+    for game in games {
+        let mine = &by_game[&game];
+        let mut ids = ids_by_game.get(&game).cloned().unwrap_or_default();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let Some(b) = bundles.get(&id) else { continue };
+            let mut seen = HashSet::new();
+            let missing: Vec<u32> = b
+                .included_appids
+                .iter()
+                .copied()
+                .filter(|a| mine.contains(a) && seen.insert(*a))
+                .collect();
+            if missing.len() < 2 {
+                continue;
+            }
+            let others: HashSet<u32> = b
+                .included_appids
+                .iter()
+                .copied()
+                .filter(|a| !owned.contains(a) && !mine.contains(a))
+                .collect();
+            out.push(GameBundle {
+                game_appid: game,
+                bundleid: b.bundleid,
+                name: b.name.clone(),
+                missing,
+                other_unowned: others.len() as u32,
+                final_price: b.final_price,
+                bundle_discount_pct: b.bundle_discount_pct,
+                must_purchase_as_set: b.must_purchase_as_set,
+            });
+        }
+    }
+    out
+}
+
+/// Best effort: bundles for the games that have missing items. Reports `bundles` progress.
+async fn game_bundles(
+    steam: &Steam,
+    db: &Db,
+    cc: &str,
+    items: &[MissingDlc],
+    owned: &HashSet<u32>,
+    on_progress: &impl Fn(Progress),
+) -> AppResult<Vec<GameBundle>> {
+    let mut games: Vec<u32> = items.iter().map(|m| m.game_appid).collect();
+    games.sort_unstable();
+    games.dedup();
+    if games.is_empty() {
+        return Ok(Vec::new());
+    }
+    let n = games.len() as u32;
+    let report = |done: u32, total: u32| {
+        on_progress(Progress {
+            phase: "bundles",
+            done,
+            total,
+        })
+    };
+    report(0, n);
+    let ids_by_game = steam
+        .bundle_ids_for(db, &games, cc, |d, t| report(d.min(n), t.max(n)))
+        .await?;
+    let mut ids: Vec<u32> = ids_by_game.values().flatten().copied().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let total = n + ids.len() as u32;
+    report(n, total);
+    let details = steam
+        .bundle_details(db, &ids, cc, |d, _| report(n + d, total))
+        .await?;
+    // Ownership of everything the bundles hold that the scan has not already settled.
+    let mut apps: Vec<u32> = details
+        .values()
+        .flat_map(|b| b.included_appids.iter().copied())
+        .filter(|a| !owned.contains(a))
+        .collect();
+    apps.sort_unstable();
+    apps.dedup();
+    let mut known = owned.clone();
+    match ownership::owned_subset(&apps).await {
+        Ok(o) => known.extend(o),
+        Err(e) => eprintln!("bundle ownership check skipped: {e}"),
+    }
+    Ok(build_game_bundles(items, &known, &ids_by_game, &details))
 }
 
 /// The last successful scan, kept on disk so the list is there again after a restart.
@@ -415,11 +539,20 @@ pub async fn run(
         // Safe direction: nothing is hidden. Logged so a missing verdict is diagnosable.
         Err(e) => eprintln!("pass coverage skipped: {e}"),
     }
+    // Best effort too: without it the screen just shows no bundles.
+    let bundles = match game_bundles(steam, db, cc, &out, &owned, &on_progress).await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("bundles skipped: {e}");
+            Vec::new()
+        }
+    };
     Ok(ScanResult {
         items: out,
         failed_games,
         failed_items: failed.len() as u32,
         scanned_at: 0,
+        bundles,
     })
 }
 
@@ -499,6 +632,74 @@ async fn covered_passes(
 mod tests {
     use super::*;
     use crate::sources::steam::OwnedGame;
+    fn bundle(id: u32, apps: &[u32]) -> SteamBundle {
+        SteamBundle {
+            bundleid: id,
+            name: format!("B{id}"),
+            included_appids: apps.to_vec(),
+            final_price: 1000,
+            bundle_discount_pct: 20,
+            must_purchase_as_set: false,
+        }
+    }
+    fn item(game: u32, dlc: u32) -> MissingDlc {
+        MissingDlc {
+            game_appid: game,
+            game_name: format!("G{game}"),
+            dlc: AppDetails {
+                appid: dlc,
+                name: format!("D{dlc}"),
+                kind: "dlc".into(),
+                is_free: false,
+                dlc: vec![],
+                price: None,
+                header_image: None,
+                parent: None,
+                region_locked: false,
+            },
+            covered_by: vec![],
+            includes: vec![],
+        }
+    }
+    #[test]
+    fn bundles_keep_two_or_more_missing_and_count_other_unowned() {
+        let items = vec![item(1, 11), item(1, 12), item(1, 13), item(2, 21)];
+        let owned: HashSet<u32> = [1, 14].into_iter().collect();
+        let ids = HashMap::from([(1, vec![100, 101]), (2, vec![100, 101])]);
+        let bundles = HashMap::from([
+            // base game owned, DLC 14 owned, 99 is a game nobody scanned
+            (100, bundle(100, &[1, 11, 12, 14, 99, 21])),
+            (101, bundle(101, &[11, 15])),
+        ]);
+        let out = build_game_bundles(&items, &owned, &ids, &bundles);
+        // Bundle 101 has a single missing DLC for game 1; game 2 has one in bundle 100.
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].game_appid, 1);
+        assert_eq!(out[0].missing, vec![11, 12]);
+        // 99 is unowned and not in the scan; 21 is another game's unowned DLC: both cost extra.
+        assert_eq!(out[0].other_unowned, 2);
+    }
+    #[test]
+    fn a_multi_game_bundle_is_attached_to_each_game_with_its_own_missing() {
+        let items = vec![item(1, 11), item(1, 12), item(2, 21), item(2, 22)];
+        let owned: HashSet<u32> = [1, 2].into_iter().collect();
+        let ids = HashMap::from([(1, vec![100]), (2, vec![100])]);
+        let bundles = HashMap::from([(100, bundle(100, &[1, 2, 11, 12, 21, 22]))]);
+        let out = build_game_bundles(&items, &owned, &ids, &bundles);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].missing, vec![11, 12]);
+        assert_eq!(out[1].game_appid, 2);
+        assert_eq!(out[1].missing, vec![21, 22]);
+        // Each game also pays for the other game's unowned DLCs when buying the bundle.
+        assert_eq!(out[0].other_unowned, 2);
+        assert_eq!(out[1].other_unowned, 2);
+    }
+    #[test]
+    fn old_saved_scans_without_bundles_still_load() {
+        let r: ScanResult =
+            serde_json::from_str(r#"{"items":[],"failedGames":0,"failedItems":0}"#).unwrap();
+        assert!(r.bundles.is_empty());
+    }
     #[test]
     fn scan_guard_blocks_second_and_releases_on_drop() {
         let st = ScanState::default();

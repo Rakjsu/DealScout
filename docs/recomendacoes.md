@@ -17,7 +17,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **24, 22, 61, 62** | Instalador de verdade | Feito, instalado em Arquivos de Programas e confirmado. |
 | ✅ | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Feito, CI passando e app com a CSP nova confirmado. Falta só a captura de tela do README. |
 | ✅ | **52, 51** | Aviso "mais barato fora da Steam" e "Quanto custa completar" | Feito e confirmado no app. |
-| 🟡 | **37, 54** | Passe × DLCs avulsas; cancelar o scan e aviso ao terminar | Feito; falta testar no app. |
+| ✅ | **37, 54** | Passe × DLCs avulsas; cancelar o scan e aviso ao terminar | Feito e confirmado no app. |
+| 🟡 | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito; falta testar no app (precisa de um scan novo). |
 | Depois | resto | Funcionalidades maiores (41, 18…) e visual (27) | Rendem mais com a base acima pronta. |
 
 ---
@@ -29,7 +30,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 44 | ✅ | Guarda no disco a lista de desejos (com o resultado do "Comparar todos") e o último scan de DLCs. Ao abrir o app ou voltar à aba, mostra na hora o que já tinha e atualiza em segundo plano. | Hoje a lista de desejos some ao trocar de aba e precisa de novo clique; o scan some ao fechar o app e a aba de DLCs volta vazia. |
 | 45 | ✅ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
 | 18 | ⬜ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
-| 54 | 🟡 | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
+| 54 | ✅ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
 | 59 | ⬜ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
 | 19 | ◐ | Traduzir os erros técnicos que ainda chegam em inglês (rede, resposta inesperada, conferência de posse, GG.deals). Os erros comuns já são traduzidos. | App todo no idioma escolhido. |
 
@@ -57,7 +58,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 60 | ⬜ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
 | 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
 | 41 | ⬜ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
-| 37 | 🟡 | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
+| 65 | 🟡 | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
+| 37 | ✅ | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
 | 31 | ⬜ | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
@@ -106,7 +108,11 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 20/12/2026, falta testar (itens 37 e 54)
+## 🟡 Feito em 21/12/2026, falta testar (item 65)
+- **65 — pacotes oficiais da Steam:** pedido depois do teste do 37 ("tem mais tipos de pacotes sem ser season pass"). O scan pergunta à Steam (API pública da loja, sem chave) quais pacotes oficiais existem para cada jogo com DLCs faltando e o conteúdo exato de cada um. Na aba DLCs, cada jogo ganha "Pacotes na Steam": nome, quantas DLCs que você não tem, preço avulso, preço estimado no pacote (regra "complete o conjunto" da Steam: só o que falta, com o desconto de pacote; "~" porque a Steam calcula o exato no carrinho) e "Ver na Steam". Pacote vendido só inteiro mostra o preço cheio. Se o pacote traz outros itens que você não tem (outros jogos, DLCs de outro jogo), a linha avisa e não promete economia. Pacote com só 1 DLC faltando não aparece. Até 5 por jogo. Melhor esforço: falha nos pacotes não derruba o scan. Cache: lista de pacotes do jogo 7 dias, detalhes do pacote 1 dia. Pacotes de músicas do Rocksmith (uma DLC só) continuam fora: a Steam não diz quais músicas eles contêm.
+- Revisão (2 revisores + verificadores): 7 ajustes — DLCs de outros jogos no mesmo pacote contam como itens extras; falhas da API não ficam guardadas no cache; texto de pacote vendido só inteiro; pacotes completos antes dos incompletos; singular e plural; mais testes.
+
+## ✅ Feito em 20/12/2026 (itens 37 e 54) — confirmado no app
 - **37 — passe × DLCs avulsas:** quando a descrição de um passe, pacote ou melhoria cita pelo nome pelo menos duas DLCs do jogo que você não tem (e ele custa pelo menos o preço cheio de cada uma), a linha do passe mostra "Inclui pelo menos N DLCs que você não tem: avulsas R$ X · passe R$ Y · economia de R$ Z" — ou diz que as avulsas saem mais baratas, ou que dá o mesmo preço. Cada DLC incluída ganha "Também no <passe>". Usa as mesmas regras cautelosas da cobertura de passes (só o que a descrição nomeia; descrições com "vendido separadamente"/"não incluso" ficam de fora), por isso o "pelo menos". Se alguma DLC incluída não tem preço, a linha não afirma que as avulsas saem mais baratas. As somas usam todas as DLCs do jogo, mesmo as escondidas por filtro, e o total do jogo não muda. Precisa de um scan novo.
 - **54 — cancelar e avisar:** durante o scan aparece "Cancelar"; ele para na hora (até no meio de uma consulta), não apaga a lista anterior e a tela volta a mostrá-la com "Scan cancelado". Quando um scan termina com a janela escondida ou sem foco, chega uma notificação ("Scan de DLCs terminado — Você ainda não tem N DLCs em M jogos", ou o erro), se os avisos estiverem ligados nas Configurações.
 - Revisão (2 revisores + verificadores): 5 ajustes pequenos — texto de empate (mesmo preço), DLC sem preço não inverte o veredito, descrição que diz "vendido separadamente" não conta, código de cobertura compartilhado com teste, e a frase da notificação no singular.
