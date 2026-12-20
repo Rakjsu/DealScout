@@ -9,10 +9,9 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 |---|---|---|---|
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
 | 2º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 3º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
-| 4º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
-| 5º | **76** | Calendário de promoções da Steam | Ajuda na decisão "compro agora ou espero"; lista mantida à mão. |
-| 6º | **75** | Limpeza automática do cache | Ganho lento e baixo; fica por último. |
+| 3º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
+| 4º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 5º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -25,36 +24,31 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 29 | 🟡 | Checagem a cada 6 h, avisos de promoção e de menor preço da história, bandeja. Falta o seu teste. | Não perder oferta com o app escondido. |
 | 43 | 🟡 | Clicar na notificação traz o app para a frente, no item certo de "Ofertas encontradas", na própria lista (vários itens) ou na aba DLCs (fim do scan). Falta conferir no app instalado. | Vai direto para a oferta. |
 | 73 | 🟡 | Item com 100% de desconto (e preço base acima de zero) ganha o selo "Grátis agora" nas listas e um aviso próprio "Grátis agora: {nome}" no lugar do aviso de promoção (sem aviso duplicado). Antes já disparava, mas como promoção comum. Falta um caso real. | O jogo grátis por tempo limitado não passa batido. |
+| 76 | 🟡 | Faixa em Melhores ofertas com a promoção da Steam em andamento ou a próxima ("em N dias") e "Ver calendário" com os 15 eventos oficiais até a Promoção de Verão de 2027 (página da Valve, conferida em 20/12/2026). Lista mantida à mão em `src/lib/steamSales.ts`. Falta conferir no app. | Ajuda a decidir entre comprar agora ou esperar. |
+| 75 | 🟡 | Uma vez por dia apaga do cache entradas com mais de 120 dias (acima do maior prazo de validade, 90 dias), sem tocar no que o app usa sem internet, e libera o espaço. Card "Cache" em Configurações com o tamanho do banco, a última limpeza e "Limpar cache antigo agora". Falta conferir no app. | O banco não cresce sem fim. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
 
-## B. Uso no dia a dia
-
-| Nº | ✓ | O que faz | O que melhora | Esforço |
-|---|---|---|---|---|
-| 76 | ⬜ | Calendário de promoções da Steam embutido no app, editável à mão (ex.: "Promoção de Primavera, 18-25 mar"), mostrado em Melhores ofertas. As datas de 2027 ainda precisam ser conferidas nas fontes oficiais antes de entrar (outono e inverno ainda indefinidos). Sem raspagem: a lista é mantida à mão. | Ajuda na decisão "compro agora ou espero a promoção". | P |
-
-## C. Avisos e checagem de preços
-
-| Nº | ✓ | O que faz | O que melhora | Esforço |
-|---|---|---|---|---|
-| 75 | ⬜ | Uma vez por dia apaga do cache as entradas antigas e as de jogos que saíram da lista, e mostra o tamanho do banco em Configurações. Não há `DELETE` de expiração do cache em `db.rs`, só apagar por chave. | O banco não cresce sem fim nem deixa a abertura lenta com o tempo. | P-M |
-
-## D. Comparar preços
+## B. Comparar preços
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. **Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código; apagar `sources/augmented.rs` e as fixtures `augmented_*.json`).** | Liga o preço em cada loja e os cupons automáticos das lojas. | P |
 | 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. | G |
 
-## E. Distribuição
+## C. Distribuição
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
 | 74 | ⬜ | O app avisa que há versão nova e se atualiza a partir do GitHub Releases. Não há plugin de updater no `Cargo.toml` nem no `tauri.conf.json`, e o README manda baixar dos Releases. Exige guardar uma chave de assinatura com cuidado; só compensa se for publicar versões com frequência. | O app fica meses na bandeja; cada correção deixa de pedir o instalador à mão. | M |
 
 ---
+
+## 🟡 Itens 76 e 75 — falta conferir no app
+- **76:** a faixa mostra só as promoções sazonais (Inverno 2026 até 04/01, Primavera 18 a 25/03, Verão 24/06 a 08/07 de 2027); o calendário expandido inclui o Next Fest de junho e os 11 festivais temáticos. Datas da página oficial da Valve (Upcoming Steam Events); o Next Fest de fevereiro foi cancelado e a Promoção de Outono ainda não tem data, então ficaram de fora. Para atualizar, edite `src/lib/steamSales.ts` (instruções no topo do arquivo). Quando todas as datas passarem, a faixa pede atualização.
+- **75:** só a tabela de cache é tocada; silenciados, histórico de avisos e de preço, linha de base dos avisos e configurações nunca. Também não apaga o que o app lê sem internet (`last:`, `watch:`, `owned:`, `wishlist:`, `price:`, `aug:`, `itad:id:`). Não roda junto com um backup.
+- **Como testar:** em Melhores ofertas, veja a faixa (a Promoção de Inverno está em andamento) e clique em "Ver calendário". Em Configurações, card "Cache": tamanho do banco e "Limpar cache antigo agora" (deve remover 0 ou poucas entradas, porque o cache ainda é novo).
 
 ## 🟡 Item 73 — falta um caso real
 - **O que está feito:** a checagem já avisava 100% de desconto como promoção comum (teste prova isso); agora vira um aviso único "Grátis agora: {nome}", primeiro na lista de avisos, gravado no histórico como "grátis". Jogos gratuitos de sempre não contam; silenciados não avisam; clicar no aviso abre "Ofertas encontradas" como os outros. O selo "Grátis agora" aparece na coluna de preço das três listas.

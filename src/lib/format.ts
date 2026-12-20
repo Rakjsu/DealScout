@@ -3,6 +3,16 @@ export function formatWhen(secs: number, locale: string): string {
   return new Date(secs * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
+/** A byte count in megabytes ("4,2 MB"), in the language's number format. */
+export function formatMegabytes(bytes: number, locale: string): string {
+  const mb = bytes / 1_048_576;
+  try {
+    return new Intl.NumberFormat(locale, { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(mb);
+  } catch {
+    return `${mb.toFixed(1)} MB`;
+  }
+}
+
 export function formatPrice(cents: number, currency: string, locale: string): string {
   try {
     return new Intl.NumberFormat(locale, { style: "currency", currency }).format(cents / 100);

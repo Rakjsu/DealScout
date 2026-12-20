@@ -1249,6 +1249,8 @@ fn record_crash(app: &AppHandle) {
 async fn tick(app: &AppHandle) {
     // The daily database backup rides on this loop (a no-op unless one is due; item 72).
     crate::backup::auto(app).await;
+    // Old cache entries leave once a day (a no-op unless 24 h passed; item 75).
+    crate::cleanup::auto(app).await;
     let db = app.state::<Db>();
     let hours = interval_hours(&db).unwrap_or(DEFAULT_HOURS);
     let due = next_due(last_summary(&db).ok().flatten().as_ref(), hours);

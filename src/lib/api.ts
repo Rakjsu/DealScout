@@ -10,7 +10,9 @@ export type ReleaseInfo = { date?: number | null; precision?: "day" | "month" | 
 /** A game or item whose background alerts are silenced (muting a base game covers its DLCs). */
 export type BackupNotice = { kind: "restored"; at: number } | { kind: "resetFresh" };
 export type BackupStatus = { lastBackup: number | null; count: number; failed: boolean; notice: BackupNotice | null };
-export type BackupNow = { made: boolean; status: BackupStatus };
+export type BackupNow = { made: boolean; cleaning: boolean; status: BackupStatus };
+export type CacheStatus = { dbBytes: number; lastCleaned: number | null; lastRemoved: number };
+export type CleanNow = { ran: boolean; removed: number; status: CacheStatus };
 export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
@@ -58,6 +60,9 @@ export const api = {
   backupNow: () => invoke<BackupNow>("backup_now"),
   openBackupDir: () => invoke<void>("open_backup_dir"),
   dismissBackupNotice: () => invoke<void>("dismiss_backup_notice"),
+  getCacheStatus: () => invoke<CacheStatus>("get_cache_status"),
+  /** Cleans old cache entries now; `ran` is false when a backup was running. */
+  cleanCacheNow: () => invoke<CleanNow>("clean_cache_now"),
   /** The text to paste into a bug report (no keys, no SteamID). */
   getDiagnostics: () => invoke<string>("get_diagnostics"),
   clearAlertLog: () => invoke<void>("clear_alert_log"),

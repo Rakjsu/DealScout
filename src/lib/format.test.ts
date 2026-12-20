@@ -46,3 +46,12 @@ describe("lowAtText", () => {
   });
 });
 
+
+import { formatMegabytes } from "./format";
+describe("formatMegabytes", () => {
+  it("shows megabytes with one decimal in the language's format", () => {
+    expect(formatMegabytes(4_404_019, "en")).toMatch(/4\.2\s?MB/);
+    expect(formatMegabytes(4_404_019, "pt-BR")).toMatch(/4,2\s?MB/);
+    expect(formatMegabytes(0, "en")).toMatch(/^0\s?MB$/);
+  });
+});

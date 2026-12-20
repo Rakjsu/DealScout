@@ -1,4 +1,5 @@
 mod backup;
+mod cleanup;
 mod commands;
 mod coverage;
 mod db;
@@ -231,6 +232,8 @@ pub fn run() {
             backup::backup_now,
             backup::open_backup_dir,
             backup::dismiss_backup_notice,
+            cleanup::get_cache_status,
+            cleanup::clean_cache_now,
             diag::open_log_dir,
             diag::get_diagnostics
         ])

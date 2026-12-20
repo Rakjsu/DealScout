@@ -395,6 +395,8 @@ fn recover(data_dir: &Path, at: i64) -> Result<Notice, String> {
 /// Shared by the startup backup, the periodic loop and the manual button.
 pub struct BackupState {
     busy: AtomicBool,
+    /// The busy flag is held by a cache cleanup (`exclusive`), not by a backup.
+    cleaning: AtomicBool,
     last_attempt: AtomicI64,
     failed: AtomicBool,
     notice: Mutex<Option<Notice>>,
@@ -423,6 +425,7 @@ impl BackupState {
     pub fn new(notice: Option<Notice>) -> Self {
         BackupState {
             busy: AtomicBool::new(false),
+            cleaning: AtomicBool::new(false),
             last_attempt: AtomicI64::new(0),
             failed: AtomicBool::new(false),
             notice: Mutex::new(notice),
@@ -474,6 +477,28 @@ impl BackupState {
                 Err(e)
             }
         }
+    }
+
+    /// Runs `f` only while no backup runs, and keeps backups from starting meanwhile (they report
+    /// "nothing to do" and the next tick tries again). `None` = a backup was running, `f` did not run.
+    /// The cache cleanup uses it so it never rewrites the database during a backup.
+    pub fn exclusive<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        if self
+            .busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        let _busy = BusyGuard(&self.busy);
+        self.cleaning.store(true, Ordering::Release);
+        let _cleaning = BusyGuard(&self.cleaning);
+        Some(f())
+    }
+
+    /// True while a cache cleanup (not a backup) holds the busy flag.
+    pub fn is_cleaning(&self) -> bool {
+        self.cleaning.load(Ordering::Acquire)
     }
 
     pub fn status(&self, data_dir: &Path, now: i64) -> BackupStatus {
@@ -534,6 +559,8 @@ pub async fn get_backup_status(app: AppHandle) -> AppResult<BackupStatus> {
 pub struct BackupNow {
     /// `false`: another backup was running and nothing was made.
     pub made: bool,
+    /// `made` is false because a cache cleanup (not a backup) was running.
+    pub cleaning: bool,
     pub status: BackupStatus,
 }
 
@@ -547,6 +574,7 @@ pub async fn backup_now(app: AppHandle) -> AppResult<BackupNow> {
         let made = state.run(&app.state::<Db>(), &dir, at, true)?;
         Ok(BackupNow {
             made,
+            cleaning: !made && state.is_cleaning(),
             status: state.status(&dir, at),
         })
     })

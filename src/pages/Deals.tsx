@@ -15,6 +15,7 @@ import { searchByName, splitMuted } from "../lib/listFilter";
 import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
 import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
+import { SalesBanner } from "../lib/SalesBanner";
 import { bestDeals, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
 
 const FILTERS_KEY = "dealscout_deals_filters";
@@ -111,6 +112,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   return (
     <section>
       <p className="help">{t("deals.help")}</p>
+      <SalesBanner />
       <p>
         <button onClick={refreshPrices} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
       </p>

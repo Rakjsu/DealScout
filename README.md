@@ -68,6 +68,12 @@ On every start the database is checked before use. If it is damaged, it is renam
 
 To restore by hand: quit DealScout (also from the tray), delete `dealscout.db-wal` and `dealscout.db-shm` if present, copy the backup you want over `dealscout.db` (or rename it to that), and start the app again.
 
+### Cache cleanup and sales calendar
+
+Once a day DealScout deletes cache entries (store data) not refreshed for 120 days, longer than any of its own expiry times. Muted items, alert history, price history, alert baselines and settings are never touched, nor is the data the app shows offline (last prices, lists and Augmented Steam data are kept). **Clean old cache now** in Settings does it on demand and shows the database size; it never runs during a backup.
+
+The Best deals tab shows the running or next Steam seasonal sale and a calendar of Steam events. The dates are kept by hand in `src/lib/steamSales.ts` (source: Valve's list of upcoming events, linked in the file); nothing is fetched at run time, so the file needs an update when the calendar runs out.
+
 ## Third-party
 
 `steam_api64.dll` is Valve's Steamworks redistributable, shipped with the installer under the Steamworks SDK license. It is not kept in this repository: the build copies it from the [`steamworks-sys`](https://crates.io/crates/steamworks-sys) crate.

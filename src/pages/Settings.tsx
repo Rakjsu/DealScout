@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
-import { formatWhen } from "../lib/format";
+import { formatMegabytes, formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { checkResultText, summaryErrorText } from "../lib/alerts";
 import { LiveStatus } from "../lib/LiveStatus";
-import { api, errorText, REGIONS, type BackupStatus, type KeyCheck, type KeyService } from "../lib/api";
+import { api, errorText, REGIONS, type BackupStatus, type CacheStatus, type KeyCheck, type KeyService } from "../lib/api";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
 import { sourceErrorText } from "../lib/errors";
@@ -113,9 +113,23 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   useEffect(() => { api.getBackupStatus().then(setBackup).catch(() => {}); }, []);
   async function backupNow() {
     setBackupMsg(""); setBackupErr(""); setBackupBusy(true);
-    try { const r = await api.backupNow(); setBackup(r.status); setBackupMsg(t(r.made ? "backup.done" : "backup.running")); }
+    try { const r = await api.backupNow(); setBackup(r.status); setBackupMsg(t(r.made ? "backup.done" : r.cleaning ? "backup.cleaning" : "backup.running")); }
     catch { setBackupErr(t("backup.failed")); }
     setBackupBusy(false);
+  }
+  const [cache, setCache] = useState<CacheStatus | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheMsg, setCacheMsg] = useState("");
+  const [cacheErr, setCacheErr] = useState("");
+  useEffect(() => { api.getCacheStatus().then(setCache).catch(() => {}); }, []);
+  async function cleanCache() {
+    setCacheMsg(""); setCacheErr(""); setCacheBusy(true);
+    try {
+      const r = await api.cleanCacheNow();
+      setCache(r.status);
+      setCacheMsg(!r.ran ? t("cache.running") : r.removed === 1 ? t("cache.doneOne") : r.removed > 0 ? t("cache.done", { n: r.removed }) : t("cache.doneNone"));
+    } catch { setCacheErr(t("cache.failed")); }
+    setCacheBusy(false);
   }
   async function openBackups() {
     setBackupMsg(""); setBackupErr("");
@@ -303,6 +317,19 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
       <button onClick={openBackups}>{t("backup.openDir")}</button>
       <LiveStatus block className="ok" text={backupMsg} />
       {backupErr && <p className="error" role="alert">{backupErr}</p>}
+      </div>
+      <div className="card">
+      <h3>{t("cache.title")}</h3>
+      <p className="help">{t("cache.help")}</p>
+      {cache && (
+        <p>
+          {t("cache.size", { size: formatMegabytes(cache.dbBytes, lang) })}{" "}
+          {cache.lastCleaned ? cache.lastRemoved === 1 ? t("cache.lastOne", { when: formatWhen(cache.lastCleaned, lang) }) : t("cache.last", { when: formatWhen(cache.lastCleaned, lang), n: cache.lastRemoved }) : t("cache.never")}
+        </p>
+      )}
+      <button onClick={cleanCache} disabled={cacheBusy} aria-busy={cacheBusy}>{cacheBusy ? t("cache.busy") : t("cache.now")}</button>
+      <LiveStatus block className="ok" text={cacheMsg} />
+      {cacheErr && <p className="error" role="alert">{cacheErr}</p>}
       </div>
       <div className="card">
       <h3>{t("diag.title")}</h3>
