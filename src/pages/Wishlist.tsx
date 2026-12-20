@@ -8,7 +8,7 @@ import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { useCompare } from "../lib/useCompare";
 import { bestKeyshop, bestOfficial, type Money } from "../lib/compare";
-import { formatPrice } from "../lib/format";
+import { formatPrice, formatWhen } from "../lib/format";
 import { Fragment } from "react";
 
 const VIEW_KEY = "dealscout_wishlist_view";
@@ -28,6 +28,7 @@ export default function Wishlist() {
   }
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
+  const [savedAt, setSavedAt] = useState(0);
   const [view, setView] = useState(() => {
     const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0 });
     return { ...v, sort: isSortKey(v.sort) ? v.sort : ("discount" as SortKey) };
@@ -38,11 +39,25 @@ export default function Wishlist() {
     setLoading(true); setErr(""); setFailed(0);
     try {
       const r = await api.getWishlist(steamLanguage(lang));
-      setItems(r.items); setFailed(r.failed);
+      setItems(r.items); setFailed(r.failed); setSavedAt(r.savedAt);
     }
     catch (e) { setErr(errorText(e, t)); }
     finally { setLoading(false); }
   }
+
+  // Show the list saved last time at once, then refresh it in the background. With nothing
+  // saved yet (first use), wait for the button: the SteamID may not be set.
+  useEffect(() => {
+    let live = true;
+    api.lastWishlist().then((r) => {
+      if (!live || !r) return;
+      setItems((cur) => cur ?? r.items);
+      setFailed((f) => f || r.failed);
+      setSavedAt((s) => s || r.savedAt);
+      load();
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   const shown = useMemo(
     () => sortItems((items ?? []).filter((d) => view.minDiscount === 0 || discountOf(d) >= view.minDiscount), view.sort, lang),
@@ -51,7 +66,9 @@ export default function Wishlist() {
 
   return (
     <section>
-      <button onClick={load} disabled={loading}>{t("wishlist.load")}</button>
+      <button onClick={load} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
+      {loading && items && <span className="help"> {t("wishlist.refreshing")}</span>}
+      {!loading && items && savedAt > 0 && <span className="help"> {t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
       {err && <p className="error">{err}</p>}
       {!loading && failed > 0 && (
         <p className="error">

@@ -8,8 +8,9 @@ export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; t
 /** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). */
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
 /** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */
-export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number };
-export type WishlistResult = { items: AppDetails[]; failed: number };
+/** scannedAt / savedAt: Unix seconds (0 = unknown). */
+export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number };
+export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
 export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput" | "checkInProgress"; message: string };
 
@@ -22,6 +23,7 @@ export const api = {
   isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
+  lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),
   saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean) =>

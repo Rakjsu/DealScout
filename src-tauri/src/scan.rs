@@ -5,14 +5,14 @@ use crate::{
     ownership,
     sources::steam::{AppDetails, OwnedGame, Steam},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MissingDlc {
     pub game_appid: u32,
@@ -24,7 +24,7 @@ pub struct MissingDlc {
 
 /// What a scan found, plus how much it could not check (network errors, Steam rate limit), so the
 /// screen can say so and offer a retry instead of silently showing a shorter list.
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanResult {
     pub items: Vec<MissingDlc>,
@@ -32,7 +32,13 @@ pub struct ScanResult {
     pub failed_games: u32,
     /// DLCs whose name or price could not be fetched.
     pub failed_items: u32,
+    /// Unix seconds when the scan finished (0 if unknown).
+    #[serde(default)]
+    pub scanned_at: i64,
 }
+
+/// The last successful scan, kept on disk so the list is there again after a restart.
+pub const LAST_SCAN_KEY: &str = "last:scan";
 
 /// DLCs the regional store does not sell (it returned nothing for them) but the US store lists:
 /// shown with their US name and type, without a price, marked region-locked.
@@ -191,6 +197,10 @@ impl ScanState {
     pub fn store(&self, outcome: AppResult<ScanResult>) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
     }
+    /// Forgets the latest outcome (the account or region changed).
+    pub fn clear_last(&self) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
     pub fn last(&self) -> Option<AppResult<ScanResult>> {
         self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -303,6 +313,7 @@ pub async fn run(
         items: out,
         failed_games,
         failed_items: failed.len() as u32,
+        scanned_at: 0,
     })
 }
 

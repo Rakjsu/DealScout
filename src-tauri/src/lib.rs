@@ -22,6 +22,9 @@ pub struct TrayMenu {
     pub quit: MenuItem<tauri::Wry>,
 }
 
+/// Passed by the login item ("start with the system"): the app starts hidden in the tray.
+const AUTOSTART_ARG: &str = "--minimized";
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -80,6 +83,12 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         show_main(app)
     }));
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .args([AUTOSTART_ARG])
+            .build(),
+    );
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -111,8 +120,17 @@ pub fn run() {
             app.manage(scan::ScanState::default());
             app.manage(watch::WatchState::default());
             // Without a tray (some Linux desktops) closing the window just quits.
-            if let Err(e) = build_tray(app) {
-                eprintln!("tray icon unavailable: {e}");
+            let has_tray = match build_tray(app) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("tray icon unavailable: {e}");
+                    false
+                }
+            };
+            // The window starts hidden (tauri.conf.json): started at login it stays in the tray;
+            // otherwise, or with no tray to bring it back from, it is shown now.
+            if !(has_tray && std::env::args().any(|a| a == AUTOSTART_ARG)) {
+                show_main(app.handle());
             }
             watch::spawn(app.handle().clone());
             Ok(())
@@ -128,6 +146,7 @@ pub fn run() {
             commands::is_scanning,
             commands::scan_progress,
             commands::last_scan,
+            commands::last_wishlist,
             commands::get_watch,
             commands::save_watch,
             commands::check_now,

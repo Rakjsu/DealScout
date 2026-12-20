@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
+import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { api, errorText, REGIONS } from "../lib/api";
 import { languages, useI18n, type LangCode } from "../i18n";
@@ -15,7 +17,17 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
   const [has, setHas] = useState({ ggdeals: false, itad: false });
   const [watch, setWatch] = useState<WatchInfo | null>(null);
   const loadWatch = () => api.getWatch().then(setWatch).catch((e) => setErr(errorText(e, t)));
+  // Read from the system (the login item), not from the app's settings: it is the real state.
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  async function toggleAutostart(on: boolean) {
+    setErr(""); setMsg("");
+    try {
+      await (on ? autostartOn() : autostartOff());
+      setAutostart(await autostartIsOn());
+    } catch (e) { setErr(t("error.generic", { message: String(e) })); }
+  }
   useEffect(() => {
+    autostartIsOn().then(setAutostart).catch(() => setAutostart(null));
     loadWatch();
     const off = listen("watch-updated", () => { loadWatch(); });
     return () => { off.then((f) => f()); };
@@ -39,7 +51,7 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
     } catch (e) { setErr(errorText(e, t)); }
     loadWatch();
   }
-  const when = (secs: number) => new Date(secs * 1000).toLocaleString(lang, { dateStyle: "short", timeStyle: "short" });
+  const when = (secs: number) => formatWhen(secs, lang);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -132,6 +144,12 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
             <input type="checkbox" checked={watch.keepInTray} onChange={(e) => saveWatch({ keepInTray: e.target.checked })} />
             {t("watch.keepInTray")}
           </label>
+          {autostart !== null && (
+            <label className="check">
+              <input type="checkbox" checked={autostart} onChange={(e) => toggleAutostart(e.target.checked)} />
+              {t("watch.autostart")}
+            </label>
+          )}
           <label>
             {t("watch.interval")}
             <select value={watch.intervalHours} onChange={(e) => saveWatch({ intervalHours: Number(e.target.value) })}>

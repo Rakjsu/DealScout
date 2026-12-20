@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
-import { formatPrice } from "../lib/format";
+import { formatPrice, formatWhen } from "../lib/format";
 import {
   buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
@@ -30,6 +30,7 @@ export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
   const [failed, setFailed] = useState(0);
+  const [scannedAt, setScannedAt] = useState(0);
   const cmp = useCompare();
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -49,7 +50,7 @@ export default function MissingDlcs() {
     setScanning(false); setProgress(null);
     try {
       const r = await api.lastScan();
-      if (r) { setItems(r.items); setFailed(r.failedGames + r.failedItems); setErr(""); }
+      if (r) { setItems(r.items); setFailed(r.failedGames + r.failedItems); setScannedAt(r.scannedAt); setErr(""); }
     } catch (e) { setItems(null); setFailed(0); setErr(errorText(e, t)); }
   }
 
@@ -84,6 +85,7 @@ export default function MissingDlcs() {
   return (
     <section>
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
+      {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {err && <p className="error">{err}</p>}
       {!scanning && failed > 0 && (

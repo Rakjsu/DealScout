@@ -14,6 +14,8 @@ type Tab = "wishlist" | "missingDlcs" | "settings";
 export default function App() {
   const { t, lang } = useI18n();
   const [tab, setTab] = useState<Tab>("wishlist");
+  // Bumped when the account or region is saved: the lists remount and drop the old data.
+  const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
     // First run: no SteamID yet, so send the user to Settings.
@@ -47,9 +49,10 @@ export default function App() {
           <button key={x.id} className={tab === x.id ? "active" : ""} onClick={() => setTab(x.id)}>{x.label}</button>
         ))}
       </nav>
-      {tab === "wishlist" && <Wishlist />}
-      {tab === "missingDlcs" && <MissingDlcs />}
-      {tab === "settings" && <Settings />}
+      {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
+      <div hidden={tab !== "wishlist"}><Wishlist key={generation} /></div>
+      <div hidden={tab !== "missingDlcs"}><MissingDlcs key={generation} /></div>
+      {tab === "settings" && <Settings onSaved={() => setGeneration((g) => g + 1)} />}
     </main>
   );
 }

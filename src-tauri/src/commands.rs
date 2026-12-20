@@ -35,11 +35,27 @@ pub fn get_settings(db: State<'_, Db>) -> AppResult<Settings> {
 }
 
 #[tauri::command]
-pub fn save_settings(db: State<'_, Db>, steam_id: String, region: String) -> AppResult<()> {
+pub fn save_settings(
+    db: State<'_, Db>,
+    state: State<'_, scan::ScanState>,
+    steam_id: String,
+    region: String,
+) -> AppResult<()> {
     let id = valid_steam_id(&steam_id)?;
     let region = valid_region(&region)?;
+    let changed = db.get_setting("steam_id")?.as_deref() != Some(id.as_str())
+        || db.get_setting("region")?.as_deref() != Some(region.as_str());
     db.set_setting("steam_id", &id)?;
-    db.set_setting("region", &region)
+    db.set_setting("region", &region)?;
+    if changed {
+        // Another account or region: the saved lists (and the DLCs the price check follows)
+        // belong to the old one and must not be shown as current.
+        for key in [LAST_WISHLIST_KEY, scan::LAST_SCAN_KEY, watch::DLC_KEY] {
+            db.cache_delete(key)?;
+        }
+        state.clear_last();
+    }
+    Ok(())
 }
 
 /// Keep in sync with REGIONS in src/lib/api.ts.
@@ -177,10 +193,45 @@ fn steam_id(db: &Db) -> AppResult<String> {
 }
 
 /// The wishlist in its own order, plus how many items could not be checked (network, rate limit).
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WishlistResult {
     items: Vec<AppDetails>,
     failed: u32,
+    /// Unix seconds when this list was fetched.
+    #[serde(default)]
+    saved_at: i64,
+}
+
+/// The last wishlist fetched, kept on disk so the page shows it at once after a restart.
+const LAST_WISHLIST_KEY: &str = "last:wishlist";
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Saves a copy for the next start; failing to save only costs that copy.
+fn save_last<T: Serialize>(db: &Db, key: &str, value: &T) {
+    if let Err(e) = serde_json::to_string(value)
+        .map_err(AppError::from)
+        .and_then(|v| db.cache_put(key, &v))
+    {
+        eprintln!("could not keep a copy of {key}: {e}");
+    }
+}
+
+/// Reads a saved copy; one that no longer parses (older format) counts as none.
+fn load_last<T: serde::de::DeserializeOwned>(db: &Db, key: &str) -> AppResult<Option<T>> {
+    Ok(db
+        .cache_get_aged(key)?
+        .and_then(|(v, _)| serde_json::from_str(&v).ok()))
+}
+
+#[tauri::command]
+pub fn last_wishlist(db: State<'_, Db>) -> AppResult<Option<WishlistResult>> {
+    load_last(&db, LAST_WISHLIST_KEY)
 }
 
 #[tauri::command]
@@ -196,11 +247,14 @@ pub async fn get_wishlist(
     let mut found = steam
         .items_details(&db, &ids, &cc, lang, 24 * 3600, |_, _| {})
         .await?;
-    Ok(WishlistResult {
+    let r = WishlistResult {
         // Keep the wishlist's own order; an id listed twice shows once.
         items: ids.iter().filter_map(|id| found.items.remove(id)).collect(),
         failed: found.failed.len() as u32,
-    })
+        saved_at: now_secs(),
+    };
+    save_last(&db, LAST_WISHLIST_KEY, &r);
+    Ok(r)
 }
 
 #[tauri::command]
@@ -214,7 +268,7 @@ pub async fn scan_missing_dlcs(
     let lang = valid_lang(&lang)?;
     db.set_setting(watch::LANG_SETTING, lang)?;
     let guard = state.try_start().ok_or(AppError::ScanInProgress)?;
-    let outcome = async {
+    let mut outcome = async {
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
         let (id, cc) = (steam_id(&db)?, region(&db)?);
         scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
@@ -225,6 +279,10 @@ pub async fn scan_missing_dlcs(
         .await
     }
     .await;
+    if let Ok(r) = &mut outcome {
+        r.scanned_at = now_secs();
+        save_last(&db, scan::LAST_SCAN_KEY, &*r);
+    }
     // The background price check follows the DLCs still worth buying (not covered, sold here).
     if let Ok(r) = &outcome {
         let ids: Vec<u32> = r
@@ -311,8 +369,15 @@ pub fn set_tray_labels(
 }
 
 #[tauri::command]
-pub fn last_scan(state: State<'_, scan::ScanState>) -> AppResult<Option<scan::ScanResult>> {
-    state.last().transpose()
+pub fn last_scan(
+    db: State<'_, Db>,
+    state: State<'_, scan::ScanState>,
+) -> AppResult<Option<scan::ScanResult>> {
+    match state.last() {
+        Some(r) => r.map(Some),
+        // Nothing scanned since the app started: the last scan kept on disk.
+        None => load_last(&db, scan::LAST_SCAN_KEY),
+    }
 }
 
 #[tauri::command]
@@ -347,5 +412,32 @@ mod tests {
         assert_eq!(valid_lang("brazilian").unwrap(), "brazilian");
         assert!(valid_lang("").is_err());
         assert!(valid_lang("english&x=1").is_err());
+    }
+
+    #[test]
+    fn saved_copies_round_trip_and_tolerate_old_or_broken_data() {
+        let db = Db::open_in_memory().unwrap();
+        let none: Option<scan::ScanResult> = load_last(&db, scan::LAST_SCAN_KEY).unwrap();
+        assert!(none.is_none());
+        let r = scan::ScanResult {
+            failed_games: 2,
+            scanned_at: 1_700_000_000,
+            ..Default::default()
+        };
+        save_last(&db, scan::LAST_SCAN_KEY, &r);
+        let back: scan::ScanResult = load_last(&db, scan::LAST_SCAN_KEY).unwrap().unwrap();
+        assert_eq!((back.failed_games, back.scanned_at), (2, 1_700_000_000));
+        // Saved before scannedAt existed: still loads, with an unknown time.
+        db.cache_put(
+            scan::LAST_SCAN_KEY,
+            r#"{"items":[],"failedGames":0,"failedItems":1}"#,
+        )
+        .unwrap();
+        let old: scan::ScanResult = load_last(&db, scan::LAST_SCAN_KEY).unwrap().unwrap();
+        assert_eq!((old.failed_items, old.scanned_at), (1, 0));
+        // Unreadable copy: treated as none instead of an error on the page.
+        db.cache_put(LAST_WISHLIST_KEY, "{not json").unwrap();
+        let w: Option<WishlistResult> = load_last(&db, LAST_WISHLIST_KEY).unwrap();
+        assert!(w.is_none());
     }
 }
