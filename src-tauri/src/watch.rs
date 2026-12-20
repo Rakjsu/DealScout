@@ -32,6 +32,11 @@ pub const DEFAULT_HOURS: u32 = 6;
 pub const HOURS: [u32; 4] = [3, 6, 12, 24];
 /// Prices younger than this are reused (a page just loaded them).
 const PRICE_AGE: i64 = 3600;
+
+/// Price cache age accepted by a check: `fresh` (the "update prices" button) refetches all.
+fn price_age(fresh: bool) -> i64 {
+    if fresh { 0 } else { PRICE_AGE }
+}
 /// GG.deals quota: history is looked up for at most this many on-sale items per check.
 const MAX_LOW_LOOKUPS: usize = 500;
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
@@ -200,6 +205,115 @@ pub fn cheaper_extra_ids(
     let dropped = extra.len().saturating_sub(room);
     extra.truncate(room);
     (extra, dropped)
+}
+
+/// Setting that holds the muted list (JSON array of `Muted`).
+const MUTED_SETTING: &str = "muted";
+/// Most entries the muted list keeps.
+pub const MAX_MUTED: usize = 2000;
+const MAX_MUTED_NAME: usize = 200;
+
+/// A game or item whose background alerts are silenced (the name is only for display).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Muted {
+    pub appid: u32,
+    pub name: String,
+}
+
+pub fn muted_list(db: &Db) -> AppResult<Vec<Muted>> {
+    let Some(raw) = db.get_setting(MUTED_SETTING)? else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_str(&raw).unwrap_or_else(|e| {
+        eprintln!("muted list is damaged, treating it as empty: {e}");
+        Vec::new()
+    }))
+}
+
+/// Adds or removes one entry and returns the new list. Muting an already muted id only renames it.
+pub fn set_muted(db: &Db, appid: u32, name: &str, muted: bool) -> AppResult<Vec<Muted>> {
+    let name: String = name.trim().chars().take(MAX_MUTED_NAME).collect();
+    if appid == 0 || (muted && name.is_empty()) {
+        return Err(AppError::InvalidInput);
+    }
+    let mut list = muted_list(db)?;
+    list.retain(|m| m.appid != appid);
+    if muted {
+        if list.len() >= MAX_MUTED {
+            return Err(AppError::InvalidInput);
+        }
+        list.push(Muted { appid, name });
+    }
+    db.set_setting(MUTED_SETTING, &serde_json::to_string(&list)?)?;
+    Ok(list)
+}
+
+/// An item is muted when its own id or its base game's id is in the set.
+pub fn is_muted(muted: &HashSet<u32>, d: &AppDetails) -> bool {
+    muted.contains(&d.appid) || d.parent.is_some_and(|p| muted.contains(&p))
+}
+
+/// The items a check may look up and alert on: everything except muted items.
+pub fn audible<'a>(items: &[&'a AppDetails], muted: &HashSet<u32>) -> Vec<&'a AppDetails> {
+    items
+        .iter()
+        .copied()
+        .filter(|d| !is_muted(muted, d))
+        .collect()
+}
+
+/// The stored state of a muted item after a check. No GG.deals lookup is made for it, so a running
+/// sale counts as already seen and the "cheaper outside Steam" state is reset to "never judged":
+/// the first check after unmuting then records a baseline instead of alerting on what changed
+/// while it was muted.
+pub fn silence_state(mut next: Prev, discount: u32) -> Prev {
+    if discount > 0 {
+        next.low_notified = true;
+    }
+    next.cheaper = None;
+    next
+}
+
+/// The alerts of one item: none when it is muted (its state is still judged and stored by the
+/// caller). `cheaper` is the "cheaper outside Steam" percent with the GG.deals data it came from.
+pub fn item_alerts(
+    d: &AppDetails,
+    p: &Price,
+    silent: bool,
+    kind: Option<AlertKind>,
+    cheaper: Option<(u32, &GgPrices)>,
+) -> Vec<Alert> {
+    let mut out = Vec::new();
+    if silent {
+        return out;
+    }
+    if let Some(kind) = kind {
+        out.push(Alert {
+            appid: d.appid,
+            name: d.name.clone(),
+            kind,
+            discount: p.discount_percent,
+            price: p.final_,
+            currency: p.currency.clone(),
+            steam_price: None,
+            url: None,
+        });
+    }
+    if let Some((pct, g)) = cheaper
+        && let Some(retail) = g.current_retail
+    {
+        out.push(Alert {
+            appid: d.appid,
+            name: d.name.clone(),
+            kind: AlertKind::Cheaper,
+            discount: pct,
+            price: retail,
+            currency: g.currency.clone(),
+            steam_price: Some(p.final_),
+            url: Some(g.url.clone()).filter(|u| !u.is_empty()),
+        });
+    }
+    out
 }
 
 /// How many alerts the history keeps (oldest dropped first).
@@ -431,13 +545,13 @@ impl Drop for Running<'_> {
     }
 }
 
-async fn check(app: &AppHandle) -> CheckSummary {
+async fn check(app: &AppHandle, fresh: bool) -> CheckSummary {
     let db = app.state::<Db>();
     let mut s = CheckSummary {
         at: now(),
         ..Default::default()
     };
-    if let Err(e) = check_into(app, &db, &mut s).await {
+    if let Err(e) = check_into(app, &db, &mut s, fresh).await {
         s.error = Some(e.to_string());
     }
     s
@@ -451,7 +565,7 @@ fn empty_reason(has_account: bool) -> &'static str {
     }
 }
 
-async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult<()> {
+async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool) -> AppResult<()> {
     let steam = app.state::<Steam>();
     let cc = db.get_setting("region")?.unwrap_or_else(|| "us".into());
     let lang = db
@@ -467,7 +581,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
     let has_account = steam_id.is_some();
     let mut wishlist: HashSet<u32> = HashSet::new();
     if let Some(steamid) = steam_id {
-        match steam.wishlist(db, &steamid).await {
+        match steam.wishlist(db, &steamid, fresh).await {
             Ok(w) => {
                 wishlist.extend(w.iter().copied());
                 ids.extend(w)
@@ -485,7 +599,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
         return Ok(());
     }
     let found = steam
-        .items_details(db, &ids, &cc, &lang, PRICE_AGE, |_, _| {})
+        .items_details(db, &ids, &cc, &lang, price_age(fresh), |_, _| {})
         .await?;
     s.failed = found.failed.len() as u32;
     // A failed batch keeps its last known price: never judge an item on it.
@@ -496,9 +610,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
         .filter(|d| !failed.contains(&d.appid))
         .collect();
     let prev = load_prev(db)?;
+    // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
+    // alerts and stay out of the GG.deals lookups.
+    let muted: HashSet<u32> = muted_list(db)?.into_iter().map(|m| m.appid).collect();
     // History only matters for items on sale that have not alerted "lowest" yet; the biggest
     // discounts first (and a stable order) when the quota cap applies.
-    let mut on_sale: Vec<(u32, u32)> = fresh
+    let mut on_sale: Vec<(u32, u32)> = audible(&fresh, &muted)
         .iter()
         .filter_map(|d| Some((d.appid, d.price.as_ref()?.discount_percent)))
         .filter(|&(id, disc)| disc > 0 && prev.get(&id).is_none_or(|q| !q.low_notified))
@@ -516,7 +633,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
         // Wishlist items with a Steam price are also compared with other official stores; the
         // on-sale lookups above keep priority when the quota cap applies.
         let have: HashSet<u32> = lookups.iter().copied().collect();
-        let items: Vec<(u32, i64)> = fresh
+        let items: Vec<(u32, i64)> = audible(&fresh, &muted)
             .iter()
             .filter_map(|d| Some((d.appid, d.price.as_ref()?.final_)))
             .collect();
@@ -552,38 +669,19 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
             .and_then(|g| g.as_ref())
             .filter(|g| g.currency == p.currency)
             .and_then(|g| g.historical_retail);
+        let silent = is_muted(&muted, d);
         let (alert, mut next) = judge(prev.get(&d.appid), p, low);
-        if let Some(kind) = alert {
-            s.alerts.push(Alert {
-                appid: d.appid,
-                name: d.name.clone(),
-                kind,
-                discount: p.discount_percent,
-                price: p.final_,
-                currency: p.currency.clone(),
-                steam_price: None,
-                url: None,
-            });
-        }
-        if wishlist.contains(&d.appid) {
-            let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
+        let mut cheaper_alert = None;
+        let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
+        if silent {
+            next = silence_state(next, p.discount_percent);
+        } else if wishlist.contains(&d.appid) {
             let (cheaper, state) = judge_cheaper(next.cheaper, p, gg, threshold);
             next.cheaper = state;
-            if let (Some(pct), Some(g)) = (cheaper, gg)
-                && let Some(retail) = g.current_retail
-            {
-                s.alerts.push(Alert {
-                    appid: d.appid,
-                    name: d.name.clone(),
-                    kind: AlertKind::Cheaper,
-                    discount: pct,
-                    price: retail,
-                    currency: g.currency.clone(),
-                    steam_price: Some(p.final_),
-                    url: Some(g.url.clone()).filter(|u| !u.is_empty()),
-                });
-            }
+            cheaper_alert = cheaper.zip(gg);
         }
+        s.alerts
+            .extend(item_alerts(d, p, silent, alert, cheaper_alert));
         states.push((d.appid, next));
     }
     store_prev(db, &states)?;
@@ -611,7 +709,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
 
 /// Runs one check unless one is already running; stores the summary, emits `price-alerts` (when
 /// notifications are on and something changed) and `watch-updated`.
-pub async fn run_and_emit(app: &AppHandle) -> AppResult<CheckSummary> {
+pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummary> {
     let state = app.state::<WatchState>();
     if state
         .running
@@ -622,7 +720,7 @@ pub async fn run_and_emit(app: &AppHandle) -> AppResult<CheckSummary> {
     }
     let _guard = Running(&state.running);
     let _ = app.emit("watch-updated", ());
-    let summary = check(app).await;
+    let summary = check(app, fresh).await;
     let db = app.state::<Db>();
     db.set_setting(LAST_SETTING, &serde_json::to_string(&summary)?)?;
     // The history is a convenience: failing to write it must not lose the summary or the alert.
@@ -655,7 +753,7 @@ pub fn spawn(app: AppHandle) {
                 tokio::time::sleep(BUSY_RETRY).await;
                 continue;
             }
-            if let Err(e) = run_and_emit(&app).await {
+            if let Err(e) = run_and_emit(&app, false).await {
                 eprintln!("price check skipped: {e}");
                 tokio::time::sleep(BUSY_RETRY).await;
             }
@@ -666,6 +764,98 @@ pub fn spawn(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn details(appid: u32, parent: Option<u32>) -> AppDetails {
+        AppDetails {
+            appid,
+            name: format!("Item {appid}"),
+            kind: "dlc".into(),
+            is_free: false,
+            dlc: vec![],
+            price: None,
+            header_image: None,
+            parent,
+            region_locked: false,
+        }
+    }
+
+    #[test]
+    fn muting_a_base_game_mutes_its_dlcs() {
+        let set: HashSet<u32> = [10].into_iter().collect();
+        assert!(is_muted(&set, &details(10, None)));
+        assert!(is_muted(&set, &details(11, Some(10))));
+        assert!(!is_muted(&set, &details(12, Some(99))));
+        assert!(!is_muted(&set, &details(13, None)));
+    }
+
+    #[test]
+    fn muted_items_leave_the_lookups() {
+        let (a, b, c) = (details(1, None), details(2, Some(10)), details(3, None));
+        let all = [&a, &b, &c];
+        let muted: HashSet<u32> = [10].into_iter().collect();
+        let ids: Vec<u32> = audible(&all, &muted).iter().map(|d| d.appid).collect();
+        assert_eq!(ids, vec![1, 3]);
+    }
+
+    #[test]
+    fn silence_state_marks_the_sale_seen_and_resets_cheaper() {
+        let prev = Prev {
+            discount: 50,
+            final_: 500,
+            currency: "BRL".into(),
+            low_notified: false,
+            cheaper: Some(5),
+        };
+        let s = silence_state(prev.clone(), 50);
+        assert!(s.low_notified);
+        assert_eq!(s.cheaper, None);
+        // Not on sale: low_notified is left alone.
+        assert!(!silence_state(prev, 0).low_notified);
+        // After unmuting, a big gap only records a baseline.
+        let (alert, state) = judge_cheaper(None, &price(0, 5000), None, 20);
+        assert_eq!((alert, state), (None, None));
+    }
+
+    #[test]
+    fn muted_items_raise_no_alerts() {
+        let d = details(11, Some(10));
+        let p = price(50, 5000);
+        let gg = GgPrices {
+            title: "T".into(),
+            url: "https://gg.deals/x".into(),
+            currency: "BRL".into(),
+            current_retail: Some(3000),
+            current_keyshops: None,
+            historical_retail: None,
+            historical_keyshops: None,
+        };
+        let loud = item_alerts(&d, &p, false, Some(AlertKind::Sale), Some((40, &gg)));
+        assert_eq!(loud.len(), 2);
+        assert!(item_alerts(&d, &p, true, Some(AlertKind::Sale), Some((40, &gg))).is_empty());
+    }
+
+    #[test]
+    fn muted_list_roundtrip_and_validation() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(muted_list(&db).unwrap().is_empty());
+        let l = set_muted(&db, 7, "  Game  ", true).unwrap();
+        assert_eq!(
+            l,
+            vec![Muted {
+                appid: 7,
+                name: "Game".into()
+            }]
+        );
+        // Muting again renames, never duplicates.
+        assert_eq!(set_muted(&db, 7, "Game 2", true).unwrap().len(), 1);
+        assert!(set_muted(&db, 0, "x", true).is_err());
+        assert!(set_muted(&db, 8, "   ", true).is_err());
+        let long = "a".repeat(500);
+        let l = set_muted(&db, 9, &long, true).unwrap();
+        assert_eq!(l.iter().find(|m| m.appid == 9).unwrap().name.len(), 200);
+        assert_eq!(set_muted(&db, 7, "", false).unwrap().len(), 1);
+        assert_eq!(muted_list(&db).unwrap().len(), 1);
+    }
     fn price(discount: u32, final_: i64) -> Price {
         Price {
             currency: "BRL".into(),

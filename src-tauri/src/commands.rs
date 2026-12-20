@@ -347,18 +347,28 @@ pub async fn get_wishlist(
     db: State<'_, Db>,
     steam: State<'_, Steam>,
     lang: String,
+    fresh: Option<bool>,
 ) -> AppResult<WishlistResult> {
     let lang = valid_lang(&lang)?;
     db.set_setting(watch::LANG_SETTING, lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
-    let ids = steam.wishlist(&db, &id).await?;
+    // `fresh` (the "refresh now" button): ids and prices are read again, ignoring the caches.
+    let fresh = fresh.unwrap_or(false);
+    let ids = steam.wishlist(&db, &id, fresh).await?;
     let mut found = steam
-        .items_details(&db, &ids, &cc, lang, 24 * 3600, |done, total| {
-            let _ = app.emit(
-                "wishlist-progress",
-                serde_json::json!({ "done": done, "total": total }),
-            );
-        })
+        .items_details(
+            &db,
+            &ids,
+            &cc,
+            lang,
+            if fresh { 0 } else { 24 * 3600 },
+            |done, total| {
+                let _ = app.emit(
+                    "wishlist-progress",
+                    serde_json::json!({ "done": done, "total": total }),
+                );
+            },
+        )
         .await?;
     let r = WishlistResult {
         // Keep the wishlist's own order; an id listed twice shows once.
@@ -377,7 +387,9 @@ pub async fn scan_missing_dlcs(
     steam: State<'_, Steam>,
     state: State<'_, scan::ScanState>,
     lang: String,
+    fresh: Option<bool>,
 ) -> AppResult<()> {
+    let fresh = fresh.unwrap_or(false);
     let lang = valid_lang(&lang)?;
     db.set_setting(watch::LANG_SETTING, lang)?;
     let guard = state.try_start().ok_or(AppError::ScanInProgress)?;
@@ -386,7 +398,7 @@ pub async fn scan_missing_dlcs(
         let (id, cc) = (steam_id(&db)?, region(&db)?);
         // Dropping the scan future on cancel also drops any request in flight.
         tokio::select! {
-            r = scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
+            r = scan::run(&steam, &db, &key, &id, &cc, lang, fresh, |p| {
                 // Kept in state so a page that remounts mid-scan can show it at once.
                 state.set_progress(p.clone());
                 let _ = app.emit("scan-progress", p);
@@ -496,8 +508,29 @@ pub fn clear_alert_log(app: tauri::AppHandle, db: State<'_, Db>) -> AppResult<()
 }
 
 #[tauri::command]
-pub async fn check_now(app: tauri::AppHandle) -> AppResult<watch::CheckSummary> {
-    watch::run_and_emit(&app).await
+pub fn get_muted(db: State<'_, Db>) -> AppResult<Vec<watch::Muted>> {
+    watch::muted_list(&db)
+}
+
+#[tauri::command]
+pub fn set_muted(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    appid: u32,
+    name: String,
+    muted: bool,
+) -> AppResult<Vec<watch::Muted>> {
+    let list = watch::set_muted(&db, appid, &name, muted)?;
+    let _ = app.emit("muted-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn check_now(
+    app: tauri::AppHandle,
+    fresh: Option<bool>,
+) -> AppResult<watch::CheckSummary> {
+    watch::run_and_emit(&app, fresh.unwrap_or(false)).await
 }
 
 /// Tray menu texts come from the UI's translations (the tray is built before the UI loads).

@@ -12,6 +12,7 @@ import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
+import { useMuted } from "../lib/useMuted";
 import { lowMark } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
@@ -40,6 +41,7 @@ export default function MissingDlcs() {
   const [failed, setFailed] = useState(0);
   const [scannedAt, setScannedAt] = useState(0);
   const cmp = useCompare();
+  const muted = useMuted();
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
@@ -79,9 +81,9 @@ export default function MissingDlcs() {
     return () => { unProgress.then((f) => f()); unDone.then((f) => f()); };
   }, []);
 
-  async function scan() {
+  async function scan(fresh = false) {
     setScanning(true); setErr(""); setFailed(0); setProgress(null); setCancelled(false);
-    try { await api.scanMissingDlcs(steamLanguage(lang)); }
+    try { await api.scanMissingDlcs(steamLanguage(lang), fresh); }
     catch (e) {
       setErr(errorText(e, t));
       // A scan already running elsewhere keeps the spinner; anything else ends it.
@@ -129,16 +131,18 @@ export default function MissingDlcs() {
 
   return (
     <section>
-      <button className="primary" onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
+      <button className="primary" onClick={() => scan()} disabled={scanning}>{t("dlc.scan")}</button>
+      {" "}<button onClick={() => scan(true)} disabled={scanning} title={t("dlc.scanFresh.help")}>{t("dlc.scanFresh")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
       {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
       {!scanning && cancelled && !err && <p className="help">{t("scan.cancelled")}</p>}
       {err && <p className="error">{err}</p>}
+      {muted.error && <p className="error">{muted.error}</p>}
       {!scanning && failed > 0 && (
         <p className="error">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
-          <button className="link" onClick={scan}>{t("action.retry")}</button>
+          <button className="link" onClick={() => scan()}>{t("action.retry")}</button>
         </p>
       )}
       {!scanning && !items && !err && <p className="help">{t("dlc.firstHelp")}</p>}
@@ -182,6 +186,7 @@ export default function MissingDlcs() {
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
                   <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
                 </button>
+                {muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
                 <span className="help">
                   {t("group.count", { count: g.items.length })}
                   {g.currency && g.total > 0 && <> · {t("group.total", { total: formatPrice(g.total, g.currency, lang) })}</>}
@@ -192,6 +197,7 @@ export default function MissingDlcs() {
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
                   {isOpen(g) ? t("action.collapse") : t("action.expand")}
                 </button>
+                <button className="link" onClick={() => muted.toggle(g.appid, g.name)} aria-label={`${t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}: ${g.name}`}>{t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}</button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>
               {bundleLines.has(g.appid) && (() => {

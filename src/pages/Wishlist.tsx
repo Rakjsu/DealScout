@@ -8,6 +8,7 @@ import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
+import { useMuted } from "../lib/useMuted";
 import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
@@ -22,6 +23,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [items, setItems] = useState<AppDetails[] | null>(null);
   const [failed, setFailed] = useState(0);
   const cmp = useCompare();
+  const muted = useMuted();
   const [compared, setCompared] = useState(false);
   const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   async function compareAll() {
@@ -45,10 +47,10 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     return () => { off.then((f) => f()); };
   }, []);
 
-  async function load() {
+  async function load(fresh = false) {
     setLoading(true); setErr(""); setFailed(0); setProgress(null);
     try {
-      const r = await api.getWishlist(steamLanguage(lang));
+      const r = await api.getWishlist(steamLanguage(lang), fresh);
       setItems(r.items); setFailed(r.failed); setSavedAt(r.savedAt);
     }
     catch (e) { setErr(errorText(e, t)); }
@@ -93,17 +95,19 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
 
   return (
     <section>
-      <button className="primary" onClick={load} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
+      <button className="primary" onClick={() => load()} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
+      {" "}<button onClick={() => load(true)} disabled={loading} title={t("wishlist.refreshNow.help")}>{t("wishlist.refreshNow")}</button>
       {loading && items && !progress && <span className="help"> {t("wishlist.refreshing")}</span>}
       {loading && progress && progress.total > 0 && <span className="help"> {t("wishlist.progress", { done: progress.done, total: progress.total })}</span>}
       {loading && !items && !progress && <span className="help"> {t("wishlist.loading")}</span>}
       {!loading && !items && !err && <p className="help">{t("wishlist.firstHelp")}</p>}
       {!loading && items && savedAt > 0 && <span className="help"> {t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
       {err && <p className="error">{err}</p>}
+      {muted.error && <p className="error">{muted.error}</p>}
       {!loading && failed > 0 && (
         <p className="error">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
-          <button className="link" onClick={load}>{t("action.retry")}</button>
+          <button className="link" onClick={() => load()}>{t("action.retry")}</button>
         </p>
       )}
       {items && items.length === 0 && <p>{t("wishlist.empty")}</p>}
@@ -148,7 +152,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                         <PriceCells d={d} />
                         {compared && <>
                           <td className="num">{money(bestOfficial(c))}</td>
@@ -157,6 +161,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                         </>}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
+                          <button className="link" onClick={() => muted.toggle(d.appid, d.name)}>{t(muted.isMuted(d.appid) ? "mute.unmute" : "mute.button")}</button>
                           <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                         </td>
                       </tr>

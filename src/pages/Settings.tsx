@@ -5,6 +5,7 @@ import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { checkResultText } from "../lib/alerts";
 import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/api";
+import { useMuted } from "../lib/useMuted";
 import { languages, useI18n, type LangCode } from "../i18n";
 
 /** onSaved(first): first is true when this save set the SteamID for the first time. */
@@ -20,6 +21,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   const [saving, setSaving] = useState(false);
   // The SteamID stored before this visit to Settings ("" on first use).
   const [savedId, setSavedId] = useState("");
+  const muted = useMuted();
   const [watch, setWatch] = useState<WatchInfo | null>(null);
   const loadWatch = () => api.getWatch().then(setWatch).catch((e) => setErr(errorText(e, t)));
   // Read from the system (the login item), not from the app's settings: it is the real state.
@@ -200,8 +202,20 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
         </>
       )}
       </div>
+      <div className="card">
+      <h3>{t("mute.title")}</h3>
+      <p className="help">{t("mute.help")}</p>
+      {muted.list.length === 0 ? <p className="help">{t("mute.empty")}</p> : (
+        <ul>
+          {muted.list.map((m) => (
+            <li key={m.appid}>{m.name} <button className="link" onClick={() => muted.toggle(m.appid, m.name)}>{t("mute.unmuteOne")}</button></li>
+          ))}
+        </ul>
+      )}
+      </div>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
+      {muted.error && <p className="error">{muted.error}</p>}
     </section>
   );
 }

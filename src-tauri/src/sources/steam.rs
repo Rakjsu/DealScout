@@ -178,6 +178,25 @@ fn parse_price(p: &Value) -> Option<Price> {
     })
 }
 
+/// A cache read where `max_age_secs <= 0` means "ignore what is stored" (the refresh buttons),
+/// even for an entry written in the same second.
+/// Cache age accepted for the owned games: a refresh ("fresh") accepts none.
+fn owned_age(fresh: bool) -> i64 {
+    if fresh { 0 } else { DAY_SECS }
+}
+
+/// Cache age accepted for the wishlist ids.
+fn wishlist_age(fresh: bool) -> i64 {
+    if fresh { 0 } else { 3600 }
+}
+
+pub(crate) fn cache_get_unless(db: &Db, key: &str, max_age_secs: i64) -> AppResult<Option<String>> {
+    if max_age_secs <= 0 {
+        return Ok(None);
+    }
+    db.cache_get(key, max_age_secs)
+}
+
 pub(crate) fn cached_price(v: &str) -> Option<Price> {
     if v == NO_PRICE {
         return None;
@@ -478,9 +497,10 @@ impl Steam {
         db: &Db,
         key: &str,
         steamid: &str,
+        fresh: bool,
     ) -> AppResult<Vec<OwnedGame>> {
         let ck = format!("owned:{steamid}");
-        if let Some(c) = db.cache_get(&ck, 24 * 3600)? {
+        if let Some(c) = cache_get_unless(db, &ck, owned_age(fresh))? {
             return parse_owned(&c);
         }
         let body = self
@@ -502,9 +522,9 @@ impl Steam {
         Ok(games)
     }
 
-    pub async fn wishlist(&self, db: &Db, steamid: &str) -> AppResult<Vec<u32>> {
+    pub async fn wishlist(&self, db: &Db, steamid: &str, fresh: bool) -> AppResult<Vec<u32>> {
         let ck = format!("wishlist:{steamid}");
-        if let Some(c) = db.cache_get(&ck, 3600)? {
+        if let Some(c) = cache_get_unless(db, &ck, wishlist_age(fresh))? {
             return parse_wishlist(&c);
         }
         let body = self
@@ -727,7 +747,7 @@ impl Steam {
                 Some(d) if d.is_free => {
                     out.items.insert(id, d);
                 }
-                Some(mut d) => match db.cache_get(&price_key(id), price_max_age)? {
+                Some(mut d) => match cache_get_unless(db, &price_key(id), price_max_age)? {
                     Some(p) => {
                         d.price = cached_price(&p);
                         out.items.insert(id, d);
@@ -1326,6 +1346,37 @@ mod tests {
         assert_eq!(out.items[&620], d);
         assert_eq!(out.items[&621], free);
         assert_eq!(out.items[&622].price, None);
+    }
+
+    #[test]
+    fn fresh_asks_for_no_cached_age() {
+        assert_eq!(owned_age(true), 0);
+        assert_eq!(owned_age(false), DAY_SECS);
+        assert_eq!(wishlist_age(true), 0);
+        assert_eq!(wishlist_age(false), 3600);
+    }
+
+    #[test]
+    fn age_zero_ignores_a_cached_value() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("k", "v").unwrap();
+        assert_eq!(
+            cache_get_unless(&db, "k", 3600).unwrap().as_deref(),
+            Some("v")
+        );
+        assert_eq!(cache_get_unless(&db, "k", 0).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn cached_owned_and_wishlist_answer_without_network() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("owned:1", r#"{"response":{"games":[]}}"#)
+            .unwrap();
+        db.cache_put("wishlist:1", r#"{"response":{}}"#).unwrap();
+        let s = Steam::new();
+        // Cached: answered without network.
+        assert!(s.wishlist(&db, "1", false).await.is_ok());
+        assert!(s.owned_games(&db, "k", "1", false).await.is_ok());
     }
 
     #[test]

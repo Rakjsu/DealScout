@@ -20,7 +20,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **37, 54** | Passe × DLCs avulsas; cancelar o scan e aviso ao terminar | Feito e confirmado no app. |
 | ✅ | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito e confirmado no app. |
 | ✅ | **27** | Visual de verdade (tema escuro de loja, capas) | Feito e aprovado no app. |
-| Depois | resto | Funcionalidades maiores (41, 18, 53…) | Rendem mais com a base acima pronta. |
+| 🟡 | **18, 53** | Atualizar sem cache; silenciar avisos de um jogo ou item | Feito; falta testar no app. |
+| Depois | resto | Funcionalidades maiores (41, 55, 60…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -30,7 +31,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 |---|---|---|---|
 | 44 | ✅ | Guarda no disco a lista de desejos (com o resultado do "Comparar todos") e o último scan de DLCs. Ao abrir o app ou voltar à aba, mostra na hora o que já tinha e atualiza em segundo plano. | Hoje a lista de desejos some ao trocar de aba e precisa de novo clique; o scan some ao fechar o app e a aba de DLCs volta vazia. |
 | 45 | ✅ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
-| 18 | ⬜ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
+| 18 | 🟡 | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
 | 54 | ✅ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
 | 59 | ⬜ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
 | 19 | ◐ | Traduzir os erros técnicos que ainda chegam em inglês (rede, resposta inesperada, conferência de posse, GG.deals). Os erros comuns já são traduzidos. | App todo no idioma escolhido. |
@@ -45,7 +46,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). Hoje o plugin de notificações do Tauri não avisa o app do clique no Windows; precisa de outro caminho (ex.: notificação nativa do Windows com ação). | Vai direto para a oferta. |
 | 56 | ✅ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
 | 57 | ⬜ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
-| 53 | ⬜ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
+| 53 | 🟡 | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
 | 52 | ✅ | Avisar também quando uma loja oficial fora da Steam fica pelo menos X% mais barata (só lista de desejos, por causa do limite do GG.deals). | O aviso passa a cobrir o objetivo principal: onde está mais barato. |
 
 ## C. Comparar preços
@@ -108,6 +109,11 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta testar (itens 18 e 53)
+- **18 — atualizar sem cache:** Lista de desejos ganha "Atualizar agora" (busca a lista e os preços de novo); DLCs que faltam ganha "Verificar sem cache" (relê a biblioteca — pega jogo comprado hoje — e os preços); Melhores ofertas ganha "Atualizar preços" (roda a checagem buscando todos os preços na hora e recarrega a lista; fica desligado enquanto qualquer checagem roda, inclusive a da bandeja). Nomes, tipos e listas de DLC de cada jogo continuam no cache (relê-los levaria horas com o limite da Steam). A checagem automática e a da bandeja não mudaram.
+- **53 — silenciar avisos:** "Silenciar avisos" / "Reativar avisos" nas linhas da Lista de desejos, Melhores ofertas e Ofertas encontradas, e no cabeçalho de cada jogo da aba DLCs (silenciar um jogo silencia todas as DLCs dele, inclusive as novas). Item silenciado mostra "Avisos silenciados", não gera nenhum aviso (promoção, menor preço, mais barato fora da Steam) e não gasta consulta do GG.deals; continua sendo acompanhado, então reativar não dispara aviso velho. Card "Avisos silenciados" nas Configurações, com "Reativar". O que já está no histórico continua lá.
+- Revisão (2 revisores + verificadores): 7 ajustes — botão "Atualizar preços" desligado também quando a checagem começou pela bandeja; erro e checagem parcial aparecem; reativar não traz aviso velho de "mais barato fora da Steam"; mais testes (cache com idade 0, silenciados fora das consultas); lista de silenciados corrompida vai para o log; erro ao silenciar aparece na tela.
 
 ## ✅ Feito em 21/12/2026 (item 27) — aprovado no app
 - **27 — visual:** escolhas do dono: tema escuro de loja e capas nas listas. Fundo azul-escuro com cartões, cores em variáveis CSS (`src/styles.css`, por seções); desconto em selo verde, preço final em destaque, "menor preço" em dourado, revendedor de chaves em âmbar. Cabeçalho com o ícone e abas de verdade (teclado: setas, Home e End; leitor de tela: tablist/tabpanel). Capa de 92×43 ao lado do nome em Ofertas, Lista de desejos, DLCs e Ofertas encontradas (`src/lib/Cover.tsx`: tenta a imagem do item, depois a cápsula e o cabeçalho da Steam, e por fim um espaço neutro; carrega só quando aparece). Cada jogo da aba DLCs vira um cartão com as linhas de custo, passe e pacotes. Comparar, Configurações e filtros no mesmo estilo; foco visível em tudo; respeita "reduzir movimento". Sem dependência nova nem fonte externa; a CSP não mudou. Funcionamento igual: só classes, a capa e o cabeçalho mudaram.

@@ -4,6 +4,8 @@ import type { Alert, CheckSummary, WatchInfo } from "./alerts";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
+/** A game or item whose background alerts are silenced (muting a base game covers its DLCs). */
+export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
 export type KeyCheck = { tested: boolean; error: string | null };
@@ -27,19 +29,21 @@ export const api = {
   /** Saves a key in the system keychain, then tests it when possible (the key is kept either way). */
   saveApiKey: (service: KeyService, key: string) => invoke<KeyCheck>("save_api_key", { service, key }),
   deleteApiKey: (service: KeyService) => invoke<void>("delete_api_key", { service }),
-  getWishlist: (lang: string) => invoke<WishlistResult>("get_wishlist", { lang }),
+  getWishlist: (lang: string, fresh = false) => invoke<WishlistResult>("get_wishlist", { lang, fresh }),
   isScanning: () => invoke<boolean>("is_scanning"),
   cancelScan: () => invoke<boolean>("cancel_scan"),
-  scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
+  scanMissingDlcs: (lang: string, fresh = false) => invoke<void>("scan_missing_dlcs", { lang, fresh }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
+  getMuted: () => invoke<Muted[]>("get_muted"),
+  setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
   clearAlertLog: () => invoke<void>("clear_alert_log"),
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),
   saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean, cheaperPct: number) =>
     invoke<void>("save_watch", { intervalHours, notify, keepInTray, cheaperPct }),
-  checkNow: () => invoke<CheckSummary>("check_now"),
+  checkNow: (fresh = false) => invoke<CheckSummary>("check_now", { fresh }),
   setTrayLabels: (open: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, check, quit }),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;

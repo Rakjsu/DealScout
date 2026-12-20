@@ -51,7 +51,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 tauri::async_runtime::spawn(async move {
                     // The UI turns this into a notification (in its language), so a click on
                     // "Check now" in the tray always gets an answer.
-                    let r = watch::run_and_emit(&app).await;
+                    let r = watch::run_and_emit(&app, false).await;
                     let payload = match &r {
                         Ok(s) => {
                             // Alerts already got their own notification when notifications are on.
@@ -168,6 +168,8 @@ pub fn run() {
             commands::check_now,
             commands::get_alert_log,
             commands::clear_alert_log,
+            commands::get_muted,
+            commands::set_muted,
             commands::set_tray_labels
         ])
         .run(context)

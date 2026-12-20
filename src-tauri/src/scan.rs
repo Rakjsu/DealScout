@@ -451,6 +451,7 @@ impl Drop for ScanGuard<'_> {
 const WEEK: i64 = 7 * 24 * 3600;
 const DAY: i64 = 24 * 3600;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     steam: &Steam,
     db: &Db,
@@ -458,11 +459,12 @@ pub async fn run(
     steamid: &str,
     cc: &str,
     lang: &str,
+    fresh: bool,
     on_progress: impl Fn(Progress),
 ) -> AppResult<ScanResult> {
     // Fail fast (seconds) if Steam isn't running, before the long games phase.
     ownership::owned_subset(&[]).await?;
-    let games = steam.owned_games(db, key, steamid).await?;
+    let games = steam.owned_games(db, key, steamid, fresh).await?;
     steam.reset_failures();
     let total = games.len() as u32;
     // A few calls for the whole library: shows which games got a DLC their cached list lacks.
@@ -494,13 +496,20 @@ pub async fn run(
     let todo = missing(&dlc_by_game, &owned);
     let ids: Vec<u32> = todo.iter().map(|(_, id)| *id).collect();
     let fetched = steam
-        .items_details(db, &ids, cc, lang, DAY, |done, total| {
-            on_progress(Progress {
-                phase: "dlcs",
-                done,
-                total,
-            })
-        })
+        .items_details(
+            db,
+            &ids,
+            cc,
+            lang,
+            if fresh { 0 } else { DAY },
+            |done, total| {
+                on_progress(Progress {
+                    phase: "dlcs",
+                    done,
+                    total,
+                })
+            },
+        )
         .await?;
     let mut details = fetched.items;
     let mut failed: HashSet<u32> = fetched.failed.into_iter().collect();

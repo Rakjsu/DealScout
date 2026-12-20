@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
+import { useMuted } from "../lib/useMuted";
 
 /** Everything the background price check found, newest first, so a missed notification is not lost. */
 export default function Offers() {
@@ -14,6 +15,7 @@ export default function Offers() {
   const [log, setLog] = useState<LoggedAlert[] | null>(null);
   const [err, setErr] = useState("");
   const cmp = useCompare();
+  const muted = useMuted();
   // The open comparison, by row (the same item can be listed by several checks).
   const [openRow, setOpenRow] = useState<string | null>(null);
   const rowKey = (a: LoggedAlert) => `${a.at}-${a.appid}-${a.kind}`;
@@ -41,6 +43,7 @@ export default function Offers() {
     <section>
       <p className="help">{t("offers.help")}</p>
       {err && <p className="error">{err}</p>}
+      {muted.error && <p className="error">{muted.error}</p>}
       {log && log.length === 0 && <p>{t("offers.empty")}</p>}
       {log && log.length > 0 && (
         <>
@@ -57,13 +60,14 @@ export default function Offers() {
                 <Fragment key={rowKey(a)}>
                   <tr>
                     <td>{formatWhen(a.at, lang)}</td>
-                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}</span></div></td>
+                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                     <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : t("offers.kindSale")}</td>
                     <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : <span className="disc">{`-${a.discount}%`}</span>}</td>
                     <td className="num price">{formatPrice(a.price, a.currency, lang)}</td>
                     <td className="actions">
                       <button onClick={() => openUrl("https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
                       {a.url && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}
+                      <button className="link" onClick={() => muted.toggle(a.appid, a.name)}>{t(muted.isMuted(a.appid) ? "mute.unmute" : "mute.button")}</button>
                       <button className="link" onClick={() => toggleCompare(a)} aria-expanded={openRow === rowKey(a)}>{t("compare.button")}</button>
                     </td>
                   </tr>
