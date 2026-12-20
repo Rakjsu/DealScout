@@ -1,15 +1,15 @@
 # DealScout — Recomendações
 
 Refeita em 19/12/2026, depois dos itens 28 (comparar preços) e 29 (avisos e bandeja). Cada item aberto foi conferido no código atual e as novas ideias foram verificadas por um segundo revisor.
-Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita. Os números são fixos; use-os para pedir ("faz a 46 e a 47"). O que já foi feito saiu da lista (resumo no fim).
+Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita. Os números são fixos; use-os para pedir ("faz a 46 e a 47"). O que já foi feito saiu da lista (resumo no fim).
 
 ## ⭐ Minha recomendação: fazer nesta ordem
 
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
 | 1º | **29** | Testar os avisos e a bandeja no app | Já está pronto; só falta você confirmar. |
-| 🟡 | **46** | Iniciar com o Windows, escondido na bandeja | Feito; falta testar no app. |
-| 🟡 | **44** | Guardar a lista de desejos e o último scan no disco | Feito; falta testar no app. |
+| ✅ | **46** | Iniciar com o Windows, escondido na bandeja | Feito e confirmado no app. |
+| ✅ | **44** | Guardar a lista de desejos e o último scan no disco | Feito e confirmado no app. |
 | 4º | **47** | Mostrar na tela as ofertas que a checagem achou | Se a notificação passar batido, a oferta não se perde. Os dados já estão gravados; falta a tela. |
 | 5º | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Mostra na hora quais promoções valem a pena, usando o que já está no cache. Pequenos. |
 | 6º | **48** | Aba "Melhores ofertas agora" | Junta lista de desejos e DLCs em promoção numa tela só, ordenada por desconto. |
@@ -24,7 +24,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita. Os números
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 44 | 🟡 | Guarda no disco a lista de desejos (com o resultado do "Comparar todos") e o último scan de DLCs. Ao abrir o app ou voltar à aba, mostra na hora o que já tinha e atualiza em segundo plano. | Hoje a lista de desejos some ao trocar de aba e precisa de novo clique; o scan some ao fechar o app e a aba de DLCs volta vazia. |
+| 44 | ✅ | Guarda no disco a lista de desejos (com o resultado do "Comparar todos") e o último scan de DLCs. Ao abrir o app ou voltar à aba, mostra na hora o que já tinha e atualiza em segundo plano. | Hoje a lista de desejos some ao trocar de aba e precisa de novo clique; o scan some ao fechar o app e a aba de DLCs volta vazia. |
 | 45 | ⬜ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
 | 18 | ⬜ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
 | 54 | ⬜ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
@@ -36,7 +36,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita. Os números
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 29 | 🟡 | Checagem a cada 6 h, avisos de promoção e de menor preço da história, bandeja. Falta o seu teste. | — |
-| 46 | 🟡 | Caixa "Iniciar com o Windows" em Configurações; o app abre escondido na bandeja. | Os avisos funcionam sem você lembrar de abrir o app. |
+| 46 | ✅ | Caixa "Iniciar com o Windows" em Configurações; o app abre escondido na bandeja. | Os avisos funcionam sem você lembrar de abrir o app. |
 | 47 | ⬜ | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
 | 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). | Vai direto para a oferta. |
 | 56 | ⬜ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
@@ -104,7 +104,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita. Os números
 
 ---
 
-## 🟡 Feito em 19/12/2026, falta testar no app (itens 44 e 46)
+## ✅ Feito em 19/12/2026 (itens 44 e 46) — confirmado no app
 - **46:** Configurações → Avisos de preço ganhou "Iniciar junto com o computador (escondido na bandeja)", desligado por padrão. Ligado, o app abre no login só com o ícone da bandeja; a janela aparece pelo ícone ou abrindo o app de novo. A opção é lida do próprio Windows, então mostra o estado real. No modo de desenvolvimento ela registra o executável de teste: para valer de verdade, ligue de novo depois de instalar (item 24).
 - **44:** a lista de desejos e o último scan de DLCs ficam guardados. Ao abrir o app a lista de desejos aparece na hora (com "Lista de DD/MM HH:MM") e é atualizada em segundo plano; a aba de DLCs mostra o último scan com a data, sem precisar escanear de novo. Trocar de aba não perde mais a lista nem o "Comparar todos" (que vale só até fechar o app). Trocar o SteamID ou a região em Configurações apaga as cópias da conta anterior.
 - A revisão (2 revisores + verificadores) achou 1 problema real, corrigido: listas guardadas continuariam aparecendo depois de trocar de conta ou de região.
