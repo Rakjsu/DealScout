@@ -14,7 +14,7 @@ const sale80 = item(3, "Sale 80", { price: price(5000, 1000, 80) });
 const free = item(4, "Free pack", { isFree: true });
 const noPrice = item(5, "Bundle only");
 const music = item(6, "Soundtrack", { kind: "music", price: price(500, 500, 0) });
-const all: Filters = { showMusic: true, showNoPrice: true, minDiscount: 0, maxPrice: 0, showApps: true, showCovered: true };
+const all: Filters = { showMusic: true, showNoPrice: true, minDiscount: 0, maxPrice: 0, showApps: true, showCovered: true, hideComingSoon: false };
 
 describe("passes", () => {
   it("hides music and no-price items by default, keeps free ones", () => {
@@ -203,5 +203,22 @@ describe("buildDlcView outside Steam", () => {
   it("shows nothing when no DLC is cheaper outside, and is unchanged without the map", () => {
     expect(buildDlcView(list, all, "name", new Set(), "en", new Map()).shown).toBe(0);
     expect(buildDlcView(list, all, "name", new Set(), "en").shown).toBe(4);
+  });
+});
+
+describe("coming soon items", () => {
+  const soon = item(7, "Soon", { comingSoon: true, release: { date: 1797778800, precision: "day" } });
+  const preorder = item(8, "Preorder", { comingSoon: true, price: price(4800, 4800, 0), release: { date: 1797778800, precision: "day", preorder: true } });
+  it("show by default despite having no price, and can be hidden", () => {
+    expect(passes(soon, DEFAULT_FILTERS)).toBe(true);
+    expect(passes(preorder, DEFAULT_FILTERS)).toBe(true);
+    const hide = { ...DEFAULT_FILTERS, hideComingSoon: true };
+    expect([soon, preorder, paid].map((d) => passes(d, hide))).toEqual([false, false, true]);
+  });
+  it("do not count in a game's totals", () => {
+    const v = buildDlcView([m(1, "G", paid), m(1, "G", soon), m(1, "G", preorder)], DEFAULT_FILTERS, "name", new Set(), "en");
+    expect(v.groups[0].items.map((d) => d.appid).sort()).toEqual([1, 7, 8]);
+    expect(v.groups[0].total).toBe(1000);
+    expect(v.groups[0].cheapest).toBe(1000);
   });
 });

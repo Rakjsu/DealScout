@@ -21,9 +21,11 @@ export type PassValue = {
 export function passValue(pass: AppDetails, included: AppDetails[]): PassValue | null {
   const p = pass.price;
   if (!p || pass.isFree) return null;
-  const priced = included.filter((d) => d.appid !== pass.appid && !d.isFree && d.price && d.price.currency === p.currency);
+  // Unreleased items are not bought separately yet: they stay out of both sums.
+  const owned = included.filter((d) => d.appid !== pass.appid && !d.comingSoon);
+  const priced = owned.filter((d) => !d.isFree && d.price && d.price.currency === p.currency);
   if (priced.length < 2) return null;
-  const unpriced = included.filter((d) => d.appid !== pass.appid && !d.isFree && !priced.includes(d)).length;
+  const unpriced = owned.filter((d) => !d.isFree && !priced.includes(d)).length;
   const separate = priced.reduce((s, d) => s + (d.price?.final ?? 0), 0);
   return { count: priced.length, separate, passPrice: p.final, saving: separate - p.final, currency: p.currency, unpriced };
 }

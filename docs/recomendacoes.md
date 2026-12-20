@@ -24,7 +24,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **55, 60, 57** | Comparar todos em blocos; Tentar de novo e idade do preço; aviso de teste | Feito e confirmado no app. |
 | ✅ | **31, 41** | Histórico de preço com gráfico; Comparar todos nas DLCs | Confirmado no app; o gráfico só aparece com 2+ dias de preço guardado. |
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
-| Depois | resto | Funcionalidades maiores (30, 36, 35…) | Rendem mais com a base acima pronta. |
+| 🟡 | **36** | DLCs "em breve" com data e aviso de lançamento | Feito; falta testar no app. |
+| Depois | resto | Funcionalidades maiores (35, 33, 34…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -78,8 +79,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 38 | ⬜ | Conferir à mão algumas das 170 DLCs extras que vêm do índice de busca da Steam e não da página do jogo. | Confirma que são DLCs de verdade e não itens antigos. |
 | 34 | ⬜ | DLCs de jogos que saíram da loja, via Steamworks. | Cobre jogos removidos da Steam. |
 | 35 | ⬜ | Jogos do Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | DLCs de jogos que você usa emprestado. |
-| 36 | ⬜ | Mostrar "em breve" (precisa buscar a data de lançamento). | Você sabe de DLCs que vão sair. |
-| 30 | ⬜ | Adicionar item à mão na lista de desejos. | Acompanha algo fora da lista da Steam. |
+| 36 | 🟡 | Mostrar "em breve" (precisa buscar a data de lançamento). | Você sabe de DLCs que vão sair. |
+| 30 | ❌ | ~~Adicionar item à mão na lista de desejos.~~ | Descartado pelo dono em 21/12/2026: desnecessário. |
 | 33 | ⬜ | Listas de desejos do GOG e da Epic. | Uma lista só para todas as lojas. |
 
 ## E. Instalador
@@ -112,6 +113,12 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta testar (item 36)
+- **36 — "em breve":** a consulta de detalhes da Steam (GetItems) passou a pedir também a data de lançamento (`include_release`; conferido ao vivo em itens públicos: data em segundos com precisão dia/mês/trimestre/ano, ou só texto como "Em breve"/"A ser anunciada"; não há campo de pré-venda — pré-venda = ainda não lançado e já com preço). DLCs e itens da lista de desejos não lançados mostram o selo "Em breve" com a data ("Lança em 12/03/2027", "1º tri de 2027" ou o texto da Steam); pré-venda mostra o preço e "Pré-venda · Lança em …". Antes eles ficavam escondidos como "sem preço". Não entram em totais, "Quanto custa completar", pacotes, passes nem "Comparar todos". Novo filtro "Esconder 'em breve'" (mostrados por padrão). Itens não lançados são reconferidos todo dia (os demais seguem com 30 dias); a primeira verificação depois da atualização reconsulta uma vez os itens antigos sem preço.
+- **Aviso de lançamento:** a checagem automática guarda se cada item está "em breve" (tabela `release_state`) e avisa "Lançou: {nome}" quando ele sai (também em Ofertas encontradas, selo "Lançou"). Primeira vez só anota; silenciado não avisa.
+- **30** descartado pelo dono (desnecessário).
+- Revisão (2 revisores + verificadores): 6 ajustes — itens sem bloco de lançamento não são reconsultados toda vez, pré-venda fora da conta de pacotes e passes, "Comparar todos" não gasta cota com o que não lançou, data sempre em UTC, texto repetido some, testes organizados.
 
 ## ✅ Feito em 21/12/2026 (itens 32 e 12) — confirmado no app
 - **32 — aviso de pacote mais barato:** a checagem automática pega os pacotes oficiais da Steam achados na última verificação das DLCs (não procura pacotes novos; só atualiza o preço deles, cache de 1 dia, lotes de 50) e compara completar o jogo pelo pacote (regra "complete o conjunto": só o que falta, com o desconto do pacote; pacote "só inteiro" custa o preço cheio) com comprar as mesmas DLCs separadas. Avisa ("Pacote mais barato", com link do pacote em Ofertas encontradas) quando a economia cruza o limite de "mais barato fora da Steam" ou sobe 10 pontos; na primeira vez só anota, para não chover aviso depois da atualização. Usa o mesmo percentual da configuração (Desligado desliga os dois). Jogo silenciado não avisa; comparação incompleta (item sem preço, pacote com outros jogos que você não tem) não avisa; verificação das DLCs com mais de 14 dias não é usada.

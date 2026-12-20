@@ -52,3 +52,17 @@ describe("alertNotification", () => {
     expect(alertNotification([], t, "en")).toBeNull();
   });
 });
+
+describe("released alerts", () => {
+  const r = (currency: string, price: number): Alert => ({ ...a("Pack", "released"), discount: 0, price, currency });
+  it("names the item and its price", () => {
+    const n = alertNotification([r("USD", 1999)], t, "en")!;
+    expect(n.title).toBe("Released: Pack");
+    expect(n.body).toBe("$19.99");
+    expect(alertNotification([r("", 0)], (k, p) => translate("pt-BR", k, p), "pt-BR")!.body).toBe("já está disponível");
+  });
+  it("lists several without a discount", () => {
+    const n = alertNotification([r("USD", 1999), a("Other")], t, "en")!;
+    expect(n.body).toContain("Pack: out now ($19.99)");
+  });
+});

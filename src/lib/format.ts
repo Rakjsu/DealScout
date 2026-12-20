@@ -15,3 +15,29 @@ export function formatPrice(cents: number, currency: string, locale: string): st
 export function formatDay(day: number, locale: string): string {
   return new Date(day * 86_400_000).toLocaleDateString(locale, { dateStyle: "short", timeZone: "UTC" });
 }
+
+type Tr = (k: import("../i18n/en").TranslationKey, p?: Record<string, string | number>) => string;
+type Release = { date?: number | null; precision?: string | null; text?: string | null } | null | undefined;
+
+/**
+ * Release text of an unreleased item: "Releases 12/03/2027" for an exact day, month, quarter or
+ * year as far as Steam knows it, else Steam's own message ("Coming soon"). Empty when unknown.
+ * Every precision uses UTC so the shown date does not slip across a boundary with the time zone.
+ */
+export function releaseText(r: Release, locale: string, t: Tr): string {
+  const date = r?.date;
+  if (date && r?.precision !== "text") {
+    const d = new Date(date * 1000);
+    switch (r?.precision) {
+      case "year":
+        return t("release.on", { date: String(d.getUTCFullYear()) });
+      case "quarter":
+        return t("release.on", { date: t("release.quarter", { q: Math.floor(d.getUTCMonth() / 3) + 1, year: d.getUTCFullYear() }) });
+      case "month":
+        return t("release.on", { date: d.toLocaleDateString(locale, { month: "long", year: "numeric", timeZone: "UTC" }) });
+      default:
+        return t("release.on", { date: d.toLocaleDateString(locale, { dateStyle: "short", timeZone: "UTC" }) });
+    }
+  }
+  return r?.text?.trim() ?? "";
+}

@@ -3,7 +3,9 @@ import type { TranslationKey } from "../i18n/en";
 import type { Alert, CheckSummary, WatchInfo } from "./alerts";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
-export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
+export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean; comingSoon?: boolean; release?: ReleaseInfo | null };
+/** precision: how exact `date` is (Unix seconds); text: Steam's own message when there is no date; preorder: coming soon but already for sale. */
+export type ReleaseInfo = { date?: number | null; precision?: "day" | "month" | "quarter" | "year" | "text" | null; text?: string | null; preorder?: boolean };
 /** A game or item whose background alerts are silenced (muting a base game covers its DLCs). */
 export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";

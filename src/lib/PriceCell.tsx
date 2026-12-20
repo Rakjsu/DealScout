@@ -1,5 +1,5 @@
 import type { AppDetails } from "./api";
-import { formatPrice } from "./format";
+import { formatPrice, releaseText } from "./format";
 import { useI18n } from "../i18n";
 
 export function priceText(d: AppDetails, t: ReturnType<typeof useI18n>["t"], lang: string): string {
@@ -10,6 +10,16 @@ export function priceText(d: AppDetails, t: ReturnType<typeof useI18n>["t"], lan
 
 export function PriceCells({ d }: { d: AppDetails }) {
   const { t, lang } = useI18n();
+  if (d.comingSoon && !d.price) {
+    const soon = t("release.soon");
+    const when = releaseText(d.release, lang, t);
+    return (
+      <>
+        <td className="num price"><span className="badge">{soon}</span>{when && when !== soon && <div className="help">{when}</div>}</td>
+        <td className="num" />
+      </>
+    );
+  }
   return (
     <>
       <td className="num price">{priceText(d, t, lang)}</td>

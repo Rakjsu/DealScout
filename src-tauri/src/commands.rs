@@ -683,6 +683,8 @@ mod tests {
             header_image: None,
             parent: None,
             region_locked: false,
+            coming_soon: false,
+            release: None,
         };
         let w = WishlistResult {
             items: vec![

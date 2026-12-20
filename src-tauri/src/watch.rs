@@ -64,6 +64,8 @@ pub enum AlertKind {
     Cheaper,
     /// A Steam bundle completes a game for less than buying its missing items one by one.
     Bundle,
+    /// A "coming soon" item was released (`price` 0 and an empty `currency` when it has no price yet).
+    Released,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -138,6 +140,84 @@ pub fn judge(
         return (Some(AlertKind::Sale), next);
     }
     (None, next)
+}
+
+/// "Coming soon" → released: alerts when an item seen unreleased is now out. The first sighting is
+/// only a baseline (None), and an item first seen already released never alerts. Returns the alert
+/// and the state to store (None = nothing to remember).
+pub fn judge_release(prev: Option<bool>, coming_soon: bool) -> (bool, Option<bool>) {
+    match prev {
+        Some(true) if !coming_soon => (true, Some(false)),
+        Some(_) => (false, Some(coming_soon)),
+        None if coming_soon => (false, Some(true)),
+        None => (false, None),
+    }
+}
+
+/// The alert for a released item, none when muted.
+pub fn release_alert(d: &AppDetails, silent: bool) -> Option<Alert> {
+    if silent {
+        return None;
+    }
+    let (price, currency, discount) = d.price.as_ref().map_or((0, String::new(), 0), |p| {
+        (p.final_, p.currency.clone(), p.discount_percent)
+    });
+    Some(Alert {
+        appid: d.appid,
+        name: d.name.clone(),
+        kind: AlertKind::Released,
+        discount,
+        price,
+        currency,
+        steam_price: None,
+        url: None,
+        bundle_name: None,
+    })
+}
+
+/// Judges the release state of every checked item; returns the alerts and the states to store.
+pub fn release_step(
+    items: &[&AppDetails],
+    prev: &HashMap<u32, bool>,
+    muted: &HashSet<u32>,
+) -> (Vec<Alert>, Vec<(u32, bool)>) {
+    let mut alerts = Vec::new();
+    let mut states = Vec::new();
+    for d in items {
+        let (alert, next) = judge_release(prev.get(&d.appid).copied(), d.coming_soon);
+        if alert {
+            alerts.extend(release_alert(d, is_muted(muted, d)));
+        }
+        if let Some(n) = next {
+            states.push((d.appid, n));
+        }
+    }
+    (alerts, states)
+}
+
+fn load_release_state(db: &Db) -> AppResult<HashMap<u32, bool>> {
+    let conn = db.conn.lock().unwrap();
+    let mut st = conn.prepare("SELECT appid, coming_soon FROM release_state")?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)? != 0)))?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    Ok(rows)
+}
+
+fn store_release_state(db: &Db, states: &[(u32, bool)]) -> AppResult<()> {
+    let mut conn = db.conn.lock().unwrap();
+    let tx = conn.transaction()?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO release_state(appid, coming_soon) VALUES(?1,?2)
+             ON CONFLICT(appid) DO UPDATE SET coming_soon=excluded.coming_soon",
+        )?;
+        for (id, c) in states {
+            st.execute(params![id, *c as i64])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Re-alert while still cheaper when the gap grew by at least this many percentage points.
@@ -624,6 +704,7 @@ fn kind_str(k: AlertKind) -> &'static str {
         AlertKind::Low => "low",
         AlertKind::Cheaper => "cheaper",
         AlertKind::Bundle => "bundle",
+        AlertKind::Released => "released",
     }
 }
 
@@ -689,6 +770,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
             "low" => AlertKind::Low,
             "cheaper" => AlertKind::Cheaper,
             "bundle" => AlertKind::Bundle,
+            "released" => AlertKind::Released,
             _ => AlertKind::Sale,
         };
         out.push(LoggedAlert {
@@ -907,6 +989,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         .collect();
     crate::sources::steam::record_history(db, fresh.iter().copied());
     let prev = load_prev(db)?;
+    let release_prev = load_release_state(db)?;
     // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
     // alerts and stay out of the GG.deals lookups.
     let muted: HashSet<u32> = muted_list(db)?.into_iter().map(|m| m.appid).collect();
@@ -962,6 +1045,10 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         }
     }
     let priced: HashMap<u32, &AppDetails> = fresh.iter().map(|d| (d.appid, *d)).collect();
+    // Release alerts judge every item, priced or not (an unreleased item usually has no price).
+    let (released, release_states) = release_step(&fresh, &release_prev, &muted);
+    s.alerts.extend(released);
+    store_release_state(db, &release_states)?;
     let mut states = Vec::new();
     for d in fresh {
         let Some(p) = &d.price else { continue };
@@ -1000,7 +1087,8 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         AlertKind::Low => 0,
         AlertKind::Cheaper => 1,
         AlertKind::Bundle => 2,
-        AlertKind::Sale => 3,
+        AlertKind::Released => 3,
+        AlertKind::Sale => 4,
     };
     s.alerts.sort_by(|a, b| {
         rank(a.kind)
@@ -1083,6 +1171,8 @@ mod tests {
             header_image: None,
             parent,
             region_locked: false,
+            coming_soon: false,
+            release: None,
         }
     }
 
@@ -1737,6 +1827,67 @@ mod tests {
         let json = serde_json::to_value(&alert_log(&db).unwrap()[0]).unwrap();
         assert_eq!(json["kind"], "bundle");
         assert_eq!(json["bundleName"], "Big Pack");
+    }
+
+    fn soon(appid: u32, coming: bool) -> AppDetails {
+        let mut d = details(appid, None);
+        d.coming_soon = coming;
+        d
+    }
+
+    #[test]
+    fn release_first_sighting_is_a_baseline_never_an_alert() {
+        assert_eq!(judge_release(None, true), (false, Some(true)));
+        // Seen only once released: nothing to remember, nothing to say.
+        assert_eq!(judge_release(None, false), (false, None));
+    }
+
+    #[test]
+    fn release_alerts_only_on_the_coming_soon_to_released_transition() {
+        assert_eq!(judge_release(Some(true), false), (true, Some(false)));
+        assert_eq!(judge_release(Some(true), true), (false, Some(true)));
+        assert_eq!(judge_release(Some(false), false), (false, Some(false)));
+        // Pushed back to unreleased, then released again: alerts again.
+        assert_eq!(judge_release(Some(false), true), (false, Some(true)));
+    }
+
+    #[test]
+    fn release_step_alerts_with_the_price_and_respects_mutes() {
+        let mut out = soon(1, false);
+        out.name = "Out Now".into();
+        out.price = Some(price(0, 2990));
+        let muted_item = soon(2, false);
+        let items = [&out, &muted_item, &soon(3, true), &soon(4, false)];
+        let prev: HashMap<u32, bool> = [(1, true), (2, true), (3, false)].into();
+        let muted: HashSet<u32> = [2].into();
+        let (alerts, states) = release_step(&items, &prev, &muted);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, AlertKind::Released);
+        assert_eq!((alerts[0].appid, alerts[0].price), (1, 2990));
+        assert_eq!(alerts[0].currency, "BRL");
+        // The muted item's state is still updated; item 4 was never unreleased.
+        assert_eq!(states, vec![(1, false), (2, false), (3, true)]);
+    }
+
+    #[test]
+    fn release_without_a_price_yet_has_an_empty_currency() {
+        let a = release_alert(&soon(7, false), false).unwrap();
+        assert_eq!((a.price, a.currency.as_str()), (0, ""));
+        assert!(release_alert(&soon(7, false), true).is_none());
+    }
+
+    #[test]
+    fn release_state_and_alert_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        store_release_state(&db, &[(1, true), (2, false)]).unwrap();
+        store_release_state(&db, &[(1, false)]).unwrap();
+        let s = load_release_state(&db).unwrap();
+        assert_eq!((s[&1], s[&2]), (false, false));
+        let a = release_alert(&soon(9, false), false).unwrap();
+        log_alerts(&db, 100, std::slice::from_ref(&a)).unwrap();
+        let log = alert_log(&db).unwrap();
+        assert_eq!(log[0].alert, a);
+        assert_eq!(log[0].alert.kind, AlertKind::Released);
     }
 
     #[test]

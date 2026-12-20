@@ -1,0 +1,8 @@
+{"response":{"store_items":[
+{"item_type":0,"id":1001,"success":1,"visible":true,"name":"Fake Dlc Coming Soon","appid":1001,"type":4,"related_items":{"parent_appid":100},"release":{"steam_release_date":1797778800,"is_coming_soon":true,"coming_soon_display":"date_full"},"is_coming_soon":true},
+{"item_type":0,"id":1002,"success":1,"visible":true,"name":"Fake Dlc Quarter","appid":1002,"type":4,"related_items":{"parent_appid":100},"release":{"steam_release_date":1806476400,"is_coming_soon":true,"coming_soon_display":"date_quarter"},"is_coming_soon":true},
+{"item_type":0,"id":1003,"success":1,"visible":true,"name":"Fake Dlc Text","appid":1003,"type":4,"related_items":{"parent_appid":100},"release":{"is_coming_soon":true,"custom_release_date_message":"Coming soon","coming_soon_display":"text_comingsoon"},"is_coming_soon":true},
+{"item_type":0,"id":1004,"success":1,"visible":true,"name":"Fake Dlc Preorder","appid":1004,"type":4,"related_items":{"parent_appid":100},"release":{"steam_release_date":1801756800,"is_coming_soon":true,"coming_soon_display":"date_full"},"is_coming_soon":true,"best_purchase_option":{"packageid":1,"final_price_in_cents":"4800"}},
+{"item_type":0,"id":1005,"success":1,"visible":true,"name":"Fake Dlc Released","appid":1005,"type":4,"related_items":{"parent_appid":100},"release":{"steam_release_date":1303186800}},
+{"item_type":0,"id":1006,"success":1,"visible":true,"name":"Fake Dlc No Release","appid":1006,"type":4}
+]}}

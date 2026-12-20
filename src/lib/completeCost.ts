@@ -18,7 +18,7 @@ export type CompleteCost = {
   cheaperElsewhere: number;
   /** Same as bestTotal but also allowing key resellers; null when they would not lower it. */
   keyshopTotal: number | null;
-  /** Free or not sold on Steam: left out of the totals. */
+  /** Free, not sold on Steam or not released yet: left out of the totals. */
   noPrice: number;
   /** Priced items in another currency than the first one: left out of the totals. */
   skipped: number;
@@ -45,7 +45,7 @@ export function completeCost(items: AppDetails[], results: Map<number, CompareRe
   };
   let keyTotal = 0;
   for (const d of items) {
-    if (!d.price || d.isFree) { out.noPrice++; continue; }
+    if (!d.price || d.isFree || d.comingSoon) { out.noPrice++; continue; }
     out.currency ??= d.price.currency;
     if (d.price.currency !== out.currency) { out.skipped++; continue; }
     const steam = d.price.final;

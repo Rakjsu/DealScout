@@ -42,6 +42,30 @@ pub struct AppDetails {
     /// Not sold in the user's store region; name and type came from the US store, no price shown.
     #[serde(default)]
     pub region_locked: bool,
+    /// Not released yet ("coming soon"). Old cache entries lack it and read as released.
+    #[serde(default)]
+    pub coming_soon: bool,
+    /// Release data from GetItems; None for entries cached before it was fetched.
+    #[serde(default)]
+    pub release: Option<ReleaseInfo>,
+}
+
+/// When an item is (or was) released, as GetItems `release` reports it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    /// Unix seconds (`steam_release_date`); None when Steam gives only a text ("Coming soon").
+    #[serde(default)]
+    pub date: Option<i64>,
+    /// How exact the date is: "day", "month", "quarter", "year" or "text" (Steam's own message).
+    #[serde(default)]
+    pub precision: Option<String>,
+    /// Steam's message for an unreleased item without a date ("To be announced", "Coming soon").
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Coming soon but already sold (has a price): a pre-order.
+    #[serde(default)]
+    pub preorder: bool,
 }
 
 /// Stores today's price of every item that has one (free and unpriced items are skipped) for the
@@ -147,6 +171,8 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
                     .and_then(|n| u32::try_from(n).ok())
             }),
         region_locked: false,
+        coming_soon: false,
+        release: None,
     }))
 }
 
@@ -161,6 +187,25 @@ const DAY_SECS: i64 = 24 * 3600;
 const WEEK_SECS: i64 = 7 * DAY_SECS;
 /// Name, type, base game and a game's DLC list rarely change: kept a month (prices are separate).
 const META_TTL: i64 = 30 * DAY_SECS;
+/// An unreleased item is looked at again daily: its release must be noticed (see watch).
+const COMING_SOON_TTL: i64 = DAY_SECS;
+
+/// True for an item cached before release data was fetched (`release` None) that has no price:
+/// it may be an unreleased item, so its metadata is fetched again.
+pub fn needs_release_refresh(d: &AppDetails, cached_price_value: Option<&str>) -> bool {
+    d.release.is_none()
+        && !d.is_free
+        && cached_price_value.is_none_or(|p| cached_price(p).is_none())
+}
+
+/// How long the cached metadata of an item stays valid.
+pub fn meta_ttl(d: &AppDetails) -> i64 {
+    if d.coming_soon {
+        COMING_SOON_TTL
+    } else {
+        META_TTL
+    }
+}
 /// Cache value for an item with no price (free, bundle-only or not sold alone).
 const NO_PRICE: &str = "none";
 /// Max app ids per GetDLCForAppsSolr call (500 tested).
@@ -404,6 +449,47 @@ pub struct StoreItem {
     pub kind: String,
     pub is_free: bool,
     pub parent: Option<u32>,
+    pub coming_soon: bool,
+    pub release: Option<ReleaseInfo>,
+}
+
+/// GetItems `release`: `steam_release_date` (unix seconds, also on released items),
+/// `is_coming_soon`, `coming_soon_display` (date_full / date_month / date_quarter / date_year /
+/// text_comingsoon / text_tba) and, for the text ones, `custom_release_date_message`.
+/// `preorder` is filled in later from the price (see `merge_items`).
+pub fn parse_release(i: &Value) -> (bool, Option<ReleaseInfo>) {
+    let r = &i["release"];
+    let coming = r["is_coming_soon"]
+        .as_bool()
+        .or_else(|| i["is_coming_soon"].as_bool())
+        .unwrap_or(false);
+    if !r.is_object() {
+        // Fetched but Steam sent no block: an empty marker keeps `needs_release_refresh` false.
+        return (coming, Some(ReleaseInfo::default()));
+    }
+    let date = num(&r["steam_release_date"]).filter(|d| *d > 0);
+    let text = r["custom_release_date_message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    let precision = match r["coming_soon_display"].as_str() {
+        Some("date_full") => Some("day"),
+        Some("date_month") => Some("month"),
+        Some("date_quarter") => Some("quarter"),
+        Some("date_year") => Some("year"),
+        Some(t) if t.starts_with("text") => Some("text"),
+        // Released items carry only the date.
+        _ if date.is_some() => Some("day"),
+        _ => None,
+    };
+    let info = ReleaseInfo {
+        date,
+        precision: precision.map(str::to_string),
+        text,
+        preorder: false,
+    };
+    (coming, Some(info))
 }
 
 fn item_kind(code: u64) -> &'static str {
@@ -429,6 +515,7 @@ pub fn parse_store_items(json: &str) -> AppResult<Vec<StoreItem>> {
         .filter(|i| i["success"].as_u64() == Some(1))
         .filter_map(|i| {
             let appid = u32::try_from(i["appid"].as_u64()?).ok()?;
+            let (coming_soon, release) = parse_release(i);
             Some(StoreItem {
                 appid,
                 name: i["name"].as_str().unwrap_or_default().to_string(),
@@ -437,6 +524,8 @@ pub fn parse_store_items(json: &str) -> AppResult<Vec<StoreItem>> {
                 parent: i["related_items"]["parent_appid"]
                     .as_u64()
                     .and_then(|n| u32::try_from(n).ok()),
+                coming_soon,
+                release,
             })
         })
         .collect())
@@ -463,6 +552,12 @@ pub fn merge_items(items: Vec<StoreItem>, prices: &HashMap<u32, Price>) -> Vec<A
         .into_iter()
         .map(|i| AppDetails {
             price: prices.get(&i.appid).cloned(),
+            release: i.release.map(|mut r| {
+                // Coming soon and already for sale: a pre-order.
+                r.preorder = i.coming_soon && prices.contains_key(&i.appid);
+                r
+            }),
+            coming_soon: i.coming_soon,
             appid: i.appid,
             name: i.name,
             kind: i.kind,
@@ -726,6 +821,8 @@ impl Steam {
                     header_image: None,
                     parent: None,
                     region_locked: false,
+                    coming_soon: false,
+                    release: None,
                 });
                 d.dlc = merged(d.dlc);
                 d.price = None;
@@ -916,8 +1013,25 @@ impl Steam {
                     settled += 1;
                     continue;
                 }
-                Some((c, age)) if age <= META_TTL => serde_json::from_str::<AppDetails>(&c).ok(),
-                _ => None,
+                Some((c, age)) => serde_json::from_str::<AppDetails>(&c)
+                    .ok()
+                    .filter(|d| age <= meta_ttl(d)),
+                None => None,
+            };
+            // Entries cached before release data existed: the ones with no price are the likely
+            // unreleased items, so they are fetched again once (free and priced ones stay).
+            let meta = match meta {
+                Some(d)
+                    if needs_release_refresh(
+                        &d,
+                        db.cache_get_aged(&price_key(id))?
+                            .as_ref()
+                            .map(|(p, _)| p.as_str()),
+                    ) =>
+                {
+                    None
+                }
+                m => m,
             };
             match meta {
                 // Free items have no price to refresh.
@@ -1230,7 +1344,7 @@ impl Steam {
         let input = serde_json::json!({
             "ids": ids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
             "context": { "language": lang, "country_code": cc.to_uppercase() },
-            "data_request": { "include_basic_info": true },
+            "data_request": { "include_basic_info": true, "include_release": true },
         });
         self.store_limit.wait().await;
         let items = parse_store_items(
@@ -1360,6 +1474,8 @@ mod tests {
             header_image: None,
             parent,
             region_locked: false,
+            coming_soon: false,
+            release: None,
         };
         let details: HashMap<u32, AppDetails> = [
             (3, mk(3, "dlc", Some(100))),
@@ -1380,6 +1496,86 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn release_info_is_parsed_for_coming_soon_text_and_released_items() {
+        let items = parse_store_items(&fx("steam_items_release.json")).unwrap();
+        let by: HashMap<u32, &StoreItem> = items.iter().map(|i| (i.appid, i)).collect();
+        let day = by[&1001];
+        assert!(day.coming_soon);
+        let r = day.release.as_ref().unwrap();
+        assert_eq!(
+            (r.date, r.precision.as_deref()),
+            (Some(1797778800), Some("day"))
+        );
+        assert_eq!(
+            by[&1002].release.as_ref().unwrap().precision.as_deref(),
+            Some("quarter")
+        );
+        let text = by[&1003].release.as_ref().unwrap();
+        assert_eq!((text.date, text.precision.as_deref()), (None, Some("text")));
+        assert_eq!(text.text.as_deref(), Some("Coming soon"));
+        let released = by[&1005];
+        assert!(!released.coming_soon);
+        assert_eq!(released.release.as_ref().unwrap().date, Some(1303186800));
+        assert!(!by[&1006].coming_soon);
+        // Fetched without a release block: marked as fetched, so it is not refetched forever.
+        assert_eq!(by[&1006].release, Some(ReleaseInfo::default()));
+        let d = merge_items(vec![by[&1006].clone()], &HashMap::new()).remove(0);
+        assert!(!needs_release_refresh(&d, Some(NO_PRICE)));
+    }
+
+    #[test]
+    fn a_coming_soon_item_with_a_price_is_a_preorder() {
+        let items = parse_store_items(&fx("steam_items_release.json")).unwrap();
+        let price = Price {
+            currency: "BRL".into(),
+            initial: 4800,
+            final_: 4800,
+            discount_percent: 0,
+        };
+        let prices: HashMap<u32, Price> = [(1004, price.clone()), (1005, price)].into();
+        let out: HashMap<u32, AppDetails> = merge_items(items, &prices)
+            .into_iter()
+            .map(|d| (d.appid, d))
+            .collect();
+        assert!(out[&1004].coming_soon && out[&1004].release.as_ref().unwrap().preorder);
+        assert!(out[&1001].coming_soon && !out[&1001].release.as_ref().unwrap().preorder);
+        // Released and priced: not a pre-order.
+        assert!(!out[&1005].coming_soon && !out[&1005].release.as_ref().unwrap().preorder);
+    }
+
+    #[test]
+    fn coming_soon_metadata_is_cached_a_day_and_old_entries_still_parse() {
+        let mut d: AppDetails = serde_json::from_str(
+            r#"{"appid":1,"name":"x","kind":"dlc","isFree":false,"dlc":[],"price":null,"headerImage":null}"#,
+        )
+        .unwrap();
+        assert!(!d.coming_soon && d.release.is_none());
+        assert_eq!(meta_ttl(&d), META_TTL);
+        d.coming_soon = true;
+        assert_eq!(meta_ttl(&d), DAY_SECS);
+    }
+
+    #[test]
+    fn old_unpriced_entries_are_refreshed_once_for_release_data() {
+        let mut d: AppDetails = serde_json::from_str(
+            r#"{"appid":1,"name":"x","kind":"dlc","isFree":false,"dlc":[],"price":null,"headerImage":null}"#,
+        )
+        .unwrap();
+        // No price anywhere: may be unreleased.
+        assert!(needs_release_refresh(&d, None));
+        assert!(needs_release_refresh(&d, Some(NO_PRICE)));
+        // Priced: released, left alone. Free: nothing to learn.
+        let p = r#"{"currency":"BRL","initial":1,"final":1,"discountPercent":0}"#;
+        assert!(!needs_release_refresh(&d, Some(p)));
+        d.is_free = true;
+        assert!(!needs_release_refresh(&d, None));
+        // Already fetched with release data.
+        d.is_free = false;
+        d.release = Some(ReleaseInfo::default());
+        assert!(!needs_release_refresh(&d, None));
     }
 
     #[test]
@@ -1592,6 +1788,8 @@ mod tests {
         // An item whose price is cached as "none" (bundle-only).
         let mut none = d.clone();
         none.appid = 622;
+        // Fetched after release data existed (otherwise an unpriced entry is fetched again).
+        none.release = Some(ReleaseInfo::default());
         db.cache_put(
             "item:622:br:brazilian",
             &serde_json::to_string(&none).unwrap(),

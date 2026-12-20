@@ -17,6 +17,14 @@ describe("bundleValue", () => {
     const v = bundleValue(b(), [m(1, 11, 4000), m(1, 12, 6000), m(1, 13, 500)]);
     expect(v).toMatchObject({ count: 2, separate: 10000, estimate: 8000, saving: 2000, incomplete: false });
   });
+  it("leaves unreleased DLCs out of the sum and the incomplete flag", () => {
+    const soon = (appid: number, final: number | null) => {
+      const x = m(1, appid, final);
+      return { ...x, dlc: { ...x.dlc, comingSoon: true } };
+    };
+    const v = bundleValue(b({ missing: [11, 12, 13, 14] }), [m(1, 11, 4000), m(1, 12, 6000), soon(13, 4800), soon(14, null)]);
+    expect(v).toMatchObject({ count: 2, separate: 10000, estimate: 8000, saving: 2000, unpriced: 0, incomplete: false });
+  });
   it("uses the whole bundle price when it is sold only as a set", () => {
     const v = bundleValue(b({ mustPurchaseAsSet: true, finalPrice: 12000 }), [m(1, 11, 4000), m(1, 12, 6000)]);
     expect(v).toMatchObject({ estimate: 12000, saving: -2000 });

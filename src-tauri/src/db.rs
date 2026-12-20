@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS alert_log (
 CREATE TABLE IF NOT EXISTS bundle_state (
   bundleid INTEGER NOT NULL, game_appid INTEGER NOT NULL, saving_pct INTEGER NOT NULL,
   PRIMARY KEY(bundleid, game_appid));
+-- Whether an item was coming soon at the last check, to alert when it releases (see watch::judge_release).
+CREATE TABLE IF NOT EXISTS release_state (appid INTEGER PRIMARY KEY, coming_soon INTEGER NOT NULL);
 -- One Steam price per item per day (the day's latest), for the price chart.
 CREATE TABLE IF NOT EXISTS price_history (
   appid INTEGER NOT NULL, day INTEGER NOT NULL, currency TEXT NOT NULL,

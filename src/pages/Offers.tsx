@@ -61,9 +61,9 @@ export default function Offers() {
                   <tr>
                     <td>{formatWhen(a.at, lang)}</td>
                     <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
-                    <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : t("offers.kindSale")}</td>
-                    <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : a.kind === "bundle" ? t("offers.bundleSaving", { n: a.discount }) : <span className="disc">{`-${a.discount}%`}</span>}</td>
-                    <td className="num price">{formatPrice(a.price, a.currency, lang)}</td>
+                    <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : t("offers.kindSale")}</td>
+                    <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : a.kind === "bundle" ? t("offers.bundleSaving", { n: a.discount }) : a.kind === "released" ? "" : <span className="disc">{`-${a.discount}%`}</span>}</td>
+                    <td className="num price">{a.currency ? formatPrice(a.price, a.currency, lang) : ""}</td>
                     <td className="actions">
                       <button onClick={() => openUrl(a.kind === "bundle" && a.url ? a.url : "https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
                       {a.url && a.kind !== "bundle" && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}

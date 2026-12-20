@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type AppDetails } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
+import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, savePref, sortItems, type SortKey } from "../lib/dlcView";
 import { DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
@@ -138,7 +139,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                         <PriceCells d={d} />
                         {compared && <>
                           <td className="num">{money(bestOfficial(c))}</td>

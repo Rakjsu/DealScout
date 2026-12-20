@@ -31,6 +31,10 @@ describe("passValue", () => {
     expect(passValue(item(1, 8000), [item(2, 4000), item(3, 5000), item(4, null), item(5, 100, "USD")])?.unpriced).toBe(2);
     expect(passValue(item(1, 8000), [item(2, 4000), item(3, 5000), item(4, 0, "BRL", { isFree: true })])?.unpriced).toBe(0);
   });
+  it("leaves unreleased items out of both sums", () => {
+    const v = passValue(item(1, 8000), [item(2, 4000), item(3, 5000), item(4, 4800, "BRL", { comingSoon: true }), item(5, null, "BRL", { comingSoon: true })]);
+    expect(v).toEqual({ count: 2, separate: 9000, passPrice: 8000, saving: 1000, currency: "BRL", unpriced: 0 });
+  });
   it("needs a priced pass", () => {
     expect(passValue(item(1, null), [item(2, 4000), item(3, 5000)])).toBeNull();
   });

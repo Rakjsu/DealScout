@@ -24,7 +24,9 @@ export type BundleValue = {
  */
 export function bundleValue(b: GameBundle, items: MissingDlc[]): BundleValue | null {
   const byId = new Map(items.filter((m) => m.gameAppid === b.gameAppid).map((m) => [m.dlc.appid, m.dlc]));
-  const dlcs = [...new Set(b.missing)].flatMap((id) => byId.get(id) ?? []);
+  const dlcs = [...new Set(b.missing)].flatMap((id) => byId.get(id) ?? [])
+    // Unreleased items are not part of what completing the game costs now (same as completeCost).
+    .filter((d) => !d.comingSoon);
   const paid = dlcs.filter((d) => !d.isFree);
   const first = paid.find((d) => d.price)?.price;
   if (!first) return null;

@@ -68,3 +68,11 @@ describe("completeCost", () => {
     expect(r).toMatchObject({ bestTotal: 1300, keyshopTotal: 750 });
   });
 });
+
+describe("completeCost and unreleased items", () => {
+  it("leaves unreleased items (even pre-orders) out of the totals", () => {
+    const soon = { ...dlc(2, 4800), comingSoon: true };
+    const r = completeCost([dlc(1, 1000), soon, { ...dlc(3, null), comingSoon: true }], new Map());
+    expect([r.counted, r.steamTotal, r.noPrice]).toEqual([1, 1000, 2]);
+  });
+});

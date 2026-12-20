@@ -3,9 +3,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
+import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { formatPrice, formatWhen } from "../lib/format";
 import {
-  buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
+  buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
 import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
@@ -119,7 +120,7 @@ export default function MissingDlcs() {
     [base, filters, sort, hidden, lang, onlyOutside, hasResults, view],
   );
   // Every DLC to compare, once each (the same DLC can belong to two games), capped for one run.
-  const viewIds = useMemo(() => [...new Set(runView.groups.flatMap((g) => g.items.map((d) => d.appid)))], [runView]);
+  const viewIds = useMemo(() => [...new Set(runView.groups.flatMap((g) => g.items.filter((d) => !(isComingSoon(d) && !d.price)).map((d) => d.appid)))], [runView]);
   const runIds = viewIds.slice(0, MAX_COMPARE_ALL);
   const [compared, setCompared] = useState(false);
   const [allDone, setAllDone] = useState(false);
@@ -194,6 +195,7 @@ export default function MissingDlcs() {
             {hasResults && <label className="check"><input type="checkbox" checked={onlyOutside} onChange={(e) => setOnlyOutside(e.target.checked)} />{t("compare.onlyOutside")}</label>}
             <label className="check"><input type="checkbox" checked={filters.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
             <label className="check"><input type="checkbox" checked={filters.showNoPrice} onChange={(e) => set({ showNoPrice: e.target.checked })} />{t("filter.showNoPrice")}</label>
+            <label className="check"><input type="checkbox" checked={filters.hideComingSoon} onChange={(e) => set({ hideComingSoon: e.target.checked })} />{t("filter.hideComingSoon")}</label>
             <label className="check"><input type="checkbox" checked={filters.showApps} onChange={(e) => set({ showApps: e.target.checked })} />{t("filter.showApps")}</label>
             <label className="check"><input type="checkbox" checked={filters.showCovered} onChange={(e) => set({ showCovered: e.target.checked })} />{t("filter.showCovered")}</label>
             <CompareAllButton cmp={cmp} onClick={compareAll} disabled={runIds.length === 0} />
@@ -290,6 +292,7 @@ export default function MissingDlcs() {
                           {d.name}
                           <LowBadge mark={lowMark(d, lows.get(d.appid))} />
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
+                          <ReleaseBadge d={d} />
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
                           )}

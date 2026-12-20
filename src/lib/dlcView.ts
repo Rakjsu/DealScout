@@ -18,9 +18,11 @@ export type Filters = {
   showApps: boolean;
   /** Show season passes/upgrades already covered by DLCs you own. */
   showCovered: boolean;
+  /** Hide items not released yet ("coming soon"); shown by default. */
+  hideComingSoon: boolean;
 };
 export const DEFAULT_FILTERS: Filters = {
-  showMusic: false, showNoPrice: false, minDiscount: 0, maxPrice: 0, showApps: false, showCovered: false,
+  showMusic: false, showNoPrice: false, minDiscount: 0, maxPrice: 0, showApps: false, showCovered: false, hideComingSoon: false,
 };
 
 /** A game, demo or other app listed among a game's DLCs: not a DLC you can add to the game. */
@@ -38,8 +40,12 @@ export function discountOf(d: AppDetails): number {
 export function savingsOf(d: AppDetails): number {
   return d.price ? Math.max(0, d.price.initial - d.price.final) : 0;
 }
+export function isComingSoon(d: AppDetails): boolean {
+  return d.comingSoon === true;
+}
+/** Not for sale and not simply unreleased: those have their own "coming soon" badge. */
 export function isNoPrice(d: AppDetails): boolean {
-  return !d.isFree && !d.price;
+  return !d.isFree && !d.price && !isComingSoon(d);
 }
 
 /** True when the item passes the filters. */
@@ -47,6 +53,7 @@ export function passes(d: AppDetails, f: Filters): boolean {
   if (!f.showMusic && d.kind === "music") return false;
   if (!f.showApps && isExtraApp(d)) return false;
   if (!f.showNoPrice && isNoPrice(d)) return false;
+  if (f.hideComingSoon && isComingSoon(d)) return false;
   if (f.minDiscount > 0 && discountOf(d) < f.minDiscount) return false;
   if (f.maxPrice > 0 && !d.isFree && (!d.price || d.price.final > f.maxPrice)) return false;
   return true;
@@ -175,7 +182,8 @@ export function buildDlcView(
       passValues.set(d.appid, v);
       for (const id of inc) includedIn.set(id, [...(includedIn.get(id) ?? []), d.name]);
     }
-    const counted = items.filter((d) => !g.covered.has(d.appid));
+    // An unreleased item (even a pre-order) is not part of what it costs to complete the game now.
+    const counted = items.filter((d) => !g.covered.has(d.appid) && !isComingSoon(d));
     const priced = counted.filter((d) => d.price && !d.isFree);
     return {
       appid,

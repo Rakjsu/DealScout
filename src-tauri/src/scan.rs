@@ -739,6 +739,8 @@ mod tests {
                 header_image: None,
                 parent: None,
                 region_locked: false,
+                coming_soon: false,
+                release: None,
             },
             covered_by: vec![],
             includes: vec![],
@@ -884,6 +886,8 @@ mod tests {
             header_image: None,
             parent: None,
             region_locked: false,
+            coming_soon: false,
+            release: None,
         }
     }
 
