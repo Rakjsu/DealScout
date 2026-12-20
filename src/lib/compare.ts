@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppDetails } from "./api";
+import type { ErrorInfo } from "./errors";
 
 /** Amounts are in cents of `currency`. */
 export type Money = { amount: number; currency: string };
@@ -21,7 +22,7 @@ export type Comparison = {
 export type CompareResult = {
   items: Record<string, Comparison>;
   hasGgdealsKey: boolean; hasItadKey: boolean;
-  ggdealsError: string | null; itadError: string | null;
+  ggdealsError: ErrorInfo | null; itadError: ErrorInfo | null;
 };
 
 /** `fresh`: ignore the caches of GG.deals and IsThereAnyDeal for these ids. */

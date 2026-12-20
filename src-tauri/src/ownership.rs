@@ -1,4 +1,4 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, Code, Source};
 use std::io::Read;
 use tokio::io::AsyncWriteExt;
 
@@ -49,13 +49,14 @@ pub fn parse_child_stdout(stdout: &[u8]) -> AppResult<Vec<u32>> {
         .lines()
         .rev()
         .find_map(|l| l.trim().strip_prefix(MARKER))
-        .ok_or_else(|| AppError::Other("ownership check returned no result".into()))?;
+        .ok_or_else(|| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), "no result"))?;
     serde_json::from_str(payload.trim())
-        .map_err(|_| AppError::Other("ownership check returned an invalid result".into()))
+        .map_err(|_| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), "invalid result"))
 }
 
 pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
-    let exe = std::env::current_exe().map_err(|e| AppError::Other(e.to_string()))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| AppError::coded(Code::Internal, None, e.to_string()))?;
     let payload = serde_json::to_string(ids)?;
     let mut child = tokio::process::Command::new(exe)
         .arg(FLAG)
@@ -65,11 +66,14 @@ pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| AppError::Other(e.to_string()))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AppError::Other("child stdin unavailable".into()))?;
+        .map_err(|e| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), e.to_string()))?;
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        AppError::coded(
+            Code::OwnershipFailed,
+            Some(Source::Steam),
+            "child stdin unavailable",
+        )
+    })?;
     let run = async {
         // A broken pipe here means the child already exited; its exit status decides.
         let _ = stdin.write_all(payload.as_bytes()).await;
@@ -78,12 +82,16 @@ pub async fn owned_subset(ids: &[u32]) -> AppResult<Vec<u32>> {
     };
     let out = tokio::time::timeout(OWNCHECK_TIMEOUT, run)
         .await
-        .map_err(|_| AppError::Other("Steam ownership check timed out".into()))?
-        .map_err(|e| AppError::Other(e.to_string()))?;
+        .map_err(|_| AppError::coded(Code::OwnershipTimeout, Some(Source::Steam), "timed out"))?
+        .map_err(|e| AppError::coded(Code::OwnershipFailed, Some(Source::Steam), e.to_string()))?;
     match out.status.code() {
         Some(0) => parse_child_stdout(&out.stdout),
         Some(EXIT_NO_STEAM) => Err(AppError::SteamNotRunning),
-        c => Err(AppError::Other(format!("ownership check failed ({c:?})"))),
+        c => Err(AppError::coded(
+            Code::OwnershipFailed,
+            Some(Source::Steam),
+            format!("exit {c:?}"),
+        )),
     }
 }
 

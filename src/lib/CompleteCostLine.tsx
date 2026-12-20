@@ -4,6 +4,7 @@ import { comparedItems, completeCost, MAX_COMPARE_IDS } from "./completeCost";
 import type { CompareResult } from "./compare";
 import { formatPrice } from "./format";
 import { useI18n } from "../i18n";
+import { sourceErrorText } from "./errors";
 
 /** Under a game's header: what it costs to complete the DLCs shown, from one comparison call. */
 export function CompleteCostLine({ items, results, loading, error, onRefresh }: {
@@ -12,14 +13,14 @@ export function CompleteCostLine({ items, results, loading, error, onRefresh }: 
   const { t, lang } = useI18n();
   const compared = comparedItems(items);
   if (loading) return <p className="help">{t("cost.loading")}</p>;
-  if (error) return <p className="error">{error} <button className="link" onClick={onRefresh}>{t("action.retry")}</button></p>;
+  if (error) return <p className="error" role="alert">{error} <button className="link" onClick={onRefresh}>{t("action.retry")}</button></p>;
   const r = completeCost(compared, results);
   const money = (n: number) => formatPrice(n, r.currency ?? "", lang);
   const answers = compared.map((d) => results.get(d.appid)).filter((x): x is CompareResult => !!x);
   const anyKey = answers.some((a) => a.hasGgdealsKey || a.hasItadKey);
   // Some source gave an answer this time (a key with its call failing says nothing).
   const sourceOk = answers.some((a) => (a.hasGgdealsKey && !a.ggdealsError) || (a.hasItadKey && !a.itadError));
-  const sourceError = answers.map((a) => a.ggdealsError ?? a.itadError).find((e) => e) ?? "";
+  const sourceErrorInfo = answers.map((a) => a.ggdealsError ? sourceErrorText(a.ggdealsError, "ggdeals", t) : a.itadError ? sourceErrorText(a.itadError, "itad", t) : "").find((e) => e) ?? "";
   const usedGg = compared.some((d) => results.get(d.appid)?.items[String(d.appid)]?.gg);
   if (r.counted === 0) {
     return <p className="help">{t("cost.noPrice", { n: r.noPrice })}</p>;
@@ -36,7 +37,7 @@ export function CompleteCostLine({ items, results, loading, error, onRefresh }: 
             )}
           </>
         ) : anyKey ? (
-          <> · {t("cost.sourceError", { message: sourceError || "?" })}</>
+          <> · {t("cost.sourceError", { message: sourceErrorInfo || "?" })}</>
         ) : (
           <> · {t("cost.needsKey")}</>
         )}

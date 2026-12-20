@@ -1,6 +1,6 @@
 use crate::{
     db::Db,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, Code, Source, http_status_error},
     ratelimit::RateLimiter,
 };
 use serde::{Deserialize, Serialize};
@@ -124,9 +124,13 @@ pub fn parse_wishlist(json: &str) -> AppResult<Vec<u32>> {
 
 pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>> {
     let v: Value = serde_json::from_str(json)?;
-    let entry = v
-        .get(appid.to_string())
-        .ok_or_else(|| AppError::Parse(format!("no entry for {appid}")))?;
+    let entry = v.get(appid.to_string()).ok_or_else(|| {
+        AppError::coded(
+            Code::BadResponse,
+            Some(Source::Steam),
+            format!("no entry for {appid}"),
+        )
+    })?;
     if !entry
         .get("success")
         .and_then(Value::as_bool)
@@ -136,7 +140,7 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
     }
     let d = entry
         .get("data")
-        .ok_or_else(|| AppError::Parse("no data".into()))?;
+        .ok_or_else(|| AppError::coded(Code::BadResponse, Some(Source::Steam), "no data"))?;
     // A malformed price is treated as "no price" (and logged), never as a free item.
     let price = d.get("price_overview").and_then(|p| {
         let parsed = parse_price(p);
@@ -241,10 +245,11 @@ pub struct DlcPage {
 pub fn next_page_start(start: usize, page: &DlcPage) -> AppResult<Option<usize>> {
     if page.rows == 0 {
         if start < page.total {
-            return Err(AppError::Other(format!(
-                "dlc page: empty answer at {start} of {}",
-                page.total
-            )));
+            return Err(AppError::coded(
+                Code::SteamBlocked,
+                Some(Source::Steam),
+                format!("dlc page: empty answer at {start} of {}", page.total),
+            ));
         }
         return Ok(None);
     }
@@ -256,7 +261,11 @@ pub fn next_page_start(start: usize, page: &DlcPage) -> AppResult<Option<usize>>
 pub fn parse_dlc_page(json: &str) -> AppResult<DlcPage> {
     let v: Value = serde_json::from_str(json)?;
     if v["success"].as_i64() == Some(0) || v["success"] == false {
-        return Err(AppError::Other("dlc page: success=0".into()));
+        return Err(AppError::coded(
+            Code::SteamBlocked,
+            Some(Source::Steam),
+            "dlc page: success=0",
+        ));
     }
     let html = v["results_html"].as_str().unwrap_or("");
     const KEY: &str = "data-ds-appid=\"";
@@ -534,9 +543,13 @@ pub fn parse_store_items(json: &str) -> AppResult<Vec<StoreItem>> {
 /// Multi-appid `appdetails?filters=price_overview`: apps without a price come back as `"data": []`.
 pub fn parse_prices(json: &str) -> AppResult<HashMap<u32, Price>> {
     let v: Value = serde_json::from_str(json)?;
-    let obj = v
-        .as_object()
-        .ok_or_else(|| AppError::Parse("prices: not an object".into()))?;
+    let obj = v.as_object().ok_or_else(|| {
+        AppError::coded(
+            Code::BadResponse,
+            Some(Source::Steam),
+            "prices: not an object",
+        )
+    })?;
     Ok(obj
         .iter()
         .filter_map(|(k, e)| {
@@ -697,12 +710,10 @@ impl Steam {
             .get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
             .query(&[("key", key), ("steamid", steamid)])
             .send()
-            .await?;
+            .await
+            .map_err(|e| AppError::from(e).with_source(Source::Steam))?;
         match r.status().as_u16() {
-            401 | 403 => Err(AppError::Http(
-                "Steam refused the key (HTTP 403): check it in Settings".into(),
-            )),
-            s if !(200..300).contains(&s) => Err(AppError::Http(format!("Steam HTTP {s}"))),
+            s if !(200..300).contains(&s) => Err(http_status_error(s, Source::Steam)),
             _ => Ok(()),
         }
     }
@@ -953,7 +964,11 @@ impl Steam {
                 ("reset", "false".to_string()),
                 ("cc", cc.to_string()),
             ];
-            let mut res = Err(AppError::Other("no attempt".into()));
+            let mut res = Err(AppError::coded(
+                Code::Internal,
+                Some(Source::Steam),
+                "no attempt",
+            ));
             for attempt in 0..2 {
                 if attempt > 0 {
                     tokio::time::sleep(RETRY_DELAY).await;
@@ -1384,20 +1399,28 @@ impl Steam {
             .header("Accept-Language", "en")
             .query(query)
             .send()
-            .await?
-            .error_for_status()?;
-        Ok(r.text().await?)
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| AppError::from_reqwest(e, false).with_source(Source::Steam))?;
+        r.text()
+            .await
+            .map_err(|e| AppError::from_reqwest(e, false).with_source(Source::Steam))
     }
 
     async fn get_query(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
+        // Only the Web API calls carry a key; on the store pages a 403 is not a bad key.
+        let keyed = query.iter().any(|(k, _)| *k == "key");
         let r = self
             .http
             .get(url)
             .query(query)
             .send()
-            .await?
-            .error_for_status()?;
-        Ok(r.text().await?)
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| AppError::from_reqwest(e, keyed).with_source(Source::Steam))?;
+        r.text()
+            .await
+            .map_err(|e| AppError::from_reqwest(e, keyed).with_source(Source::Steam))
     }
 }
 

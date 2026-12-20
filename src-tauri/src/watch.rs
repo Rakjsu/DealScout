@@ -4,7 +4,7 @@
 //! is built by the UI (i18n); this module only emits `price-alerts`.
 use crate::{
     db::Db,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, Code, ErrorInfo, Source},
     scan::{GameBundle, ScanResult, ScanState},
     secrets,
     sources::{
@@ -100,11 +100,14 @@ pub struct CheckSummary {
     pub failed: u32,
     pub alerts: Vec<Alert>,
     /// Set when the check could not run or a source failed (the rest is still reported).
-    pub error: Option<String>,
+    pub error: Option<ErrorInfo>,
     /// Why there was nothing to check: "noAccount" (no SteamID saved) or "nothingToWatch" (empty
     /// wishlist and no scan yet). None when items were checked.
     #[serde(default)]
     pub empty: Option<String>,
+    /// How many failures besides `error` (the first one) the check hit; `error` keeps one object.
+    #[serde(default)]
+    pub more_errors: u32,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -930,7 +933,7 @@ async fn check(app: &AppHandle, fresh: bool) -> CheckSummary {
         ..Default::default()
     };
     if let Err(e) = check_into(app, &db, &mut s, fresh).await {
-        s.error = Some(e.to_string());
+        s.error = Some(e.info());
     }
     s
 }
@@ -964,13 +967,13 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                 wishlist.extend(w.iter().copied());
                 ids.extend(w)
             }
-            Err(e) => errors.push(format!("wishlist: {e}")),
+            Err(e) => errors.push(e.with_source(Source::Steam).info()),
         }
     }
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        s.error = errors.into_iter().next();
+        set_errors(s, errors);
         if s.error.is_none() {
             s.empty = Some(empty_reason(has_account).into());
         }
@@ -1040,7 +1043,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                 .await
             {
                 Ok(m) => lows.extend(m),
-                Err(e) => errors.push(e.to_string()),
+                Err(e) => errors.push(e.with_source(Source::GgDeals).info()),
             }
         }
     }
@@ -1076,10 +1079,17 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     store_prev(db, &states)?;
     match bundle_step(&steam, db, &cc, &priced, &muted, threshold).await {
         Ok(a) => s.alerts.extend(a),
-        Err(e) => errors.push(format!("bundles: {e}")),
+        Err(e) => errors.push(e.with_source(Source::Steam).info()),
     }
     if s.failed > 0 {
-        errors.push(format!("steam: {} items not checked", s.failed));
+        errors.push(
+            AppError::coded(
+                Code::Network,
+                Some(Source::Steam),
+                format!("{} items not checked", s.failed),
+            )
+            .info(),
+        );
     }
     // Lowest-ever first, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
@@ -1096,10 +1106,14 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .then(b.discount.cmp(&a.discount))
             .then(a.appid.cmp(&b.appid))
     });
-    if !errors.is_empty() {
-        s.error = Some(errors.join("; "));
-    }
+    set_errors(s, errors);
     Ok(())
+}
+
+/// Keeps the first failure as `error` and counts the others, so a second failing source is not hidden.
+fn set_errors(s: &mut CheckSummary, errors: Vec<ErrorInfo>) {
+    s.more_errors = u32::try_from(errors.len().saturating_sub(1)).unwrap_or(u32::MAX);
+    s.error = errors.into_iter().next();
 }
 
 /// Runs one check unless one is already running; stores the summary, emits `price-alerts` (when
@@ -1891,6 +1905,18 @@ mod tests {
     }
 
     #[test]
+    fn set_errors_keeps_the_first_and_counts_the_rest() {
+        let mut s = CheckSummary::default();
+        set_errors(&mut s, vec![]);
+        assert!(s.error.is_none());
+        assert_eq!(s.more_errors, 0);
+        let one = AppError::Cancelled.info();
+        set_errors(&mut s, vec![one.clone(), one.clone(), one.clone()]);
+        assert_eq!(s.error, Some(one));
+        assert_eq!(s.more_errors, 2);
+    }
+
+    #[test]
     fn due_time() {
         assert_eq!(next_due(None, 6), 0);
         let ok = CheckSummary {
@@ -1901,14 +1927,14 @@ mod tests {
         assert_eq!(next_due(Some(&ok), 6), 1000 + 6 * 3600);
         let failed = CheckSummary {
             at: 1000,
-            error: Some("x".into()),
+            error: Some(AppError::Cancelled.info()),
             ..Default::default()
         };
         assert_eq!(next_due(Some(&failed), 6), 1000 + RETRY_AFTER_FAILURE);
         let partial = CheckSummary {
             at: 1000,
             checked: 50,
-            error: Some("wishlist".into()),
+            error: Some(AppError::Cancelled.info()),
             ..Default::default()
         };
         assert_eq!(next_due(Some(&partial), 6), 1000 + RETRY_AFTER_FAILURE);

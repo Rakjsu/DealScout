@@ -42,7 +42,7 @@ export function PriceHistoryChart({ appid, c }: { appid: number; c: Comparison |
   else if (c?.itad?.historyLow) sourceLows.push(formatPrice(c.itad.historyLow.amount, c.itad.historyLow.currency, lang));
 
   let body;
-  if (failed) body = <p className="error">{t("history.failed")}</p>;
+  if (failed) body = <p className="error" role="alert">{t("history.failed")}</p>;
   else if (!h) body = <p className="help">{t("history.loading")}</p>;
   else if (!g || !low || !now) {
     body = (

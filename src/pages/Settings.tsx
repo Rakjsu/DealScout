@@ -3,10 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
-import { checkResultText } from "../lib/alerts";
+import { checkResultText, summaryErrorText } from "../lib/alerts";
+import { LiveStatus } from "../lib/LiveStatus";
 import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/api";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
+import { sourceErrorText } from "../lib/errors";
 import { useMuted } from "../lib/useMuted";
 import { languages, useI18n, type LangCode } from "../i18n";
 
@@ -33,7 +35,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
     try {
       await (on ? autostartOn() : autostartOff());
       setAutostart(await autostartIsOn());
-    } catch (e) { setErr(t("error.generic", { message: String(e) })); }
+    } catch (e) { setErr(errorText(e, t)); }
   }
   useEffect(() => {
     autostartIsOn().then(setAutostart).catch(() => setAutostart(null));
@@ -144,7 +146,7 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
     { steam: "settings.steamKeyHelp", ggdeals: "settings.ggdealsKeyHelp", itad: "settings.itadKeyHelp" };
   function keyStatus(s: KeyService) {
     const c = checks[s];
-    if (c?.error) return <p className="error">{t("settings.keyTestFailed", { message: c.error })}</p>;
+    if (c?.error) return <p className="error" role="alert">{t("settings.keyTestFailed", { message: sourceErrorText(c.error, s, t) })}</p>;
     if (c) return <p className="help">{c.tested ? t("settings.keyWorks") : t("settings.keySaved")}</p>;
     if (has[s]) return (
       <p className="help">{t("settings.keyStored")} <button className="link" onClick={() => removeKey(s)}>{t("settings.removeKey")}</button></p>
@@ -224,12 +226,13 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
             {!watch.running && watch.nextDue > 0 && <> · {t("watch.next", { when: when(watch.nextDue) })}</>}
           </p>
           {watch.last?.empty && <p className="help">{checkResultText(watch.last, t)}</p>}
-          {watch.last?.error && <p className="error">{t("error.generic", { message: watch.last.error })}</p>}
+          {watch.last?.error && <p className="error" role="alert">{summaryErrorText(watch.last, t)}</p>}
           {watch.last && watch.last.failed > 0 && <p className="help">{t("watch.failed", { n: watch.last.failed })}</p>}
           <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>
-          {notifyPerm && <p className="help">{t(notifyStateKey(notifyPerm))}</p>}
+          <LiveStatus block className="help" text={notifyPerm ? t(notifyStateKey(notifyPerm)) : ""} />
           <button onClick={testNotification} disabled={testBusy}>{t("watch.test.button")}</button>
-          {testMsg && <p className={testMsg.error ? "error" : "ok"}>{t(testMsg.key)}</p>}
+          {testMsg?.error && <p className="error" role="alert">{t(testMsg.key)}</p>}
+          <LiveStatus block className="ok" text={testMsg && !testMsg.error ? t(testMsg.key) : ""} />
         </>
       )}
       </div>
@@ -244,9 +247,9 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
         </ul>
       )}
       </div>
-      {msg && <p className="ok">{msg}</p>}
-      {err && <p className="error">{err}</p>}
-      {muted.error && <p className="error">{muted.error}</p>}
+      <LiveStatus block className="ok" text={msg} />
+      {err && <p className="error" role="alert">{err}</p>}
+      {muted.error && <p className="error" role="alert">{muted.error}</p>}
     </section>
   );
 }

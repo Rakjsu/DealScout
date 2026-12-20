@@ -13,6 +13,7 @@ import { useMuted } from "../lib/useMuted";
 import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
+import { LiveStatus } from "../lib/LiveStatus";
 import { Fragment } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
@@ -99,15 +100,15 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     <section>
       <button className="primary" onClick={() => load()} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
       {" "}<button onClick={() => load(true)} disabled={loading} title={t("wishlist.refreshNow.help")}>{t("wishlist.refreshNow")}</button>
-      {loading && items && !progress && <span className="help"> {t("wishlist.refreshing")}</span>}
-      {loading && progress && progress.total > 0 && <span className="help"> {t("wishlist.progress", { done: progress.done, total: progress.total })}</span>}
-      {loading && !items && !progress && <span className="help"> {t("wishlist.loading")}</span>}
+      <LiveStatus className="help" phase={progress && progress.total > 0 ? "progress" : "loading"} text={
+        !loading ? "" : progress && progress.total > 0 ? t("wishlist.progress", { done: progress.done, total: progress.total })
+          : items ? t("wishlist.refreshing") : t("wishlist.loading")} />
       {!loading && !items && !err && <p className="help">{t("wishlist.firstHelp")}</p>}
       {!loading && items && savedAt > 0 && <span className="help"> {t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
-      {err && <p className="error">{err}</p>}
-      {muted.error && <p className="error">{muted.error}</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {!loading && failed > 0 && (
-        <p className="error">
+        <p className="error" role="alert">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
           <button className="link" onClick={() => load()}>{t("action.retry")}</button>
         </p>

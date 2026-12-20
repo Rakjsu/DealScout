@@ -42,8 +42,8 @@ export default function Offers() {
   return (
     <section>
       <p className="help">{t("offers.help")}</p>
-      {err && <p className="error">{err}</p>}
-      {muted.error && <p className="error">{muted.error}</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {log && log.length === 0 && <p>{t("offers.empty")}</p>}
       {log && log.length > 0 && (
         <>

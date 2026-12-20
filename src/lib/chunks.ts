@@ -1,4 +1,5 @@
 import type { CompareResult } from "./compare";
+import { isRateLimit, type ErrorInfo } from "./errors";
 
 /** Splits `items` into consecutive pieces of at most `size` (size < 1 is treated as 1). */
 export function chunk<T>(items: T[], size: number): T[][] {
@@ -7,9 +8,6 @@ export function chunk<T>(items: T[], size: number): T[][] {
   for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n));
   return out;
 }
-
-/** GG.deals' quota message (see ggdeals.rs: "rate limit reached"). */
-export const isRateLimit = (message: string | null | undefined): boolean => !!message && /rate limit/i.test(message);
 
 /** Ids still worth fetching: no answer yet, or the answer carried a source error. Deduped, in order. */
 export function pendingIds(ids: number[], results: Map<number, CompareResult>): number[] {
@@ -26,9 +24,11 @@ export function pendingIds(ids: number[], results: Map<number, CompareResult>): 
  * What to do after one chunk: a rejected call or a GG.deals rate limit stops the run (the
  * message says why); any other source error is kept for the retry and the run goes on.
  */
-export function afterChunk(result: CompareResult | null, rejected: string | null): { stop: boolean; message: string } {
+export function afterChunk(
+  result: CompareResult | null, rejected: string | null, rateLimitText: (e: ErrorInfo) => string,
+): { stop: boolean; message: string } {
   if (rejected) return { stop: true, message: rejected };
-  if (result && isRateLimit(result.ggdealsError)) return { stop: true, message: result.ggdealsError! };
+  if (result && isRateLimit(result.ggdealsError)) return { stop: true, message: rateLimitText(result.ggdealsError!) };
   return { stop: false, message: "" };
 }
 

@@ -1,5 +1,6 @@
 import { formatPrice } from "./format";
 import type { TranslationKey } from "../i18n/en";
+import { errorInfoText, type ErrorInfo } from "./errors";
 
 export type Alert = { appid: number; name: string; kind: "sale" | "low" | "cheaper" | "bundle" | "released"; discount: number; price: number; currency: string;
   /** Cheaper alerts: the Steam price it is compared with (cents of `currency`) and the GG.deals page. */
@@ -8,7 +9,9 @@ export type Alert = { appid: number; name: string; kind: "sale" | "low" | "cheap
   bundleName?: string | null;
 };
 export type CheckSummary = {
-  at: number; checked: number; failed: number; alerts: Alert[]; error: string | null;
+  at: number; checked: number; failed: number; alerts: Alert[]; error: ErrorInfo | null;
+  /** Failures besides `error` (a second source that also failed). */
+  moreErrors?: number;
   /** Why nothing was checked: no SteamID saved, or an empty wishlist and no scan yet. */
   empty?: "noAccount" | "nothingToWatch" | null;
 };
@@ -18,9 +21,16 @@ export type WatchInfo = {
 };
 type T = (k: TranslationKey, p?: Record<string, string | number>) => string;
 
+/** The check's error sentence, with "(+N more)" when other sources failed too. */
+export function summaryErrorText(s: CheckSummary, t: T): string {
+  if (!s.error) return "";
+  const base = errorInfoText(s.error, t);
+  return s.moreErrors ? `${base} ${t("watch.moreErrors", { n: s.moreErrors })}` : base;
+}
+
 /** One line saying how a check went (for "Check now", in Settings or the tray). */
 export function checkResultText(s: CheckSummary, t: T): string {
-  if (s.error) return t("error.generic", { message: s.error });
+  if (s.error) return summaryErrorText(s, t);
   if (s.empty) return t(s.empty === "noAccount" ? "watch.emptyNoAccount" : "watch.emptyNothing");
   return s.alerts.length ? t("watch.foundAlerts", { n: s.alerts.length }) : t("watch.noAlerts");
 }

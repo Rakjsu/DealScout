@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { comparePrices, type CompareResult } from "./compare";
 import { advance, afterChunk, chunk, pendingIds } from "./chunks";
 import { errorText } from "./api";
+import { sourceErrorText } from "./errors";
 import { useI18n } from "../i18n";
 
 /** Items per call of "compare all": small enough that columns fill in every ~12 s (600 ms per id). */
@@ -62,7 +63,7 @@ export function useCompare() {
         const { result, error } = await fetch(part, opts.refresh);
         p = advance(p.done, part.length, p.total);
         setProgress(p);
-        const next = afterChunk(result, error);
+        const next = afterChunk(result, error, (e) => sourceErrorText(e, "ggdeals", t));
         if (next.stop) { setStopMessage(next.message); break; }
       }
     } finally {

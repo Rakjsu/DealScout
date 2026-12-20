@@ -1,6 +1,6 @@
 use crate::{
     db::Db,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, Code, ErrorInfo, Source},
     scan, secrets,
     sources::{
         ggdeals::{GgDeals, GgPrices},
@@ -105,7 +105,7 @@ fn valid_key(s: &str) -> AppResult<&str> {
 pub struct KeyCheck {
     /// False when the key could not be tested (no SteamID yet, or no test for this service).
     tested: bool,
-    error: Option<String>,
+    error: Option<ErrorInfo>,
 }
 
 fn key_name(service: &str) -> AppResult<&'static str> {
@@ -131,15 +131,24 @@ pub async fn save_api_key(
     secrets::set(key_name(&service)?, key)?;
     let result = match service.as_str() {
         "steam" => match db.get_setting("steam_id")? {
-            Some(id) => Some(steam.test_key(key, &id).await),
+            Some(id) => Some(
+                steam
+                    .test_key(key, &id)
+                    .await
+                    .map_err(|e| e.with_source(Source::Steam)),
+            ),
             None => None,
         },
-        "ggdeals" => Some(gg.test_key(key, &region(&db)?).await),
+        "ggdeals" => Some(
+            gg.test_key(key, &region(&db)?)
+                .await
+                .map_err(|e| e.with_source(Source::GgDeals)),
+        ),
         _ => None,
     };
     Ok(KeyCheck {
         tested: result.is_some(),
-        error: result.and_then(|r| r.err()).map(|e| e.to_string()),
+        error: result.and_then(|r| r.err()).map(|e| e.info()),
     })
 }
 
@@ -167,8 +176,8 @@ pub struct CompareResult {
     items: HashMap<u32, Comparison>,
     has_ggdeals_key: bool,
     has_itad_key: bool,
-    ggdeals_error: Option<String>,
-    itad_error: Option<String>,
+    ggdeals_error: Option<ErrorInfo>,
+    itad_error: Option<ErrorInfo>,
 }
 
 /// Upper bound per call: a whole wishlist, not the whole DLC list (GG.deals quota).
@@ -197,7 +206,7 @@ pub async fn compare_prices(
             .prices(&db, k, &ids, &cc, fresh)
             .await
             .unwrap_or_else(|e| {
-                ggdeals_error = Some(e.to_string());
+                ggdeals_error = Some(e.with_source(Source::GgDeals).info());
                 HashMap::new()
             }),
         None => HashMap::new(),
@@ -207,7 +216,7 @@ pub async fn compare_prices(
             .prices(&db, k, &ids, &cc, fresh)
             .await
             .unwrap_or_else(|e| {
-                itad_error = Some(e.to_string());
+                itad_error = Some(e.with_source(Source::Itad).info());
                 HashMap::new()
             }),
         None => HashMap::new(),
@@ -609,7 +618,7 @@ pub fn set_tray_labels(
             return Err(AppError::InvalidInput);
         }
         item.set_text(text)
-            .map_err(|e| AppError::Other(e.to_string()))
+            .map_err(|e| AppError::coded(Code::Internal, None, e.to_string()))
     };
     set(&tray.open, &open)?;
     set(&tray.check, &check)?;

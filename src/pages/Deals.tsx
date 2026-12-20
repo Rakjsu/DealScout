@@ -6,6 +6,7 @@ import { PriceCells } from "../lib/PriceCell";
 import { loadPref, parseAmount, savePref } from "../lib/dlcView";
 import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
+import { summaryErrorText } from "../lib/alerts";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
@@ -48,7 +49,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
       const s = await api.checkNow(true);
       await load();
       // The check "succeeds" even when Steam failed: say so instead of looking refreshed.
-      if (s.error) setErr(t("error.generic", { message: s.error }));
+      if (s.error) setErr(summaryErrorText(s, t));
       else if (s.failed > 0) setErr(t("deals.refreshPartial", { n: s.failed }));
     }
     catch (e) { setErr(errorText(e, t)); }
@@ -67,8 +68,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
 
   if (deals && deals.length === 0 && hasLists) {
     return <section><p>{t("deals.noneOnSale")}</p><p>
-        <button onClick={refreshPrices} disabled={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
-      </p>{err && <p className="error">{err}</p>}{muted.error && <p className="error">{muted.error}</p>}</section>;
+        <button onClick={refreshPrices} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
+      </p>{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}</section>;
   }
   if (deals && deals.length === 0) {
     return (
@@ -78,7 +79,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
           <button className="link" onClick={() => onGoTo("wishlist")}>{t("tab.wishlist")}</button>{" · "}
           <button className="link" onClick={() => onGoTo("missingDlcs")}>{t("tab.missingDlcs")}</button>
         </p>
-        {err && <p className="error">{err}</p>}
+        {err && <p className="error" role="alert">{err}</p>}
       </section>
     );
   }
@@ -87,10 +88,10 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     <section>
       <p className="help">{t("deals.help")}</p>
       <p>
-        <button onClick={refreshPrices} disabled={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
+        <button onClick={refreshPrices} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
       </p>
-      {err && <p className="error">{err}</p>}
-      {muted.error && <p className="error">{muted.error}</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {deals && (
         <>
           <div className="controls">

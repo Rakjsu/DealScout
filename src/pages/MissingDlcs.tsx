@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
+import { LiveStatus } from "../lib/LiveStatus";
 import { api, errorText, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
@@ -171,13 +172,13 @@ export default function MissingDlcs() {
       <button className="primary" onClick={() => scan()} disabled={scanning}>{t("dlc.scan")}</button>
       {" "}<button onClick={() => scan(true)} disabled={scanning} title={t("dlc.scanFresh.help")}>{t("dlc.scanFresh")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
-      {scanning && progress && <p>{t(progress.phase === "dlcpage" ? "scan.progressDlcPage" : progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
+      <p><LiveStatus phase={progress?.phase ?? ""} text={scanning && progress ? t(progress.phase === "dlcpage" ? "scan.progressDlcPage" : progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total }) : ""} /></p>
       {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
-      {!scanning && cancelled && !err && <p className="help">{t("scan.cancelled")}</p>}
-      {err && <p className="error">{err}</p>}
-      {muted.error && <p className="error">{muted.error}</p>}
+      <LiveStatus block className="help" text={!scanning && cancelled && !err ? t("scan.cancelled") : ""} />
+      {err && <p className="error" role="alert">{err}</p>}
+      {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {!scanning && failed > 0 && (
-        <p className="error">
+        <p className="error" role="alert">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
           <button className="link" onClick={() => scan()}>{t("action.retry")}</button>
         </p>
@@ -218,7 +219,7 @@ export default function MissingDlcs() {
             )}
           </p>
           {view.shown === 0 && <p>{t("filter.noMatch")}</p>}
-          {allDone && !cmp.progress && <p className="help">{t("compare.allDone")}</p>}
+          <LiveStatus block className="help" text={allDone && !cmp.progress ? t("compare.allDone") : ""} />
           {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={runIds} />}
 

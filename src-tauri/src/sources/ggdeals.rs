@@ -3,7 +3,7 @@
 //! this data must credit GG.deals with a link. Docs: https://gg.deals/api/prices/
 use crate::{
     db::Db,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, Code, Source, http_status_error},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -110,11 +110,11 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<u32, Option<GgPrices>>> {
             .as_str()
             .or_else(|| v["message"].as_str())
             .unwrap_or("request refused");
-        return Err(AppError::Other(format!("GG.deals: {msg}")));
+        return Err(AppError::coded(Code::Refused, Some(Source::GgDeals), msg));
     }
     let data = v["data"]
         .as_object()
-        .ok_or_else(|| AppError::Parse("GG.deals: no data".into()))?;
+        .ok_or_else(|| AppError::coded(Code::BadResponse, Some(Source::GgDeals), "no data"))?;
     Ok(data
         .iter()
         .filter_map(|(k, e)| {
@@ -253,33 +253,48 @@ impl GgDeals {
                 .get("https://api.gg.deals/v1/prices/by-steam-app-id/")
                 .query(&[("ids", ids.as_str()), ("key", key), ("region", region)])
                 .send()
-                .await?;
+                .await
+                .map_err(|e| AppError::from(e).with_source(Source::GgDeals))?;
             let status = r.status();
-            let body = r.text().await?;
+            let body = r
+                .text()
+                .await
+                .map_err(|e| AppError::from(e).with_source(Source::GgDeals))?;
             match status.as_u16() {
                 429 => {
-                    return Err(AppError::Http(
-                        "GG.deals: rate limit reached, try later".into(),
+                    return Err(AppError::coded(
+                        Code::RateLimited,
+                        Some(Source::GgDeals),
+                        "",
                     ));
                 }
                 401 | 403 if serde_json::from_str::<Value>(&body).is_err() => {
-                    return Err(AppError::Http(format!(
-                        "GG.deals HTTP {}: check the API key in Settings",
-                        status.as_u16()
-                    )));
+                    return Err(AppError::coded(
+                        Code::Unauthorized,
+                        Some(Source::GgDeals),
+                        "",
+                    ));
                 }
                 _ => {}
             }
             // Error bodies carry a message (bad key, unknown region): parse_prices reports it.
             let found = parse_prices(&body).map_err(|e| {
-                if status.is_success() {
+                // A refusal carries the service's own reason; anything else is just the status.
+                let refused = matches!(
+                    e,
+                    AppError::Coded {
+                        code: Code::Refused,
+                        ..
+                    }
+                );
+                if status.is_success() || refused {
                     e
                 } else {
-                    AppError::Http(format!("GG.deals HTTP {}: {e}", status.as_u16()))
+                    http_status_error(status.as_u16(), Source::GgDeals)
                 }
             })?;
             if !status.is_success() {
-                return Err(AppError::Http(format!("GG.deals HTTP {}", status.as_u16())));
+                return Err(http_status_error(status.as_u16(), Source::GgDeals));
             }
             Ok(found)
         }

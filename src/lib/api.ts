@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n/en";
 import type { Alert, CheckSummary, WatchInfo } from "./alerts";
+import { errorInfoText, type ErrorInfo } from "./errors";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean; comingSoon?: boolean; release?: ReleaseInfo | null };
@@ -10,7 +11,7 @@ export type ReleaseInfo = { date?: number | null; precision?: "day" | "month" | 
 export type Muted = { appid: number; name: string };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
-export type KeyCheck = { tested: boolean; error: string | null };
+export type KeyCheck = { tested: boolean; error: ErrorInfo | null };
 export type ScanProgress = { phase: "games" | "dlcpage" | "dlcs" | "passes" | "bundles"; done: number; total: number };
 /** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). includes: missing DLCs of the game that the pass names. */
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[]; includes?: number[] };
@@ -23,7 +24,8 @@ export type GameBundle = { gameAppid: number; bundleid: number; name: string; mi
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number; bundles?: GameBundle[] };
 export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
-export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput" | "checkInProgress" | "cancelled"; message: string };
+/** What a rejected command carries: `kind` is the coarse family, `code` the stable reason the UI translates. */
+export type AppError = ErrorInfo & { kind: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -53,12 +55,7 @@ export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "c
 /** Maps a backend error to a translated message. Never includes secrets (the key is never sent back). */
 export function errorText(e: unknown, t: (k: TranslationKey, p?: Record<string, string | number>) => string): string {
   const err = e as Partial<AppError> | null;
-  if (err?.kind === "missingKey") return t("error.missingKey");
-  if (err?.kind === "steamNotRunning") return t("dlc.needSteam");
-  if (err?.kind === "scanInProgress") return t("error.scanInProgress");
-  if (err?.kind === "invalidSteamId") return t("error.invalidSteamId");
-  if (err?.kind === "invalidInput") return t("error.invalidInput");
-  if (err?.kind === "checkInProgress") return t("error.checkInProgress");
-  if (err?.kind === "cancelled") return t("scan.cancelled");
-  return t("error.generic", { message: err?.message ?? String(e) });
+  const code = err?.code ?? err?.kind;
+  if (typeof code === "string") return errorInfoText({ code, params: err?.params, message: err?.message }, t);
+  return t("error.unknown", { detail: typeof e === "string" ? e : "?" });
 }

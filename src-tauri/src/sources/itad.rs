@@ -3,7 +3,7 @@
 //! so this source stays off until the user has a key). Docs: https://docs.isthereanydeal.com/
 use crate::{
     db::Db,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, Code, Source, http_status_error},
     ratelimit::RateLimiter,
 };
 use serde::{Deserialize, Serialize};
@@ -66,9 +66,13 @@ fn money(v: &Value) -> Option<Money> {
 /// `POST /lookup/id/shop/61/v1` answer: `{"app/<id>": "<uuid>" | null}`.
 pub fn parse_lookup(json: &str) -> AppResult<HashMap<u32, Option<String>>> {
     let v: Value = serde_json::from_str(json)?;
-    let obj = v
-        .as_object()
-        .ok_or_else(|| AppError::Parse("ITAD lookup: not an object".into()))?;
+    let obj = v.as_object().ok_or_else(|| {
+        AppError::coded(
+            Code::BadResponse,
+            Some(Source::Itad),
+            "lookup: not an object",
+        )
+    })?;
     Ok(obj
         .iter()
         .filter_map(|(k, id)| {
@@ -81,9 +85,13 @@ pub fn parse_lookup(json: &str) -> AppResult<HashMap<u32, Option<String>>> {
 /// `POST /games/prices/v3` answer, keyed by ITAD game id.
 pub fn parse_prices(json: &str) -> AppResult<HashMap<String, ItadPrices>> {
     let v: Value = serde_json::from_str(json)?;
-    let games = v
-        .as_array()
-        .ok_or_else(|| AppError::Parse("ITAD prices: not an array".into()))?;
+    let games = v.as_array().ok_or_else(|| {
+        AppError::coded(
+            Code::BadResponse,
+            Some(Source::Itad),
+            "prices: not an array",
+        )
+    })?;
     Ok(games
         .iter()
         .filter_map(|g| {
@@ -164,19 +172,16 @@ impl Itad {
             .query(query)
             .json(body)
             .send()
-            .await?;
+            .await
+            .map_err(|e| AppError::from(e).with_source(Source::Itad))?;
         let status = r.status();
-        let text = r.text().await?;
+        let text = r
+            .text()
+            .await
+            .map_err(|e| AppError::from(e).with_source(Source::Itad))?;
         if !status.is_success() {
-            // Error bodies are {"status_code","reason_phrase"}; never echo the key back.
-            let reason: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            let msg = reason["reason_phrase"]
-                .as_str()
-                .unwrap_or("request refused");
-            return Err(AppError::Http(format!(
-                "IsThereAnyDeal HTTP {}: {msg}",
-                status.as_u16()
-            )));
+            // The body ({"status_code","reason_phrase"}) is not shown: the status says enough.
+            return Err(http_status_error(status.as_u16(), Source::Itad));
         }
         Ok(text)
     }

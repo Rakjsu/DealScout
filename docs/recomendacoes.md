@@ -25,6 +25,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **31, 41** | Histórico de preço com gráfico; Comparar todos nas DLCs | Confirmado no app; o gráfico só aparece com 2+ dias de preço guardado. |
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
+| 🟡 | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito; falta conferir no app. |
 | Depois | resto | Funcionalidades maiores (35, 33, 34…) | Rendem mais com a base acima pronta. |
 
 ---
@@ -37,8 +38,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 45 | ✅ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
 | 18 | ✅ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
 | 54 | ✅ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
-| 59 | ◐ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
-| 19 | ◐ | Traduzir os erros técnicos que ainda chegam em inglês (rede, resposta inesperada, conferência de posse, GG.deals). Os erros comuns já são traduzidos. | App todo no idioma escolhido. |
+| 59 | 🟡 | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
+| 19 | 🟡 | Traduzir os erros técnicos que ainda chegam em inglês (rede, resposta inesperada, conferência de posse, GG.deals). Os erros comuns já são traduzidos. | App todo no idioma escolhido. |
 
 ## B. Avisos e checagem de preços
 
@@ -113,6 +114,11 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta conferir (itens 19 e 59)
+- **19 — erros traduzidos:** os erros deixaram de chegar à tela como texto em inglês montado no Rust. Cada um tem um código (tempo esgotado, sem conexão, status HTTP, resposta ilegível, limite de uso, chave recusada, serviço recusou, resposta inesperada, Steam bloqueou, conferência de posse demorou/falhou, cofre de senhas, interno) e a fonte (Steam, GG.deals, IsThereAnyDeal); a tela traduz pelo idioma escolhido (`src/lib/errors.ts`) e o texto técnico fica só no log. Vale também para os erros dentro das respostas (GG.deals/ITAD no Comparar, teste de chave, resumo da checagem automática, que agora mostra o primeiro erro e "+N outra(s) falha(s)"). "Chave recusada" só quando a chave foi mesmo enviada. Resumos antigos salvos continuam abrindo. Desconhecido vira "Erro inesperado (detalhe: …)". Teste garante as mesmas chaves em pt-BR e en.
+- **59 — leitor de tela:** progresso (verificação das DLCs, Lista de desejos, Comparar todos) anunciado por uma região sempre presente (`LiveStatus`, classe `.sr-only`), no máximo a cada 5 s ou na troca de etapa/fim; erros com `role="alert"`; avisos de evento (cancelado, tudo comparado, chave salva/removida, permissão e teste de notificação) em regiões sempre montadas para serem lidos; botões ocupados com `aria-busy` mantendo o nome. Com o 27 (abas e foco), o 59 fica completo.
+- Revisão (2 revisores + verificadores): 9 ajustes — 401/403 sem chave não culpa a chave, várias falhas contadas, leitura de corpo vira erro de rede, erro antigo salvo mostra o detalhe, código morto removido; `aria-busy` tirado de onde calava o anúncio, avisos que surgiam junto com a região agora anunciados, cópia redundante removida, lógica do anúncio testada.
 
 ## ◐ Feito em 21/12/2026 (item 36) — rodando no app; falta um caso real de "em breve" para conferir o selo e o aviso
 - **36 — "em breve":** a consulta de detalhes da Steam (GetItems) passou a pedir também a data de lançamento (`include_release`; conferido ao vivo em itens públicos: data em segundos com precisão dia/mês/trimestre/ano, ou só texto como "Em breve"/"A ser anunciada"; não há campo de pré-venda — pré-venda = ainda não lançado e já com preço). DLCs e itens da lista de desejos não lançados mostram o selo "Em breve" com a data ("Lança em 12/03/2027", "1º tri de 2027" ou o texto da Steam); pré-venda mostra o preço e "Pré-venda · Lança em …". Antes eles ficavam escondidos como "sem preço". Não entram em totais, "Quanto custa completar", pacotes, passes nem "Comparar todos". Novo filtro "Esconder 'em breve'" (mostrados por padrão). Itens não lançados são reconferidos todo dia (os demais seguem com 30 dias); a primeira verificação depois da atualização reconsulta uma vez os itens antigos sem preço.

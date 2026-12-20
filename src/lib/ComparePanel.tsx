@@ -3,6 +3,7 @@ import { fetchedAtOf, type CompareResult, type Money } from "./compare";
 import { formatPrice, formatWhen } from "./format";
 import { PriceHistoryChart } from "./PriceHistoryChart";
 import { useI18n } from "../i18n";
+import { sourceErrorText } from "./errors";
 
 /** One expanded row under an item: prices outside Steam, with each source credited and linked. */
 export function ComparePanel({ appid, result, loading, error, cols, onRefresh }: {
@@ -18,13 +19,13 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
   const fetchedAt = fetchedAtOf(c);
   let body;
   if (loading) body = <p className="help">{t("compare.loading")}</p>;
-  else if (error) body = <p className="error">{error}{retry}</p>;
+  else if (error) body = <p className="error" role="alert">{error}{retry}</p>;
   else if (result && !result.hasGgdealsKey && !result.hasItadKey) body = <p className="help">{t("compare.noKeys")}</p>;
   else if (result) body = (
     <>
       {result.hasGgdealsKey && (
         <div className="compare-src">
-          {result.ggdealsError && <p className="error">{t("compare.sourceError", { source: "GG.deals", message: result.ggdealsError })}{retry}</p>}
+          {result.ggdealsError && <p className="error" role="alert">{sourceErrorText(result.ggdealsError, "ggdeals", t)}{retry}</p>}
           {!result.ggdealsError && !c?.gg && <p className="help">{t("compare.notFound", { source: "GG.deals" })}</p>}
           {c?.gg && (
             <table>
@@ -51,7 +52,7 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
       )}
       {result.hasItadKey ? (
         <div className="compare-src">
-          {result.itadError && <p className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: result.itadError })}{retry}</p>}
+          {result.itadError && <p className="error" role="alert">{sourceErrorText(result.itadError, "itad", t)}{retry}</p>}
           {!result.itadError && !c?.itad?.deals.length && <p className="help">{t("compare.notFound", { source: "IsThereAnyDeal" })}</p>}
           {!!c?.itad?.deals.length && (
             <table>
