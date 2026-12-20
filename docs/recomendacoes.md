@@ -18,7 +18,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Feito, CI passando e app com a CSP nova confirmado. Falta só a captura de tela do README. |
 | ✅ | **52, 51** | Aviso "mais barato fora da Steam" e "Quanto custa completar" | Feito e confirmado no app. |
 | ✅ | **37, 54** | Passe × DLCs avulsas; cancelar o scan e aviso ao terminar | Feito e confirmado no app. |
-| 🟡 | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito; falta testar no app (precisa de um scan novo). |
+| ✅ | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito e confirmado no app. |
 | Depois | resto | Funcionalidades maiores (41, 18…) e visual (27) | Rendem mais com a base acima pronta. |
 
 ---
@@ -58,7 +58,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 60 | ⬜ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
 | 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
 | 41 | ⬜ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
-| 65 | 🟡 | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
+| 65 | ✅ | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
 | 37 | ✅ | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -108,7 +108,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 21/12/2026, falta testar (item 65)
+## ✅ Feito em 21/12/2026 (item 65) — confirmado no app
 - **65 — pacotes oficiais da Steam:** pedido depois do teste do 37 ("tem mais tipos de pacotes sem ser season pass"). O scan pergunta à Steam (API pública da loja, sem chave) quais pacotes oficiais existem para cada jogo com DLCs faltando e o conteúdo exato de cada um. Na aba DLCs, cada jogo ganha "Pacotes na Steam": nome, quantas DLCs que você não tem, preço avulso, preço estimado no pacote (regra "complete o conjunto" da Steam: só o que falta, com o desconto de pacote; "~" porque a Steam calcula o exato no carrinho) e "Ver na Steam". Pacote vendido só inteiro mostra o preço cheio. Se o pacote traz outros itens que você não tem (outros jogos, DLCs de outro jogo), a linha avisa e não promete economia. Pacote com só 1 DLC faltando não aparece. Até 5 por jogo. Melhor esforço: falha nos pacotes não derruba o scan. Cache: lista de pacotes do jogo 7 dias, detalhes do pacote 1 dia. Pacotes de músicas do Rocksmith (uma DLC só) continuam fora: a Steam não diz quais músicas eles contêm.
 - Revisão (2 revisores + verificadores): 7 ajustes — DLCs de outros jogos no mesmo pacote contam como itens extras; falhas da API não ficam guardadas no cache; texto de pacote vendido só inteiro; pacotes completos antes dos incompletos; singular e plural; mais testes.
 
