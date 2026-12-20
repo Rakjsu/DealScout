@@ -12,6 +12,7 @@ import { alertNotification, checkResultText, type Alert, type CheckSummary } fro
 import { errorText } from "./lib/api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { scanDoneNotification } from "./lib/scanNotice";
+import { alertsExtra, sanitizeOpenTarget } from "./lib/openTarget";
 import "./styles.css";
 
 type Tab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
@@ -23,10 +24,30 @@ export default function App() {
   const [generation, setGeneration] = useState(0);
   // Set when the first SteamID is saved: the wishlist then loads at once.
   const [firstSetup, setFirstSetup] = useState(false);
+  // A notification click on one item: Offers scrolls to it. `n` makes a repeated click count again.
+  const [focus, setFocus] = useState<{ appid: number; n: number } | null>(null);
 
   useEffect(() => {
     // First run: no SteamID yet, so send the user to Settings.
     api.getSettings().then((s) => { if (!s.steamId) setTab("settings"); }).catch(() => {});
+  }, []);
+
+  // Clicking a notification shows the window (Rust) and comes here to pick the place. The click may
+  // have come before this listener existed, so the pending one is also asked for on start.
+  useEffect(() => {
+    const go = (raw: unknown) => {
+      const target = sanitizeOpenTarget(raw);
+      if (!target.tab) return;
+      setTab(target.tab);
+      setFocus(target.tab === "offers" && target.appid ? { appid: target.appid, n: Date.now() } : null);
+    };
+    const off = listen<unknown>("notification-open", (e) => {
+      go(e.payload);
+      api.takePendingOpen().catch(() => {}); // delivered: do not apply it again on a later start
+    });
+    // Not gated on cleanup: under StrictMode the first run consumes the target, the second gets null.
+    api.takePendingOpen().then((p) => { if (p) go(p); }).catch(() => {});
+    return () => { off.then((f) => f()); };
   }, []);
 
   // Tray menu in the current language (the tray exists before the UI loads).
@@ -38,14 +59,14 @@ export default function App() {
   useEffect(() => {
     const off = listen<Alert[]>("price-alerts", (e) => {
       const n = alertNotification(e.payload, t, lang);
-      if (n) sendNotification(n);
+      if (n) sendNotification({ ...n, extra: alertsExtra(e.payload) });
     });
     // "Check now" from the tray: always answer, since the window may be hidden.
     const offTray = listen<{ summary?: CheckSummary; notified?: boolean; error?: unknown }>("tray-check-done", (e) => {
       const { summary, notified, error } = e.payload;
       if (notified) return;
       const body = summary ? checkResultText(summary, t) : errorText(error, t);
-      sendNotification({ title: "DealScout", body });
+      sendNotification({ title: "DealScout", body, extra: alertsExtra(summary?.alerts ?? []) });
     });
     // A DLC scan ended while the window is hidden or unfocused (and notifications are on).
     const offScan = listen<{ cancelled?: boolean }>("scan-done", async (e) => {
@@ -59,7 +80,7 @@ export default function App() {
         let n;
         try { n = scanDoneNotification({ result: await api.lastScan() }, t); }
         catch (err) { n = scanDoneNotification({ result: null, errorMessage: errorText(err, t) }, t); }
-        sendNotification(n);
+        sendNotification({ ...n, extra: { tab: "missingDlcs" } });
       } catch { /* no notification is better than a broken listener */ }
     });
     return () => { off.then((f) => f()); offTray.then((f) => f()); offScan.then((f) => f()); };
@@ -112,7 +133,7 @@ export default function App() {
       <div {...panel("wishlist")}><Wishlist key={generation} autoLoad={firstSetup} /></div>
       <div {...panel("missingDlcs")}><MissingDlcs key={generation} /></div>
       <div {...panel("deals")}>{tab === "deals" && <Deals key={generation} onGoTo={setTab} />}</div>
-      <div {...panel("offers")}>{tab === "offers" && <Offers />}</div>
+      <div {...panel("offers")}>{tab === "offers" && <Offers focus={focus} onHandled={() => setFocus(null)} />}</div>
       <div {...panel("settings")}>{tab === "settings" && <Settings onSaved={(first) => {
         setGeneration((g) => g + 1);
         // Only the very first save loads the wishlist on its own; later saves wait for the button.

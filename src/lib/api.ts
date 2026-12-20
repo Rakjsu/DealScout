@@ -30,6 +30,8 @@ export type Settings = { steamId: string | null; region: string | null; hasSteam
 export type AppError = ErrorInfo & { kind: string };
 
 export const api = {
+  /** The target of the last notification click, once (the click may come before the UI listens). */
+  takePendingOpen: () => invoke<unknown>("take_pending_open"),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
   /** Saves a key in the system keychain, then tests it when possible (the key is kept either way). */

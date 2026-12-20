@@ -3,6 +3,7 @@ mod coverage;
 mod db;
 mod error;
 mod migrate;
+mod notify_open;
 pub mod ownership;
 mod ratelimit;
 mod scan;
@@ -15,6 +16,7 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
+use tauri_plugin_notification::NotificationExt;
 
 /// Tray menu items, kept so the UI can translate them (`set_tray_labels`).
 pub struct TrayMenu {
@@ -32,6 +34,28 @@ fn show_main(app: &tauri::AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// A click on one of our notifications: show the window and tell the UI where to go. The target is
+/// also kept, because the click can arrive before the UI is listening (window hidden at login).
+fn on_notification_click(
+    app: &tauri::AppHandle,
+    action: &tauri_plugin_notification::ActionPerformed,
+) {
+    // Only a click on the notification itself (not a button, which we do not use).
+    if action.action_id() != "tap" {
+        return;
+    }
+    let extra = action
+        .notification()
+        .map(|n| serde_json::Value::Object(n.extra().clone().into_iter().collect()))
+        .unwrap_or_default();
+    let target = notify_open::parse_open_target(&extra);
+    if let Some(p) = app.try_state::<notify_open::PendingOpen>() {
+        *p.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(target);
+    }
+    show_main(app);
+    let _ = app.emit("notification-open", target);
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -134,6 +158,14 @@ pub fn run() {
             app.manage(sources::augmented::Augmented::new());
             app.manage(scan::ScanState::default());
             app.manage(watch::WatchState::default());
+            app.manage(notify_open::PendingOpen::default());
+            // Registered at startup: the plugin only reports clicks when a handler exists at the
+            // moment a notification is sent. Windows reports them only while the toast is on
+            // screen, not after it moved to the Action Center.
+            let handle = app.handle().clone();
+            let _ = app
+                .notification()
+                .on_action(move |a| on_notification_click(&handle, a));
             // Without a tray (some Linux desktops) closing the window just quits.
             let has_tray = match build_tray(app) {
                 Ok(()) => true,
@@ -175,7 +207,8 @@ pub fn run() {
             commands::clear_alert_log,
             commands::get_muted,
             commands::set_muted,
-            commands::set_tray_labels
+            commands::set_tray_labels,
+            commands::take_pending_open
         ])
         .run(context)
         .expect("error while running DealScout");

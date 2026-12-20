@@ -656,6 +656,15 @@ pub async fn check_now(
     watch::run_and_emit(&app, fresh.unwrap_or(false)).await
 }
 
+/// The target of the last notification click, once: the UI asks on start in case the click came
+/// before it was listening.
+#[tauri::command]
+pub fn take_pending_open(
+    pending: State<'_, crate::notify_open::PendingOpen>,
+) -> Option<crate::notify_open::OpenTarget> {
+    pending.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 /// Tray menu texts come from the UI's translations (the tray is built before the UI loads).
 #[tauri::command]
 pub fn set_tray_labels(

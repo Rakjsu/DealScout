@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type LoggedAlert } from "../lib/api";
@@ -10,7 +10,7 @@ import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 
 /** Everything the background price check found, newest first, so a missed notification is not lost. */
-export default function Offers() {
+export default function Offers({ focus = null, onHandled }: { focus?: { appid: number; n: number } | null; onHandled?: () => void }) {
   const { t, lang } = useI18n();
   const [log, setLog] = useState<LoggedAlert[] | null>(null);
   const [err, setErr] = useState("");
@@ -25,6 +25,26 @@ export default function Offers() {
     setOpenRow(k);
     if (!cmp.result(a.appid) && !cmp.isLoading(a.appid)) cmp.fetchAll([a.appid]);
   }
+
+  // A notification click names one item: scroll to its newest row and mark it for a moment.
+  const [flash, setFlash] = useState<string | null>(null);
+  const handled = useRef(0);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!focus || !log || handled.current === focus.n) return;
+    const row = log.find((a) => a.appid === focus.appid);
+    if (!row) return; // the list may still be loading; no match leaves the list as it is
+    handled.current = focus.n;
+    onHandled?.(); // consumed: a later visit to this tab must not scroll and flash again
+    const k = rowKey(row);
+    setFlash(k);
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("offer-" + k.replace(/[^A-Za-z0-9_-]/g, "_"))
+      ?.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(null), 3000);
+  }, [focus, log]);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const load = () => api.getAlertLog().then((l) => { setLog(l); setErr(""); }).catch((e) => setErr(errorText(e, t)));
   useEffect(() => {
@@ -58,7 +78,7 @@ export default function Offers() {
             <tbody>
               {log.map((a) => (
                 <Fragment key={rowKey(a)}>
-                  <tr>
+                  <tr id={"offer-" + rowKey(a).replace(/[^A-Za-z0-9_-]/g, "_")} className={flash === rowKey(a) ? "row-flash" : undefined}>
                     <td>{formatWhen(a.at, lang)}</td>
                     <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                     <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : t("offers.kindSale")}</td>

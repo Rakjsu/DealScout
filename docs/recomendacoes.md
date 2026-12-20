@@ -26,9 +26,10 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
+| 🟡 | **43** | Clicar na notificação abre o app na oferta | Feito; falta conferir no app. |
 | ✅ | **66** | Augmented Steam provisório (opcional) até a chave do ITAD | Confirmado no app. |
 | ✅ | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito e confirmado no app. |
-| Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado; os abertos agora são os parciais (31, 36, 20, 40) e os que esperam terceiros (39, 43). |
+| Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado; os abertos agora são os parciais (31, 36, 20, 40) e os que esperam terceiros (39) e os que faltam conferir no app (43). |
 
 ---
 
@@ -50,7 +51,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 29 | 🟡 | Checagem a cada 6 h, avisos de promoção e de menor preço da história, bandeja. Falta o seu teste. | — |
 | 46 | ✅ | Caixa "Iniciar com o Windows" em Configurações; o app abre escondido na bandeja. | Os avisos funcionam sem você lembrar de abrir o app. |
 | 47 | ✅ | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
-| 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). Hoje o plugin de notificações do Tauri não avisa o app do clique no Windows; precisa de outro caminho (ex.: notificação nativa do Windows com ação). | Vai direto para a oferta. |
+| 43 | 🟡 | Clicar na notificação traz o app para a frente: no item certo da lista "Ofertas encontradas" (aviso de um item só), na própria lista (vários itens) ou na aba DLCs (fim do scan). Usa o plugin de notificações (2.8.1), que já avisa o clique no desktop. No Windows só vale enquanto o aviso está na tela; depois que ele vai para a Central de Ações, o clique só abre o app, sem avisar. Falta conferir no app instalado. | Vai direto para a oferta. |
 | 56 | ✅ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
 | 57 | ✅ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
 | 53 | ✅ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
@@ -117,6 +118,13 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta conferir (item 43)
+- **O que faz:** clicar numa notificação do DealScout mostra a janela (mesmo escondida na bandeja) e leva ao lugar certo. Aviso de preço de um item só: aba "Ofertas encontradas", rolando até a linha mais nova daquele jogo e destacando por 3 s (sem movimento se "reduzir movimento" estiver ligado). Aviso de vários itens ou "Checar agora" da bandeja com achados: a aba "Ofertas encontradas". Fim do scan de DLCs: aba DLCs. O aviso de teste das Configurações só mostra a janela.
+- **Como funciona:** o front põe `extra` (`{ tab, appid }`) em cada `sendNotification`. O Rust registra `notification().on_action` ao iniciar (o plugin só avisa cliques quando já existe um ouvinte no momento do envio), valida o `extra` com uma lista de abas permitidas (`deals`, `wishlist`, `missingDlcs`, `offers`; `settings` e qualquer outro valor são ignorados; `appid` só inteiro de 1 a 4294967295), mostra a janela e emite `notification-open`. O alvo também fica guardado (`take_pending_open`) para o caso de o clique chegar antes de a tela estar ouvindo; a tela confere de novo (`src/lib/openTarget.ts`). Sem dependência nova.
+- **Limite do Windows:** o clique só é informado enquanto o aviso está visível. Depois que ele vai para a Central de Ações, clicar abre o app pelo Windows, mas o DealScout não é avisado e fica na aba em que estava. Aceito.
+- **Como testar (versão instalada):** em Configurações, ligue os avisos e use "Checar agora" com algo em promoção (ou espere uma checagem), com a janela fechada na bandeja. Clique no aviso enquanto ele aparece: a janela abre em "Ofertas encontradas" com a linha destacada. Em desenvolvimento (`tauri dev`) o aviso aparece como PowerShell; funciona, mas teste o instalado.
+- Testes: 6 no Rust (`notify_open`), 29 no front (`openTarget.test.ts`).
 
 ## ✅ Feito em 21/12/2026 (item 66) — confirmado no app, provisório até o 39
 - **Por quê:** o dono queria o histórico de preço já. Pesquisado: nenhuma fonte permitida e sem chave dá a série completa (só o IsThereAnyDeal, com chave, em 2027; SteamDB e afins só raspando, o que os termos proíbem). O Augmented Steam (servidor da extensão, mantido pelo próprio IsThereAnyDeal) dá, sem chave e em reais, a loja mais barata agora e o menor preço da história com loja e data — não dá a curva e falha em muitas DLCs. Não é API pública oficial; por isso entra desligado e como provisório, decidido pelo dono.
