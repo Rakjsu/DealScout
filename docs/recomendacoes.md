@@ -26,7 +26,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
-| 🟡 | **66** | Augmented Steam provisório (opcional) até a chave do ITAD | Feito; falta conferir no app. |
+| ✅ | **66** | Augmented Steam provisório (opcional) até a chave do ITAD | Confirmado no app. |
 | ✅ | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito e confirmado no app. |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado; os abertos agora são os parciais (31, 36, 20, 40) e os que esperam terceiros (39, 43). |
 
@@ -68,7 +68,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
 | 41 | ✅ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
 | 65 | ✅ | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
-| 66 | 🟡 | Augmented Steam como fonte provisória e opcional (desligada por padrão) enquanto não há chave do IsThereAnyDeal: loja mais barata e menor preço da história com loja e data no Comparar, nos selos e no gráfico. **Sai quando o 39 for feito.** | Menor preço com data já, sem esperar 2027. |
+| 66 | ✅ | Augmented Steam como fonte provisória e opcional (desligada por padrão) enquanto não há chave do IsThereAnyDeal: loja mais barata e menor preço da história com loja e data no Comparar, nos selos e no gráfico. **Sai quando o 39 for feito.** | Menor preço com data já, sem esperar 2027. |
 | 37 | ✅ | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código). | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -118,7 +118,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 21/12/2026, falta conferir (item 66) — provisório até o 39
+## ✅ Feito em 21/12/2026 (item 66) — confirmado no app, provisório até o 39
 - **Por quê:** o dono queria o histórico de preço já. Pesquisado: nenhuma fonte permitida e sem chave dá a série completa (só o IsThereAnyDeal, com chave, em 2027; SteamDB e afins só raspando, o que os termos proíbem). O Augmented Steam (servidor da extensão, mantido pelo próprio IsThereAnyDeal) dá, sem chave e em reais, a loja mais barata agora e o menor preço da história com loja e data — não dá a curva e falha em muitas DLCs. Não é API pública oficial; por isso entra desligado e como provisório, decidido pelo dono.
 - **Como funciona:** em Configurações, junto da chave do IsThereAnyDeal, "Usar o Augmented Steam… (temporário)", desligado por padrão, com o aviso de que é não oficial e pode parar. Ligado e sem chave do ITAD, o Comparar e o Comparar todos usam ele no lugar do ITAD ("via IsThereAnyDeal (Augmented Steam, não oficial)", com link para a página do jogo no ITAD e os links de loja sem alteração) e mostram "Menor preço da história: R$ 12,99 (loja: Steam) em 27/06/2024". O selo "Menor preço da história" usa o menor entre GG.deals e ele (mesma moeda, só do que já está guardado, sem chamada extra). O gráfico ganha uma linha tracejada no menor preço; com menos de 2 dias de histórico próprio, o menor preço aparece em texto.
 - **Cuidado com o serviço:** identificação honesta (`DealScout/<versão>` + repositório), até 50 jogos por chamada, no máximo 60 chamadas por hora (o servidor aceita 200), cache de 6 h (2 h para "sem dado"), pausa quando o servidor pede (429), falha nunca quebra o Comparar. Alertas em segundo plano e scan de DLCs não usam. Com chave do ITAD, a fonte oficial vence e ele não é chamado.
