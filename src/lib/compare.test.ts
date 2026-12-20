@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Comparison, type Deal } from "./compare";
+import { bestKeyshop, bestOfficial, fetchedAtOf, lowMark, savingVsSteam, type Comparison, type Deal } from "./compare";
 import type { AppDetails } from "./api";
 
 const deal = (shop: string, amount: number, currency = "BRL"): Deal => ({
@@ -56,5 +56,11 @@ describe("savingVsSteam", () => {
     expect(savingVsSteam(d, { amount: 8000, currency: "BRL" })).toBeNull();
     expect(savingVsSteam(d, { amount: 10, currency: "USD" })).toBeNull();
     expect(savingVsSteam(d, null)).toBeNull();
+  });
+  it("reports the oldest fetch time among the sources", () => {
+    expect(fetchedAtOf(undefined)).toBeNull();
+    expect(fetchedAtOf({ gg: null, itad: null })).toBeNull();
+    expect(fetchedAtOf({ gg: null, itad: null, ggFetchedAt: 200 })).toBe(200);
+    expect(fetchedAtOf({ gg: null, itad: null, ggFetchedAt: 200, itadFetchedAt: 100 })).toBe(100);
   });
 });

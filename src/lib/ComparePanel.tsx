@@ -1,25 +1,29 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { CompareResult, Money } from "./compare";
-import { formatPrice } from "./format";
+import { fetchedAtOf, type CompareResult, type Money } from "./compare";
+import { formatPrice, formatWhen } from "./format";
 import { useI18n } from "../i18n";
 
 /** One expanded row under an item: prices outside Steam, with each source credited and linked. */
-export function ComparePanel({ appid, result, loading, error, cols }: {
+export function ComparePanel({ appid, result, loading, error, cols, onRefresh }: {
   appid: number; result: CompareResult | null; loading: boolean; error: string; cols: number;
+  /** Refetches just this item, ignoring the caches. */
+  onRefresh: () => void;
 }) {
   const { t, lang } = useI18n();
   const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   const cents = (n: number | null, currency: string) => (n == null ? "—" : formatPrice(n, currency, lang));
   const c = result?.items[appid];
+  const retry = <> <button className="link" onClick={onRefresh}>{t("action.retry")}</button></>;
+  const fetchedAt = fetchedAtOf(c);
   let body;
   if (loading) body = <p className="help">{t("compare.loading")}</p>;
-  else if (error) body = <p className="error">{error}</p>;
+  else if (error) body = <p className="error">{error}{retry}</p>;
   else if (result && !result.hasGgdealsKey && !result.hasItadKey) body = <p className="help">{t("compare.noKeys")}</p>;
   else if (result) body = (
     <>
       {result.hasGgdealsKey && (
         <div className="compare-src">
-          {result.ggdealsError && <p className="error">{t("compare.sourceError", { source: "GG.deals", message: result.ggdealsError })}</p>}
+          {result.ggdealsError && <p className="error">{t("compare.sourceError", { source: "GG.deals", message: result.ggdealsError })}{retry}</p>}
           {!result.ggdealsError && !c?.gg && <p className="help">{t("compare.notFound", { source: "GG.deals" })}</p>}
           {c?.gg && (
             <table>
@@ -46,7 +50,7 @@ export function ComparePanel({ appid, result, loading, error, cols }: {
       )}
       {result.hasItadKey ? (
         <div className="compare-src">
-          {result.itadError && <p className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: result.itadError })}</p>}
+          {result.itadError && <p className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: result.itadError })}{retry}</p>}
           {!result.itadError && !c?.itad?.deals.length && <p className="help">{t("compare.notFound", { source: "IsThereAnyDeal" })}</p>}
           {!!c?.itad?.deals.length && (
             <table>
@@ -69,6 +73,11 @@ export function ComparePanel({ appid, result, loading, error, cols }: {
         </div>
       ) : (
         <p className="help">{t("compare.noItadKey")}</p>
+      )}
+      {fetchedAt != null && (
+        <p className="help">
+          {t("compare.pricesFrom", { when: formatWhen(fetchedAt, lang) })} · <button className="link" onClick={onRefresh}>{t("compare.update")}</button>
+        </p>
       )}
     </>
   );

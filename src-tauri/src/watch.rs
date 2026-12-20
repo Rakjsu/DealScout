@@ -654,7 +654,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             if ids.is_empty() {
                 continue;
             }
-            match app.state::<GgDeals>().prices(db, key, ids, &cc).await {
+            match app
+                .state::<GgDeals>()
+                .prices(db, key, ids, &cc, false)
+                .await
+            {
                 Ok(m) => lows.extend(m),
                 Err(e) => errors.push(e.to_string()),
             }

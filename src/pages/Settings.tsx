@@ -5,6 +5,8 @@ import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { checkResultText } from "../lib/alerts";
 import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/api";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
 import { useMuted } from "../lib/useMuted";
 import { languages, useI18n, type LangCode } from "../i18n";
 
@@ -36,8 +38,11 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   useEffect(() => {
     autostartIsOn().then(setAutostart).catch(() => setAutostart(null));
     loadWatch();
+    const refreshPerm = () => { readPerm().then(setNotifyPerm).catch(() => setNotifyPerm(null)); };
+    refreshPerm();
+    window.addEventListener("focus", refreshPerm);
     const off = listen("watch-updated", () => { loadWatch(); });
-    return () => { off.then((f) => f()); };
+    return () => { off.then((f) => f()); window.removeEventListener("focus", refreshPerm); };
   }, []);
 
   async function saveWatch(next: Partial<Pick<WatchInfo, "intervalHours" | "notify" | "keepInTray" | "cheaperPct">>) {
@@ -59,6 +64,28 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
     loadWatch();
   }
   const when = (secs: number) => formatWhen(secs, lang);
+  const [notifyPerm, setNotifyPerm] = useState<NotifyState | null>(null);
+  const [testMsg, setTestMsg] = useState<ReturnType<typeof notifyTestResult> | null>(null);
+  const readPerm = async () => notifyState(await isPermissionGranted(), typeof Notification === "undefined" ? undefined : Notification.permission);
+  const [testBusy, setTestBusy] = useState(false);
+  async function testNotification() {
+    if (testBusy) return;
+    setTestBusy(true);
+    setTestMsg(null);
+    let state: NotifyState = "unasked";
+    let failed = false;
+    try {
+      state = await readPerm();
+      if (state !== "granted") {
+        await requestPermission();
+        state = await readPerm();
+      }
+      if (state === "granted") sendNotification({ title: "DealScout", body: t("watch.test.body") });
+    } catch { failed = true; }
+    setNotifyPerm(state);
+    setTestMsg(notifyTestResult(state, failed));
+    setTestBusy(false);
+  }
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -199,6 +226,9 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           {watch.last?.error && <p className="error">{t("error.generic", { message: watch.last.error })}</p>}
           {watch.last && watch.last.failed > 0 && <p className="help">{t("watch.failed", { n: watch.last.failed })}</p>}
           <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>
+          {notifyPerm && <p className="help">{t(notifyStateKey(notifyPerm))}</p>}
+          <button onClick={testNotification} disabled={testBusy}>{t("watch.test.button")}</button>
+          {testMsg && <p className={testMsg.error ? "error" : "ok"}>{t(testMsg.key)}</p>}
         </>
       )}
       </div>

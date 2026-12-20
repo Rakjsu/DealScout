@@ -103,6 +103,17 @@ impl Db {
             )
             .optional()?)
     }
+    /// Unix seconds when the entry was stored, however old.
+    pub fn cache_stored_at(&self, key: &str) -> AppResult<Option<i64>> {
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT stored_at FROM cache WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
     /// Every entry whose key starts with `prefix` (no `%`/`_` in prefixes: they are LIKE wildcards).
     pub fn cache_scan(&self, prefix: &str) -> AppResult<Vec<(String, String)>> {
         let conn = self.conn.lock().unwrap();

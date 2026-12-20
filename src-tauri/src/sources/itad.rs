@@ -119,6 +119,25 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<String, ItadPrices>> {
         .collect())
 }
 
+/// The cached answer for `key`, or None when `fresh` asks to ignore the cache.
+fn cache_lookup(db: &Db, key: &str, fresh: bool) -> AppResult<Option<String>> {
+    if fresh {
+        return Ok(None);
+    }
+    db.cache_get(key, PRICE_TTL)
+}
+
+/// When (Unix seconds) the cached ITAD prices for a Steam app were fetched.
+pub fn fetched_at(db: &Db, appid: u32, country: &str) -> AppResult<Option<i64>> {
+    let Some((gid, _)) = db.cache_get_aged(&format!("itad:id:{appid}"))? else {
+        return Ok(None);
+    };
+    if gid == NONE {
+        return Ok(None);
+    }
+    db.cache_stored_at(&format!("itad:p:{gid}:{}", country.to_uppercase()))
+}
+
 pub struct Itad {
     http: reqwest::Client,
     limit: RateLimiter,
@@ -197,13 +216,14 @@ impl Itad {
     }
 
     /// Prices in every store ITAD tracks, for Steam app ids, in `country` (ISO code, e.g. "BR").
-    /// Apps ITAD does not know are absent from the result.
+    /// Apps ITAD does not know are absent from the result. `fresh` ignores the price cache.
     pub async fn prices(
         &self,
         db: &Db,
         key: &str,
         appids: &[u32],
         country: &str,
+        fresh: bool,
     ) -> AppResult<HashMap<u32, ItadPrices>> {
         let mut unique = appids.to_vec();
         unique.sort_unstable();
@@ -214,7 +234,7 @@ impl Itad {
         let mut by_game: HashMap<String, ItadPrices> = HashMap::new();
         let mut todo = Vec::new();
         for gid in ids.values() {
-            match db.cache_get(&ck(gid), PRICE_TTL)? {
+            match cache_lookup(db, &ck(gid), fresh)? {
                 Some(c) => match serde_json::from_str(&c) {
                     Ok(p) => {
                         by_game.insert(gid.clone(), p);
@@ -318,10 +338,13 @@ mod tests {
         db.cache_put("itad:p:g1:BR", &serde_json::to_string(&p).unwrap())
             .unwrap();
         let out = Itad::new()
-            .prices(&db, "unused", &[220, 5], "br")
+            .prices(&db, "unused", &[220, 5], "br", false)
             .await
             .unwrap();
         assert_eq!(out[&220], p);
+        assert!(fetched_at(&db, 220, "br").unwrap().is_some());
+        assert_eq!(fetched_at(&db, 5, "br").unwrap(), None);
+        assert_eq!(cache_lookup(&db, "itad:p:g1:BR", true).unwrap(), None);
         assert!(!out.contains_key(&5));
     }
 }

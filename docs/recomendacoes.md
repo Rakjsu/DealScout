@@ -21,7 +21,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **65** | Pacotes oficiais da Steam × DLCs avulsas | Feito e confirmado no app. |
 | ✅ | **27** | Visual de verdade (tema escuro de loja, capas) | Feito e aprovado no app. |
 | ✅ | **18, 53** | Atualizar sem cache; silenciar avisos de um jogo ou item | Feito e confirmado no app. |
-| Depois | resto | Funcionalidades maiores (41, 55, 60…) | Rendem mais com a base acima pronta. |
+| 🟡 | **55, 60, 57** | Comparar todos em blocos; Tentar de novo e idade do preço; aviso de teste | Feito; falta testar no app. |
+| Depois | resto | Funcionalidades maiores (41, 31, 12…) | Rendem mais com a base acima pronta. |
 
 ---
 
@@ -33,7 +34,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 45 | ✅ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
 | 18 | ✅ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
 | 54 | ✅ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
-| 59 | ⬜ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
+| 59 | ◐ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
 | 19 | ◐ | Traduzir os erros técnicos que ainda chegam em inglês (rede, resposta inesperada, conferência de posse, GG.deals). Os erros comuns já são traduzidos. | App todo no idioma escolhido. |
 
 ## B. Avisos e checagem de preços
@@ -45,7 +46,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 47 | ✅ | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
 | 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). Hoje o plugin de notificações do Tauri não avisa o app do clique no Windows; precisa de outro caminho (ex.: notificação nativa do Windows com ação). | Vai direto para a oferta. |
 | 56 | ✅ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
-| 57 | ⬜ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
+| 57 | 🟡 | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
 | 53 | ✅ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
 | 52 | ✅ | Avisar também quando uma loja oficial fora da Steam fica pelo menos X% mais barata (só lista de desejos, por causa do limite do GG.deals). | O aviso passa a cobrir o objetivo principal: onde está mais barato. |
 
@@ -56,8 +57,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 49 | ✅ | Selo "menor preço da história" (ou "perto do menor") nas listas, lendo do cache do GG.deals, com filtro e ordenação. | Mostra quais promoções valem a pena sem clicar em Comparar item por item. |
 | 50 | ✅ | No "Comparar todos", coluna com a diferença em R$ e % contra a Steam (verde quando outra loja oficial é mais barata; keyshop à parte) e ordenação por essa economia. | Diz onde compensa comprar fora da Steam e quanto. |
 | 48 | ✅ | Aba "Melhores ofertas agora": lista de desejos e DLCs em promoção juntas, ordenadas por desconto ou economia, com preço máximo e atalho para loja e Comparar. | Responde "o que está barato hoje" numa tela só. |
-| 55 | ⬜ | "Comparar todos" em blocos, preenchendo as colunas aos poucos, com progresso e cancelar (hoje são ~7 min com "—" em tudo). | O app não parece travado e uma falha no meio não perde tudo. |
-| 60 | ⬜ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
+| 55 | 🟡 | "Comparar todos" em blocos, preenchendo as colunas aos poucos, com progresso e cancelar (hoje são ~7 min com "—" em tudo). | O app não parece travado e uma falha no meio não perde tudo. |
+| 60 | 🟡 | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
 | 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
 | 41 | ⬜ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
 | 65 | ✅ | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
@@ -109,6 +110,13 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 21/12/2026, falta testar (itens 55, 60 e 57)
+- **55 — "Comparar todos" em blocos:** na Lista de desejos, busca 20 itens por vez e preenche as colunas conforme chegam; o botão mostra "Comparando… X de Y" e há "Cancelar" (para depois do bloco em andamento). O que já tem resposta não é buscado de novo. Um bloco com erro de fonte marca só aqueles itens e segue; limite de taxa do GG.deals ou falha da chamada para tudo e mostra o motivo. Sair da página também para (não gasta cota à toa).
+- **60 — Comparar:** o painel mostra "Preços de {data}" (quando o GG.deals/ITAD foram consultados) com "Atualizar", e "Tentar de novo" quando a comparação ou uma fonte falhou. Os dois buscam de novo só aquele item, sem cache.
+- **57 — aviso de teste:** no card de avisos das Configurações, o estado da permissão de notificação (concedida, negada, ainda não pedida — relido ao voltar para a janela) e "Enviar aviso de teste", que pede a permissão se faltar e explica o que conferir no Windows (Configurações › Sistema › Notificações, Não perturbe) se o aviso não aparecer. O plugin não informa falha de envio, por isso o texto não garante que apareceu.
+- **59** ficou quase todo resolvido pelo 27 (abas de verdade e foco visível); falta anunciar as mensagens de status ao leitor de tela.
+- Revisão (2 revisores + verificadores): 4 ajustes — o Comparar em blocos para ao sair da página; erro ao ler a permissão não vira "negada"; permissão relida ao voltar para a janela; botão de teste sem clique duplo.
 
 ## ✅ Feito em 21/12/2026 (itens 18 e 53) — confirmado no app
 - **18 — atualizar sem cache:** Lista de desejos ganha "Atualizar agora" (busca a lista e os preços de novo); DLCs que faltam ganha "Verificar sem cache" (relê a biblioteca — pega jogo comprado hoje — e os preços); Melhores ofertas ganha "Atualizar preços" (roda a checagem buscando todos os preços na hora e recarrega a lista; fica desligado enquanto qualquer checagem roda, inclusive a da bandeja). Nomes, tipos e listas de DLC de cada jogo continuam no cache (relê-los levaria horas com o limite da Steam). A checagem automática e a da bandeja não mudaram.

@@ -13,14 +13,25 @@ export type GgPrices = {
   currentRetail: number | null; currentKeyshops: number | null;
   historicalRetail: number | null; historicalKeyshops: number | null;
 };
-export type Comparison = { gg: GgPrices | null; itad: ItadPrices | null };
+export type Comparison = {
+  gg: GgPrices | null; itad: ItadPrices | null;
+  /** Unix seconds when each source's data was fetched; null when unknown. */
+  ggFetchedAt?: number | null; itadFetchedAt?: number | null;
+};
 export type CompareResult = {
   items: Record<string, Comparison>;
   hasGgdealsKey: boolean; hasItadKey: boolean;
   ggdealsError: string | null; itadError: string | null;
 };
 
-export const comparePrices = (ids: number[]) => invoke<CompareResult>("compare_prices", { ids });
+/** `fresh`: ignore the caches of GG.deals and IsThereAnyDeal for these ids. */
+export const comparePrices = (ids: number[], fresh = false) => invoke<CompareResult>("compare_prices", { ids, fresh });
+
+/** When the shown prices were fetched: the oldest of the sources that answered (null = unknown). */
+export function fetchedAtOf(c: Comparison | undefined): number | null {
+  const t = [c?.ggFetchedAt, c?.itadFetchedAt].filter((x): x is number => typeof x === "number");
+  return t.length ? Math.min(...t) : null;
+}
 
 /** Cheapest official-store price from both sources (same currency only: never mixes currencies). */
 export function bestOfficial(c: Comparison | undefined): Money | null {

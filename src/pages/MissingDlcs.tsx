@@ -275,7 +275,7 @@ export default function MissingDlcs() {
                         </td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={4} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={4} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                       </Fragment>
                     ))}

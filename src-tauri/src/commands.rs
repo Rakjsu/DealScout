@@ -153,6 +153,9 @@ pub fn delete_api_key(service: String) -> AppResult<()> {
 pub struct Comparison {
     gg: Option<GgPrices>,
     itad: Option<ItadPrices>,
+    /// Unix seconds when each source's data was fetched (cache age); None when unknown.
+    gg_fetched_at: Option<i64>,
+    itad_fetched_at: Option<i64>,
 }
 
 /// Prices outside Steam for some apps. A source without a key is skipped (`has*Key` false); a
@@ -177,7 +180,9 @@ pub async fn compare_prices(
     gg: State<'_, GgDeals>,
     itad: State<'_, Itad>,
     ids: Vec<u32>,
+    fresh: Option<bool>,
 ) -> AppResult<CompareResult> {
+    let fresh = fresh.unwrap_or(false);
     if ids.is_empty() || ids.len() > MAX_COMPARE {
         return Err(AppError::InvalidInput);
     }
@@ -187,17 +192,23 @@ pub async fn compare_prices(
     let mut ggdeals_error = None;
     let mut itad_error = None;
     let gg_prices = match &gg_key {
-        Some(k) => gg.prices(&db, k, &ids, &cc).await.unwrap_or_else(|e| {
-            ggdeals_error = Some(e.to_string());
-            HashMap::new()
-        }),
+        Some(k) => gg
+            .prices(&db, k, &ids, &cc, fresh)
+            .await
+            .unwrap_or_else(|e| {
+                ggdeals_error = Some(e.to_string());
+                HashMap::new()
+            }),
         None => HashMap::new(),
     };
     let itad_prices = match &itad_key {
-        Some(k) => itad.prices(&db, k, &ids, &cc).await.unwrap_or_else(|e| {
-            itad_error = Some(e.to_string());
-            HashMap::new()
-        }),
+        Some(k) => itad
+            .prices(&db, k, &ids, &cc, fresh)
+            .await
+            .unwrap_or_else(|e| {
+                itad_error = Some(e.to_string());
+                HashMap::new()
+            }),
         None => HashMap::new(),
     };
     let items = ids
@@ -208,6 +219,22 @@ pub async fn compare_prices(
                 Comparison {
                     gg: gg_prices.get(id).cloned().flatten(),
                     itad: itad_prices.get(id).cloned(),
+                    gg_fetched_at: gg_prices
+                        .contains_key(id)
+                        .then(|| {
+                            crate::sources::ggdeals::fetched_at(&db, *id, &cc)
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten(),
+                    itad_fetched_at: itad_prices
+                        .contains_key(id)
+                        .then(|| {
+                            crate::sources::itad::fetched_at(&db, *id, &cc)
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten(),
                 },
             )
         })

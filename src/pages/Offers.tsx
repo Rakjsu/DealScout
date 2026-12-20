@@ -72,7 +72,7 @@ export default function Offers() {
                     </td>
                   </tr>
                   {openRow === rowKey(a) && (
-                    <ComparePanel appid={a.appid} result={cmp.result(a.appid)} loading={cmp.isLoading(a.appid)} error={cmp.error(a.appid)} cols={6} />
+                    <ComparePanel appid={a.appid} result={cmp.result(a.appid)} loading={cmp.isLoading(a.appid)} error={cmp.error(a.appid)} cols={6} onRefresh={() => cmp.refresh(a.appid)} />
                   )}
                 </Fragment>
               ))}

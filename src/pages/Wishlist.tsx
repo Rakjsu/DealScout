@@ -30,7 +30,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     if (!items?.length) return;
     setCompared(true);
     // The backend caps one call at 1000 ids; a wishlist rarely gets near it.
-    await cmp.fetchAll(items.slice(0, 1000).map((d) => d.appid));
+    await cmp.fetchChunked(items.slice(0, 1000).map((d) => d.appid));
   }
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
@@ -118,24 +118,29 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
             {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
-            <button onClick={compareAll} disabled={cmp.anyLoading}>{cmp.anyLoading ? t("compare.loading") : t("compare.all")}</button>
+            <button onClick={compareAll} disabled={!!cmp.progress}>
+              {cmp.progress ? t("compare.allProgress", { done: cmp.progress.done, total: cmp.progress.total }) : t("compare.all")}
+            </button>
+            {cmp.progress && (cmp.cancelling
+              ? <span className="help">{t("compare.cancelling")}</span>
+              : <button className="link" onClick={cmp.cancel}>{t("compare.cancel")}</button>)}
           </div>
           {items.length > shown.length && <p className="help">{plural(t, items.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</p>}
           {shown.length === 0 && <p>{t("filter.noMatch")}</p>}
           {compared && (() => {
-            const r = items.map((d) => cmp.result(d.appid)).find(Boolean);
-            const e = items.map((d) => cmp.error(d.appid)).find(Boolean);
-            if (e) return <p className="error">{e}</p>;
-            if (!r) return null;
-            if (!r.hasGgdealsKey && !r.hasItadKey) return <p className="help">{t("compare.noKeys")}</p>;
+            const r = cmp.latest;
+            const e = cmp.stopMessage || items.map((d) => cmp.error(d.appid)).find(Boolean);
+            const errLine = e ? <p className="error">{e}</p> : null;
+            if (!r) return errLine;
+            if (!r.hasGgdealsKey && !r.hasItadKey) return <>{errLine}<p className="help">{t("compare.noKeys")}</p></>;
             return (
-              <p className="help">
+              <>{errLine}<p className="help">
                 {r.ggdealsError && <span className="error">{t("compare.sourceError", { source: "GG.deals", message: r.ggdealsError })} </span>}
                 {r.itadError && <span className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: r.itadError })} </span>}
                 {t("compare.colKeyshopHelp")} · {t("compare.dataFrom")}{" "}
                 {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
                 {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button>}
-              </p>
+              </p></>
             );
           })()}
           {shown.length > 0 && (
@@ -166,7 +171,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                         </td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 7 : 4} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 7 : 4} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                     </Fragment>
                   );

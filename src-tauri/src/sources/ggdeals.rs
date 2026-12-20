@@ -136,6 +136,19 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<u32, Option<GgPrices>>> {
         .collect())
 }
 
+/// The cached answer for `key`, or None when `fresh` asks to ignore the cache.
+pub(crate) fn cache_lookup(db: &Db, key: &str, fresh: bool) -> AppResult<Option<String>> {
+    if fresh {
+        return Ok(None);
+    }
+    db.cache_get(key, PRICE_TTL)
+}
+
+/// When (Unix seconds) the cached GG.deals answer for `id` in `region` was fetched.
+pub fn fetched_at(db: &Db, id: u32, region: &str) -> AppResult<Option<i64>> {
+    db.cache_stored_at(&format!("gg:{id}:{region}"))
+}
+
 pub struct GgDeals {
     http: reqwest::Client,
     next: Mutex<Instant>,
@@ -164,13 +177,14 @@ impl GgDeals {
     }
 
     /// Prices for Steam app ids in `region` (GG.deals region code, e.g. "br"), cached
-    /// `PRICE_TTL`. Ids GG.deals does not know map to None.
+    /// `PRICE_TTL`, or always fetched when `fresh`. Ids GG.deals does not know map to None.
     pub async fn prices(
         &self,
         db: &Db,
         key: &str,
         ids: &[u32],
         region: &str,
+        fresh: bool,
     ) -> AppResult<HashMap<u32, Option<GgPrices>>> {
         let mut unique = ids.to_vec();
         unique.sort_unstable();
@@ -179,7 +193,7 @@ impl GgDeals {
         let mut out = HashMap::new();
         let mut todo = Vec::new();
         for id in unique {
-            match db.cache_get(&ck(id), PRICE_TTL)? {
+            match cache_lookup(db, &ck(id), fresh)? {
                 Some(c) if c == NOT_FOUND => {
                     out.insert(id, None);
                 }
@@ -335,8 +349,13 @@ mod tests {
         db.cache_put("gg:220:br", &serde_json::to_string(&p).unwrap())
             .unwrap();
         db.cache_put("gg:5:br", NOT_FOUND).unwrap();
+        assert!(fetched_at(&db, 220, "br").unwrap().is_some());
+        assert_eq!(fetched_at(&db, 221, "br").unwrap(), None);
+        // `fresh` ignores the cache, so the network path would be taken.
+        assert!(cache_lookup(&db, "gg:220:br", false).unwrap().is_some());
+        assert_eq!(cache_lookup(&db, "gg:220:br", true).unwrap(), None);
         let out = GgDeals::new()
-            .prices(&db, "unused", &[220, 5, 220], "br")
+            .prices(&db, "unused", &[220, 5, 220], "br", false)
             .await
             .unwrap();
         assert_eq!(out[&220], Some(p.clone()));

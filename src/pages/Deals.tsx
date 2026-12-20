@@ -130,7 +130,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                       </td>
                     </tr>
                     {cmp.isOpen(d.appid) && (
-                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={5} />
+                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={5} onRefresh={() => cmp.refresh(d.appid)} />
                     )}
                   </Fragment>
                 ))}
