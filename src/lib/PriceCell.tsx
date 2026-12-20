@@ -1,6 +1,7 @@
 import type { AppDetails } from "./api";
 import { formatPrice, releaseText } from "./format";
 import { useI18n } from "../i18n";
+import { isFreeNow } from "./freeNow";
 
 export function priceText(d: AppDetails, t: ReturnType<typeof useI18n>["t"], lang: string): string {
   if (d.isFree) return t("price.free");
@@ -22,7 +23,7 @@ export function PriceCells({ d }: { d: AppDetails }) {
   }
   return (
     <>
-      <td className="num price">{priceText(d, t, lang)}</td>
+      <td className="num price">{isFreeNow(d) && <span className="badge free" title={t("free.badge.help")}>{t("free.badge")}</span>}{priceText(d, t, lang)}</td>
       <td className="num">{d.price && d.price.discountPercent > 0 ? <span className="disc">{`-${d.price.discountPercent}%`}</span> : ""}</td>
     </>
   );

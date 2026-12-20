@@ -16,8 +16,8 @@ import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 import { mutedHiddenCount, searchMissing, splitMuted } from "../lib/listFilter";
-import { bestKeyshop, bestOfficial, lowMark, outsideSavings, savingVsSteam, type Money } from "../lib/compare";
-import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
+import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
+import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
@@ -72,7 +72,6 @@ export default function MissingDlcs() {
   const [query, setQuery] = useState("");
   // Columns and the outside filter appear once any answer exists (compare all, one row or a game's cost).
   const hasResults = cmp.results.size > 0;
-  const moneyText = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   // Reloaded when a comparison ends: it may have cached new historical lows.
   const lows = useLows(cmp.anyLoading);
 
@@ -354,12 +353,7 @@ export default function MissingDlcs() {
                         <PriceCells d={d} />
                         {hasResults && (() => {
                           const c = cmp.result(d.appid)?.items[d.appid];
-                          const sv = savingVsSteam(d, bestOfficial(c));
-                          return <>
-                            <td className="num">{moneyText(bestOfficial(c))}</td>
-                            <td className={sv ? "num saving" : "num"}>{sv ? t("compare.saving", { amount: formatPrice(sv.amount, d.price!.currency, lang), percent: sv.percent }) : "—"}</td>
-                            <td className="num">{moneyText(bestKeyshop(c))}</td>
-                          </>;
+                          return <CompareCells d={d} c={c} saving={savingVsSteam(d, bestOfficial(c))} />;
                         })()}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>

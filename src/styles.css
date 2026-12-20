@@ -156,7 +156,8 @@ td.saving { color: var(--ok); font-weight: 600; }
 .badge.low { background: var(--gold-bg); color: var(--gold); box-shadow: inset 0 0 0 1px rgba(240, 185, 77, 0.45); }
 .badge.near { background: var(--near-bg); color: var(--near-ink); }
 .badge.warn { background: var(--warn-bg); color: var(--warn-ink); }
-.badge.low, .badge.near, .badge.warn { white-space: nowrap; }
+.badge.free { background: var(--discount-bg); color: var(--discount-ink); box-shadow: inset 0 0 0 1px var(--discount-ink); }
+.badge.low, .badge.near, .badge.warn, .badge.free { white-space: nowrap; }
 
 /* ---- game groups (missing DLCs) -------------------------------------------- */
 .group { margin: var(--space-4) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow); overflow: clip; }

@@ -4,9 +4,9 @@ A Windows desktop app that keeps an eye on the games you want on Steam.
 
 - **Wishlist:** your Steam wishlist with current prices, discounts and the lowest price ever recorded.
 - **Missing DLCs:** scans the games you own and lists their DLCs you do not have yet (season passes you already own the contents of are marked as covered).
-- **Best deals now:** everything on sale from both lists in one place.
+- **Best deals now:** everything on sale from both lists in one place, with "Compare all", the best price outside Steam, and a "cheaper outside Steam" filter.
 - **Compare:** prices in other official stores and key shops for any item, through [GG.deals](https://gg.deals/) (and [IsThereAnyDeal](https://isthereanydeal.com/) when you have a key; without a key you can opt in to the temporary Augmented Steam source, see below).
-- **Price alerts:** a background check (every few hours, also from the tray) notifies you when something goes on sale, its discount grows, or it reaches its lowest price ever. Clicking a notification brings the app to the front on the matching offer (on Windows this works while the notification is on screen, not after it moves to the Action Center).
+- **Price alerts:** a background check (every few hours, also from the tray) notifies you when something goes on sale, its discount grows, or it reaches its lowest price ever. A paid item that drops to 100% off gets its own "Free now" notification (and a badge in the lists) instead of the plain sale one. Clicking a notification brings the app to the front on the matching offer (on Windows this works while the notification is on screen, not after it moves to the Action Center).
 - English and Brazilian Portuguese.
 
 DealScout is not affiliated with or endorsed by Valve, GG.deals, IsThereAnyDeal or Augmented Steam.

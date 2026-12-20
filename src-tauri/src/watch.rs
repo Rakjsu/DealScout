@@ -61,6 +61,9 @@ pub struct Prev {
 pub enum AlertKind {
     Sale,
     Low,
+    /// A paid item is free right now (100% off a base price above zero); replaces the plain sale or
+    /// lowest-price alert of the same check.
+    Free,
     /// An official store outside Steam is at least the chosen percent cheaper than Steam.
     Cheaper,
     /// A Steam bundle completes a game for less than buying its missing items one by one.
@@ -144,6 +147,21 @@ pub fn judge(
         return (Some(AlertKind::Sale), next);
     }
     (None, next)
+}
+
+/// A paid item that costs nothing right now: 100% off a base price above zero. Free-to-play items
+/// (`is_free`) and items sold for 0 all along (initial 0) are not "free now".
+pub fn is_free_now(d: &AppDetails, p: &Price) -> bool {
+    !d.is_free && p.discount_percent == 100 && p.final_ == 0 && p.initial > 0
+}
+
+/// A sale or lowest-price alert of an item that is free now becomes the single "free now" alert, so
+/// one check never raises both for the same item. Other kinds (and no alert) pass through.
+pub fn free_alert(kind: Option<AlertKind>, d: &AppDetails, p: &Price) -> Option<AlertKind> {
+    match kind {
+        Some(AlertKind::Sale | AlertKind::Low) if is_free_now(d, p) => Some(AlertKind::Free),
+        k => k,
+    }
 }
 
 /// "Coming soon" → released: alerts when an item seen unreleased is now out. The first sighting is
@@ -727,6 +745,7 @@ fn kind_str(k: AlertKind) -> &'static str {
     match k {
         AlertKind::Sale => "sale",
         AlertKind::Low => "low",
+        AlertKind::Free => "free",
         AlertKind::Cheaper => "cheaper",
         AlertKind::Bundle => "bundle",
         AlertKind::Released => "released",
@@ -793,6 +812,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
             row?;
         let kind = match kind.as_str() {
             "low" => AlertKind::Low,
+            "free" => AlertKind::Free,
             "cheaper" => AlertKind::Cheaper,
             "bundle" => AlertKind::Bundle,
             "released" => AlertKind::Released,
@@ -1090,6 +1110,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .and_then(|g| g.historical_retail);
         let silent = is_muted(&muted, d);
         let (alert, mut next) = judge(prev.get(&d.appid), p, low);
+        let alert = free_alert(alert, d, p);
         let mut cheaper_alert = None;
         let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
         if silent {
@@ -1117,14 +1138,15 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .info(),
         );
     }
-    // Lowest-ever first, then cheaper-outside-Steam, then sales; bigger discounts first inside a
+    // Free now first, then lowest-ever, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
     let rank = |k: AlertKind| match k {
-        AlertKind::Low => 0,
-        AlertKind::Cheaper => 1,
-        AlertKind::Bundle => 2,
-        AlertKind::Released => 3,
-        AlertKind::Sale => 4,
+        AlertKind::Free => 0,
+        AlertKind::Low => 1,
+        AlertKind::Cheaper => 2,
+        AlertKind::Bundle => 3,
+        AlertKind::Released => 4,
+        AlertKind::Sale => 5,
     };
     s.alerts.sort_by(|a, b| {
         rank(a.kind)
@@ -1439,6 +1461,62 @@ mod tests {
             low_notified,
             cheaper: None,
         }
+    }
+
+    #[test]
+    fn a_hundred_percent_sale_already_alerts_like_any_sale() {
+        // Behaviour before the "free now" kind existed: no guard on a final price of 0.
+        let free = price(100, 0);
+        let (a, n) = judge(Some(&prev(0, false)), &free, None);
+        assert_eq!(a, Some(AlertKind::Sale));
+        assert_eq!((n.discount, n.final_), (100, 0));
+        let (a, _) = judge(Some(&prev(0, false)), &free, Some(0));
+        assert_eq!(a, Some(AlertKind::Low));
+        // Already 100% at the previous check, or the first sighting: no alert.
+        assert_eq!(judge(Some(&prev(100, false)), &free, None).0, None);
+        assert_eq!(judge(None, &free, None).0, None);
+    }
+
+    #[test]
+    fn free_now_needs_a_paid_item_at_exactly_zero() {
+        let d = details(1, None);
+        assert!(is_free_now(&d, &price(100, 0)));
+        assert!(!is_free_now(&d, &price(99, 100)));
+        assert!(!is_free_now(&d, &price(0, 0)));
+        let mut base0 = price(100, 0);
+        base0.initial = 0;
+        assert!(!is_free_now(&d, &base0));
+        let mut f2p = details(2, None);
+        f2p.is_free = true;
+        assert!(!is_free_now(&f2p, &price(100, 0)));
+    }
+
+    #[test]
+    fn free_now_replaces_one_sale_or_low_alert_and_respects_mutes() {
+        let d = details(1, None);
+        let free = price(100, 0);
+        let sale = Some(AlertKind::Sale);
+        assert_eq!(free_alert(sale, &d, &free), Some(AlertKind::Free));
+        assert_eq!(
+            free_alert(Some(AlertKind::Low), &d, &free),
+            Some(AlertKind::Free)
+        );
+        assert_eq!(free_alert(None, &d, &free), None);
+        assert_eq!(free_alert(sale, &d, &price(50, 5000)), sale);
+        let alerts = item_alerts(&d, &free, false, free_alert(sale, &d, &free), None);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, AlertKind::Free);
+        assert_eq!((alerts[0].discount, alerts[0].price), (100, 0));
+        assert!(item_alerts(&d, &free, true, free_alert(sale, &d, &free), None).is_empty());
+    }
+
+    #[test]
+    fn free_alerts_round_trip_through_the_log() {
+        let db = Db::open_in_memory().unwrap();
+        let d = details(1, None);
+        let a = item_alerts(&d, &price(100, 0), false, Some(AlertKind::Free), None);
+        log_alerts(&db, 100, &a).unwrap();
+        assert_eq!(alert_log(&db).unwrap()[0].alert.kind, AlertKind::Free);
     }
 
     #[test]

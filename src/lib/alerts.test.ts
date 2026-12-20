@@ -5,6 +5,20 @@ import { translate } from "../i18n";
 const t = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("en", k, p);
 const a = (name: string, kind: Alert["kind"] = "sale"): Alert => ({ appid: 1, name, kind, discount: 50, price: 1999, currency: "USD" });
 
+describe("free now alert", () => {
+  const free: Alert = { appid: 7, name: "Gift", kind: "free", discount: 100, price: 0, currency: "USD" };
+  it("has its own wording, in both languages", () => {
+    const n = alertNotification([free], t, "en")!;
+    expect(n.title).toBe("Free now: Gift");
+    expect(n.body).toBe("-100% · free for now");
+    expect(alertNotification([free], (k, p) => translate("pt-BR", k, p), "pt-BR")!.title).toBe("Grátis agora: Gift");
+  });
+  it("is listed with the others", () => {
+    const n = alertNotification([free, a("Sale")], t, "en")!;
+    expect(n.body.split("\n")[0]).toBe("🎁 Gift: free now");
+  });
+});
+
 describe("alertNotification", () => {
   it("names a single item", () => {
     const n = alertNotification([a("Game", "low")], t, "en")!;

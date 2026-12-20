@@ -1,6 +1,9 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../i18n";
 import { LiveStatus } from "./LiveStatus";
+import { bestKeyshop, bestOfficial, savingVsSteam, type Comparison } from "./compare";
+import { formatPrice } from "./format";
+import type { AppDetails } from "./api";
 import { sourceErrorText } from "./errors";
 import type { useCompare } from "./useCompare";
 
@@ -44,5 +47,18 @@ export function CompareNotices({ cmp, ids }: { cmp: Cmp; ids: number[] }) {
       {/* Augmented Steam (temporary, remove when the ITAD key exists — item 66) */}
       {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>{r.viaAugmented ? t("compare.viaAugmented") : "IsThereAnyDeal"}</button>}
     </p></>
+  );
+}
+
+/** The three outside-Steam cells of a row (best official price, saving vs Steam, best keyshop). */
+export function CompareCells({ d, c, saving }: { d: AppDetails; c: Comparison | undefined; saving: ReturnType<typeof savingVsSteam> }) {
+  const { t, lang } = useI18n();
+  const money = (m: { amount: number; currency: string } | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
+  return (
+    <>
+      <td className="num">{money(bestOfficial(c))}</td>
+      <td className={saving ? "num saving" : "num"}>{saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "—"}</td>
+      <td className="num">{money(bestKeyshop(c))}</td>
+    </>
   );
 }

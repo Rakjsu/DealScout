@@ -11,13 +11,13 @@ import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 import { searchByName, splitMuted } from "../lib/listFilter";
-import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
+import { bestOfficial, lowMark, savingVsSteam } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
-import { formatPrice, formatWhen } from "../lib/format";
+import { formatWhen } from "../lib/format";
 import { LiveStatus } from "../lib/LiveStatus";
 import { Fragment } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
+import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 
 const VIEW_KEY = "dealscout_wishlist_view";
 
@@ -31,7 +31,6 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [compared, setCompared] = useState(false);
   // Typed name filter: local and not saved between visits.
   const [query, setQuery] = useState("");
-  const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   async function compareAll() {
     if (!items?.length) return;
     setCompared(true);
@@ -159,11 +158,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                       <tr>
                         <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                         <PriceCells d={d} />
-                        {compared && <>
-                          <td className="num">{money(bestOfficial(c))}</td>
-                          <td className={s ? "num saving" : "num"}>{s ? t("compare.saving", { amount: formatPrice(s.amount, d.price!.currency, lang), percent: s.percent }) : "—"}</td>
-                          <td className="num">{money(bestKeyshop(c))}</td>
-                        </>}
+                        {compared && <CompareCells d={d} c={c} saving={s} />}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
                           <button className="link" onClick={() => muted.toggle(d.appid, d.name)}>{t(muted.isMuted(d.appid) ? "mute.unmute" : "mute.button")}</button>

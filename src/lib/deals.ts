@@ -14,20 +14,33 @@ export type DealFilters = {
   sort: SortKey; source: DealSource; minDiscount: number; maxPrice: number; onlyLow: boolean; showMusic: boolean;
   /** Take muted items out of the list (shown with a badge when off). */
   hideMuted: boolean;
+  /** Needs "Compare all": only items an official store outside Steam sells for less than Steam now. */
+  onlyOutside: boolean;
+  /** Needs "Compare all": biggest saving outside Steam first. */
+  byOutside: boolean;
 };
 export const DEFAULT_DEAL_FILTERS: DealFilters = {
-  sort: "discount", source: "all", minDiscount: 0, maxPrice: 0, onlyLow: false, showMusic: false, hideMuted: true,
+  sort: "discount", source: "all", minDiscount: 0, maxPrice: 0, onlyLow: false, showMusic: false, hideMuted: true, onlyOutside: false, byOutside: false,
 };
 
-/** The deals that pass the filters, sorted. */
-export function viewDeals(deals: BestDeal[], f: DealFilters, lows: Map<number, HistoryLow>, locale: string): BestDeal[] {
-  return sortItems(
+/**
+ * The deals that pass the filters, sorted. `outside` = saving outside Steam by appid (see
+ * outsideSavings); null before any comparison, when the two outside options do nothing.
+ */
+export function viewDeals(
+  deals: BestDeal[], f: DealFilters, lows: Map<number, HistoryLow>, locale: string,
+  outside: ReadonlyMap<number, number> | null = null,
+): BestDeal[] {
+  const list = sortItems(
     deals.filter((d) =>
       (f.source === "all" || (f.source === "wishlist") === (d.gameName === null)) &&
       (f.showMusic || d.kind !== "music") &&
       discountOf(d) >= f.minDiscount &&
       (f.maxPrice === 0 || (d.price?.final ?? 0) <= f.maxPrice) &&
-      (!f.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
+      (!f.onlyLow || lowMark(d, lows.get(d.appid)) !== null) &&
+      (!outside || !f.onlyOutside || outside.has(d.appid))),
     f.sort, locale,
   );
+  // Stable: items with the same saving (or none) keep the chosen order.
+  return outside && f.byOutside ? [...list].sort((a, b) => (outside.get(b.appid) ?? 0) - (outside.get(a.appid) ?? 0)) : list;
 }

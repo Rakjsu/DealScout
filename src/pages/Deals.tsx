@@ -12,7 +12,8 @@ import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 import { searchByName, splitMuted } from "../lib/listFilter";
-import { lowMark } from "../lib/compare";
+import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
+import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
 import { bestDeals, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
 
@@ -44,6 +45,20 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   const cmp = useCompare();
   const muted = useMuted();
   const lows = useLows(cmp.anyLoading);
+  // Outside-Steam columns and filters appear only after "Compare all": a single row's result must not
+  // filter the whole list by data that only exists for that row.
+  const [compared, setCompared] = useState(false);
+  async function compareAll() {
+    if (!deals?.length) return;
+    setCompared(true);
+    // The backend caps one call at 1000 ids; the deals list rarely gets near it.
+    await cmp.fetchChunked(deals.slice(0, MAX_COMPARE_ALL).map((d) => d.appid));
+  }
+  // Saving outside Steam per item, from the same results the columns use.
+  const outside = useMemo(
+    () => (compared ? outsideSavings(deals ?? [], cmp.results) : null),
+    [deals, compared, cmp.results],
+  );
 
   const load = () => bestDeals().then((r) => { setDeals(r.deals); setHasLists(r.hasLists); setErr(""); }).catch((e) => setErr(errorText(e, t)));
   async function refreshPrices() {
@@ -68,7 +83,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   }, []);
 
   // Name search, then the usual filters; muted items leave last so "N hidden" counts only what would show.
-  const filtered = useMemo(() => viewDeals(deals ?? [], f, lows, lang), [deals, f, lows, lang]);
+  const filtered = useMemo(() => viewDeals(deals ?? [], f, lows, lang, outside), [deals, f, lows, lang, outside]);
   const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
   const { kept: shown, hidden: mutedHidden } = useMemo(
     () => splitMuted(viewed, (d) => muted.isMuted(d.appid, d.parent ?? d.gameAppid), f.hideMuted),
@@ -116,26 +131,36 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
             <AmountInput label={t("filter.maxPrice")} cents={f.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
             <label className="check"><input type="checkbox" checked={f.onlyLow} onChange={(e) => set({ onlyLow: e.target.checked })} />{t("low.filter")}</label>
             <label className="check"><input type="checkbox" checked={f.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
+            {compared && <label className="check"><input type="checkbox" checked={f.onlyOutside} onChange={(e) => set({ onlyOutside: e.target.checked })} />{t("compare.onlyOutside")}</label>}
+            {compared && <label className="check"><input type="checkbox" checked={f.byOutside} onChange={(e) => set({ byOutside: e.target.checked })} />{t("compare.sortOutside")}</label>}
             <HideMutedToggle checked={f.hideMuted} onChange={(hideMuted) => set({ hideMuted })} />
+            <CompareAllButton cmp={cmp} onClick={compareAll} disabled={deals.length === 0} />
           </div>
           <p className="help">
             {plural(t, shown.length, "deals.countOne", "deals.count")}
             {deals.length > filtered.length && <> · {plural(t, deals.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
             {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} /></>}
           </p>
+          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={deals.map((d) => d.appid)} />}
           {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           {shown.length > 0 && (
             <table>
               <thead><tr>
-                <th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th><th />
+                <th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
+                {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
+                <th />
               </tr></thead>
               <tbody>
-                {shown.slice(0, limit).map((d) => (
+                {shown.slice(0, limit).map((d) => {
+                  const c = cmp.result(d.appid)?.items[d.appid];
+                  const s = compared ? savingVsSteam(d, bestOfficial(c)) : null;
+                  return (
                   <Fragment key={d.appid}>
                     <tr>
                       <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                       <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
                       <PriceCells d={d} />
+                      {compared && <CompareCells d={d} c={c} saving={s} />}
                       <td className="actions">
                         <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
                         <button className="link" onClick={() => muted.toggle(d.appid, d.name)}>{t(muted.isMuted(d.appid) ? "mute.unmute" : "mute.button")}</button>
@@ -143,10 +168,11 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                       </td>
                     </tr>
                     {cmp.isOpen(d.appid) && (
-                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={5} onRefresh={() => cmp.refresh(d.appid)} />
+                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} onRefresh={() => cmp.refresh(d.appid)} />
                     )}
                   </Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

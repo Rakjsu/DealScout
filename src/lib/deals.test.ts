@@ -24,6 +24,24 @@ describe("viewDeals", () => {
   });
 });
 
+describe("viewDeals outside Steam", () => {
+  const outside = new Map([[1, 500], [2, 1500]]);
+  it("does nothing before a comparison", () => {
+    expect(ids(viewDeals(deals, { ...f, onlyOutside: true, byOutside: true }, new Map(), "pt-BR", null))).toEqual([2, 1]);
+  });
+  it("keeps only items cheaper outside Steam", () => {
+    expect(ids(viewDeals(deals, { ...f, onlyOutside: true }, new Map(), "pt-BR", new Map([[1, 500]])))).toEqual([1]);
+  });
+  it("puts the biggest saving first, the rest in the chosen order", () => {
+    const more = [...deals, deal(4, 3000, 70), deal(5, 4000, 60)];
+    expect(ids(viewDeals(more, f, new Map(), "pt-BR", new Map([[1, 500], [5, 900]])))).toEqual([2, 4, 5, 1]);
+    expect(ids(viewDeals(more, { ...f, byOutside: true }, new Map(), "pt-BR", new Map([[1, 500], [5, 900]])))).toEqual([5, 1, 2, 4]);
+  });
+  it("combines with the other filters", () => {
+    expect(ids(viewDeals(deals, { ...f, onlyOutside: true, source: "wishlist" }, new Map(), "pt-BR", outside))).toEqual([1]);
+  });
+});
+
 describe("DEFAULT_DEAL_FILTERS", () => {
   it("hides muted items by default", () => {
     expect(DEFAULT_DEAL_FILTERS.hideMuted).toBe(true);
