@@ -8,17 +8,15 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
-| 2º | **68** | Checagem das 6 h que não morre sozinha | É o coração de "não perder oferta": um erro inesperado hoje pode parar os avisos até reiniciar o app. Esforço pequeno. Feito; falta conferir no app. |
-| 3º | **67** | Diário do app e botão "Copiar diagnóstico" | O app roda escondido; se parar de achar ofertas, hoje não há nada para olhar. Ajuda a achar o que o 68 protege. Feito; falta conferir no app. |
-| 4º | **69** | Esconder itens silenciados das listas | Limpa a lista de 689 desejos e ~2.400 DLCs de uma vez; esforço pequeno. |
-| 5º | **70** | Caixa de busca por nome | Achar um jogo hoje é rolar ou ordenar; esforço pequeno. |
-| 6º | **71** | Comparação "mais barato fora da Steam" em Melhores ofertas | Responde "onde é mais barato" justamente na lista do que está em promoção hoje. |
-| 7º | **73** | Destaque de "grátis agora" (100% de desconto) | Conferir primeiro se o aviso já dispara; o ganho é o destaque. Esforço pequeno. |
-| 8º | **72** | Backup do banco e checagem de integridade | Silenciados, histórico de avisos e histórico de preço não dá para baixar de novo. |
-| 9º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
-| 10º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
-| 11º | **76** | Calendário de promoções da Steam | Ajuda na decisão "compro agora ou espero"; lista mantida à mão. |
-| 12º | **75** | Limpeza automática do cache | Ganho lento e baixo; fica por último. |
+| 2º | **69** | Esconder itens silenciados das listas | Limpa a lista de 689 desejos e ~2.400 DLCs de uma vez; esforço pequeno. |
+| 3º | **70** | Caixa de busca por nome | Achar um jogo hoje é rolar ou ordenar; esforço pequeno. |
+| 4º | **71** | Comparação "mais barato fora da Steam" em Melhores ofertas | Responde "onde é mais barato" justamente na lista do que está em promoção hoje. |
+| 5º | **73** | Destaque de "grátis agora" (100% de desconto) | Conferir primeiro se o aviso já dispara; o ganho é o destaque. Esforço pequeno. |
+| 6º | **72** | Backup do banco e checagem de integridade | Silenciados, histórico de avisos e histórico de preço não dá para baixar de novo. |
+| 7º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 8º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
+| 9º | **76** | Calendário de promoções da Steam | Ajuda na decisão "compro agora ou espero"; lista mantida à mão. |
+| 10º | **75** | Limpeza automática do cache | Ganho lento e baixo; fica por último. |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -47,8 +45,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 68 | 🟡 | Se uma checagem falhar de forma inesperada, o app registra o erro e segue para as próximas 6 h. Hoje o `db.rs` tem 10 `lock().unwrap()` e o laço em `watch.rs` (~1148-1170) é um `spawn` simples, sem proteção; o padrão tolerante já existe em `lib.rs:41`. É suspeita de risco, não bug reproduzido. | Um erro não para os avisos até reiniciar o app. | P |
-| 67 | 🟡 | Diário do app: arquivo pequeno com rotação (~1-2 MB) com o resumo de cada checagem, erros por fonte, pausas por limite e falhas inesperadas. Em Configurações: "Abrir pasta do log" e "Copiar diagnóstico" (versão, última checagem, último erro; sem chaves). Hoje `main.rs:2` usa `windows_subsystem = "windows"`, então os `eprintln!` somem, e o `Cargo.toml` não tem plugin de log. | Quando o app parar de achar ofertas, há o que olhar. | P-M |
 | 72 | ⬜ | Cópia diária do banco (últimas 3-5) e checagem de integridade ao abrir; se estiver corrompido, avisa e restaura a mais recente. Botão "Fazer backup agora". Não há `integrity_check`, `user_version` nem backup em `src-tauri/src`. | Protege silenciados, histórico de avisos e histórico de preço, que o app constrói e não dá para baixar de novo. | M |
 | 75 | ⬜ | Uma vez por dia apaga do cache as entradas antigas e as de jogos que saíram da lista, e mostra o tamanho do banco em Configurações. Não há `DELETE` de expiração do cache em `db.rs`, só apagar por chave. | O banco não cresce sem fim nem deixa a abertura lenta com o tempo. | P-M |
 
@@ -68,11 +64,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 ---
 
-## 🟡 Itens 68 e 67 — falta conferir no app
-- **68, o que foi feito:** o banco e o estado compartilhado passaram a ignorar o "envenenamento" de um lock (um erro com o lock aberto não derruba mais as chamadas seguintes). Cada checagem roda como tarefa própria: se der erro inesperado, ele é registrado no diário, a tela mostra "Erro inesperado" na última checagem e o laço segue; nova tentativa em 30 min. Vale também para "Checar agora" (botão e bandeja). A checagem que quebrou não conta nada como verificado e não mexe no que o app já sabe dos preços. Para isso o build final passou de `panic = "abort"` para `"unwind"` (o app fica um pouco maior).
-- **67, o que foi feito:** o app grava um diário pequeno (até ~1 MB por arquivo, guarda mais 3 antigos) com o início e o fim de cada checagem (só contagens), erros por fonte (Steam, GG.deals, IsThereAnyDeal, Augmented Steam), pausas por limite (429), início/fim/cancelamento do scan e qualquer erro inesperado (com o lugar no código). Chaves, SteamID, endereços com chave e a pasta do seu usuário são escondidos antes de gravar. Em Configurações, "Diagnóstico": **Abrir pasta do log** e **Copiar diagnóstico** (versão, sistema, se as chaves existem sim/não, Augmented Steam ligado ou não, intervalo, última checagem e último erro, último scan, tamanho do banco e as últimas 50 linhas do diário).
-- **Como testar:** em Configurações, clique **Copiar diagnóstico**, cole num bloco de notas e confira que não aparece nenhuma chave, nenhum número de 17 dígitos (SteamID) nem o nome da sua pasta de usuário. Clique **Abrir pasta do log**: abre `%LOCALAPPDATA%\com.dealscout.desktop\logs` com o arquivo `dealscout.log`. Use "Checar agora" e veja as linhas "price check started/finished" no diário. A checagem continua rodando de 6 em 6 horas (ou no intervalo escolhido).
-
 ## 🟡 Item 43 — falta conferir no app
 - **O que faz:** clicar numa notificação do DealScout mostra a janela (mesmo escondida na bandeja) e leva ao lugar certo. Aviso de preço de um item só: aba "Ofertas encontradas", rolando até a linha mais nova daquele jogo e destacando por 3 s. Aviso de vários itens ou "Checar agora" da bandeja com achados: a aba "Ofertas encontradas". Fim do scan de DLCs: aba DLCs. O aviso de teste das Configurações só mostra a janela.
 - **Limite do Windows:** o clique só é informado enquanto o aviso está visível. Depois que ele vai para a Central de Ações, clicar abre o app pelo Windows, mas o DealScout não é avisado e fica na aba em que estava. Aceito.
@@ -83,7 +74,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 - **O que falta:** hoje nenhum item seu está "em breve" (0 de 4.392), então o selo e o aviso ainda não foram vistos num caso real.
 
 ## Já feito
-Itens 1 a 28, 32, 37, 38, 41, 44 a 66 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
+Itens 1 a 28, 32, 37, 38, 41, 44 a 66, 67 e 68 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
 
 ## Números de referência (sua conta, 19/12/2026)
 611 jogos · 363 com DLC · 4.462 DLCs · 2.021 possuídas · 2.443 faltando · lista de desejos com 689 itens · primeiro scan de uns 76 min.
