@@ -14,6 +14,11 @@ DROP TABLE IF EXISTS coupons;
 CREATE TABLE IF NOT EXISTS watch_state (
   appid INTEGER PRIMARY KEY, discount INTEGER NOT NULL, final INTEGER NOT NULL,
   currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0);
+-- Every alert the price check raised, newest kept (see watch::LOG_KEEP).
+CREATE TABLE IF NOT EXISTS alert_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, appid INTEGER NOT NULL,
+  name TEXT NOT NULL, kind TEXT NOT NULL, discount INTEGER NOT NULL, price INTEGER NOT NULL,
+  currency TEXT NOT NULL);
 ";
 
 impl Db {

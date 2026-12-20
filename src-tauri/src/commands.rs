@@ -343,6 +343,18 @@ pub fn save_watch(
 }
 
 #[tauri::command]
+pub fn get_alert_log(db: State<'_, Db>) -> AppResult<Vec<watch::LoggedAlert>> {
+    watch::alert_log(&db)
+}
+
+#[tauri::command]
+pub fn clear_alert_log(app: tauri::AppHandle, db: State<'_, Db>) -> AppResult<()> {
+    watch::clear_alert_log(&db)?;
+    let _ = app.emit("watch-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn check_now(app: tauri::AppHandle) -> AppResult<watch::CheckSummary> {
     watch::run_and_emit(&app).await
 }

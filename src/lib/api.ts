@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n/en";
-import type { CheckSummary, WatchInfo } from "./alerts";
+import type { Alert, CheckSummary, WatchInfo } from "./alerts";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
@@ -9,6 +9,8 @@ export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; t
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
 /** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */
 /** scannedAt / savedAt: Unix seconds (0 = unknown). */
+/** An alert from the history; at: Unix seconds when the check raised it. */
+export type LoggedAlert = Alert & { at: number };
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number };
 export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
@@ -23,6 +25,8 @@ export const api = {
   isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
+  getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
+  clearAlertLog: () => invoke<void>("clear_alert_log"),
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),

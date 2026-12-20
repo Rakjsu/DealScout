@@ -1,0 +1,79 @@
+import { Fragment, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, errorText, type LoggedAlert } from "../lib/api";
+import { formatPrice, formatWhen } from "../lib/format";
+import { useI18n } from "../i18n";
+import { ComparePanel } from "../lib/ComparePanel";
+import { useCompare } from "../lib/useCompare";
+
+/** Everything the background price check found, newest first, so a missed notification is not lost. */
+export default function Offers() {
+  const { t, lang } = useI18n();
+  const [log, setLog] = useState<LoggedAlert[] | null>(null);
+  const [err, setErr] = useState("");
+  const cmp = useCompare();
+  // The open comparison, by row (the same item can be listed by several checks).
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const rowKey = (a: LoggedAlert) => `${a.at}-${a.appid}`;
+  function toggleCompare(a: LoggedAlert) {
+    const k = rowKey(a);
+    if (openRow === k) { setOpenRow(null); return; }
+    setOpenRow(k);
+    if (!cmp.result(a.appid) && !cmp.isLoading(a.appid)) cmp.fetchAll([a.appid]);
+  }
+
+  const load = () => api.getAlertLog().then((l) => { setLog(l); setErr(""); }).catch((e) => setErr(errorText(e, t)));
+  useEffect(() => {
+    load();
+    // A finished check (or a cleared history) changes the list.
+    const off = listen("watch-updated", () => { load(); });
+    return () => { off.then((f) => f()); };
+  }, []);
+
+  async function clear() {
+    if (!window.confirm(t("offers.clearConfirm"))) return;
+    try { await api.clearAlertLog(); } catch (e) { setErr(errorText(e, t)); }
+  }
+
+  return (
+    <section>
+      <p className="help">{t("offers.help")}</p>
+      {err && <p className="error">{err}</p>}
+      {log && log.length === 0 && <p>{t("offers.empty")}</p>}
+      {log && log.length > 0 && (
+        <>
+          <div className="controls">
+            <button className="link" onClick={clear}>{t("offers.clear")}</button>
+          </div>
+          <table>
+            <thead><tr>
+              <th>{t("offers.colWhen")}</th><th>{t("col.item")}</th><th>{t("offers.colAlert")}</th>
+              <th>{t("col.discount")}</th><th>{t("offers.colPrice")}</th><th />
+            </tr></thead>
+            <tbody>
+              {log.map((a) => (
+                <Fragment key={rowKey(a)}>
+                  <tr>
+                    <td>{formatWhen(a.at, lang)}</td>
+                    <td>{a.name}</td>
+                    <td>{a.kind === "low" ? <span className="badge">{t("offers.kindLow")}</span> : t("offers.kindSale")}</td>
+                    <td>-{a.discount}%</td>
+                    <td>{formatPrice(a.price, a.currency, lang)}</td>
+                    <td className="actions">
+                      <button onClick={() => openUrl("https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
+                      <button className="link" onClick={() => toggleCompare(a)} aria-expanded={openRow === rowKey(a)}>{t("compare.button")}</button>
+                    </td>
+                  </tr>
+                  {openRow === rowKey(a) && (
+                    <ComparePanel appid={a.appid} result={cmp.result(a.appid)} loading={cmp.isLoading(a.appid)} error={cmp.error(a.appid)} cols={6} />
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
+  );
+}

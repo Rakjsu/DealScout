@@ -111,6 +111,103 @@ pub fn judge(
     (None, next)
 }
 
+/// How many alerts the history keeps (oldest dropped first).
+pub const LOG_KEEP: i64 = 500;
+
+/// An alert as kept in the history, with when the check raised it (Unix seconds).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoggedAlert {
+    pub at: i64,
+    #[serde(flatten)]
+    pub alert: Alert,
+}
+
+fn kind_str(k: AlertKind) -> &'static str {
+    match k {
+        AlertKind::Sale => "sale",
+        AlertKind::Low => "low",
+    }
+}
+
+/// Adds a check's alerts to the history (kept even when notifications are off), trimming it.
+pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
+    if alerts.is_empty() {
+        return Ok(());
+    }
+    let mut conn = db.conn.lock().unwrap();
+    let tx = conn.transaction()?;
+    {
+        let mut st = tx.prepare(
+            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        )?;
+        for a in alerts {
+            st.execute(params![
+                at,
+                a.appid,
+                a.name,
+                kind_str(a.kind),
+                a.discount,
+                a.price,
+                a.currency
+            ])?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM alert_log WHERE id NOT IN (SELECT id FROM alert_log ORDER BY id DESC LIMIT ?1)",
+        [LOG_KEEP],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The history, newest first (same order inside one check as its notification).
+pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
+    let conn = db.conn.lock().unwrap();
+    let mut st = conn.prepare(
+        "SELECT at, appid, name, kind, discount, price, currency FROM alert_log ORDER BY at DESC, id ASC",
+    )?;
+    let mut out = Vec::new();
+    for row in st.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, u32>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, u32>(4)?,
+            r.get::<_, i64>(5)?,
+            r.get::<_, String>(6)?,
+        ))
+    })? {
+        let (at, appid, name, kind, discount, price, currency) = row?;
+        let kind = match kind.as_str() {
+            "low" => AlertKind::Low,
+            _ => AlertKind::Sale,
+        };
+        out.push(LoggedAlert {
+            at,
+            alert: Alert {
+                appid,
+                name,
+                kind,
+                discount,
+                price,
+                currency,
+            },
+        });
+    }
+    Ok(out)
+}
+
+pub fn clear_alert_log(db: &Db) -> AppResult<()> {
+    db.conn
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM alert_log", [])?;
+    Ok(())
+}
+
 fn load_prev(db: &Db) -> AppResult<HashMap<u32, Prev>> {
     let conn = db.conn.lock().unwrap();
     let mut st =
@@ -339,6 +436,10 @@ pub async fn run_and_emit(app: &AppHandle) -> AppResult<CheckSummary> {
     let summary = check(app).await;
     let db = app.state::<Db>();
     db.set_setting(LAST_SETTING, &serde_json::to_string(&summary)?)?;
+    // The history is a convenience: failing to write it must not lose the summary or the alert.
+    if let Err(e) = log_alerts(&db, summary.at, &summary.alerts) {
+        eprintln!("could not add alerts to the history: {e}");
+    }
     if !summary.alerts.is_empty() && notify_enabled(&db) {
         let _ = app.emit("price-alerts", &summary.alerts);
     }
@@ -407,6 +508,36 @@ mod tests {
         );
         let (a, _) = judge(Some(&prev(0, false)), &price(50, 5000), None);
         assert_eq!(a, Some(AlertKind::Sale));
+    }
+
+    #[test]
+    fn alert_history_keeps_newest_first_and_trims() {
+        let db = Db::open_in_memory().unwrap();
+        let a = |appid: u32, kind| Alert {
+            appid,
+            name: format!("Game {appid}"),
+            kind,
+            discount: 50,
+            price: 1990,
+            currency: "BRL".into(),
+        };
+        log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
+        log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
+        log_alerts(&db, 300, &[]).unwrap();
+        let log = alert_log(&db).unwrap();
+        let ids: Vec<(i64, u32)> = log.iter().map(|l| (l.at, l.alert.appid)).collect();
+        assert_eq!(ids, vec![(200, 3), (100, 1), (100, 2)]);
+        assert_eq!(log[1].alert, a(1, AlertKind::Low));
+        let many: Vec<Alert> = (0..LOG_KEEP as u32 + 5)
+            .map(|i| a(i, AlertKind::Sale))
+            .collect();
+        log_alerts(&db, 400, &many).unwrap();
+        let log = alert_log(&db).unwrap();
+        assert_eq!(log.len() as i64, LOG_KEEP);
+        // The oldest went first; the last check is kept whole, in its own order.
+        assert_eq!(log[0].alert.appid, 5);
+        clear_alert_log(&db).unwrap();
+        assert!(alert_log(&db).unwrap().is_empty());
     }
 
     #[test]

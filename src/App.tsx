@@ -4,12 +4,13 @@ import { useI18n } from "./i18n";
 import Wishlist from "./pages/Wishlist";
 import MissingDlcs from "./pages/MissingDlcs";
 import Settings from "./pages/Settings";
+import Offers from "./pages/Offers";
 import { listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { alertNotification, type Alert } from "./lib/alerts";
 import "./styles.css";
 
-type Tab = "wishlist" | "missingDlcs" | "settings";
+type Tab = "wishlist" | "missingDlcs" | "offers" | "settings";
 
 export default function App() {
   const { t, lang } = useI18n();
@@ -39,6 +40,7 @@ export default function App() {
   const tabs: { id: Tab; label: string }[] = [
     { id: "wishlist", label: t("tab.wishlist") },
     { id: "missingDlcs", label: t("tab.missingDlcs") },
+    { id: "offers", label: t("tab.offers") },
     { id: "settings", label: t("tab.settings") },
   ];
 
@@ -52,6 +54,7 @@ export default function App() {
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
       <div hidden={tab !== "wishlist"}><Wishlist key={generation} /></div>
       <div hidden={tab !== "missingDlcs"}><MissingDlcs key={generation} /></div>
+      {tab === "offers" && <Offers />}
       {tab === "settings" && <Settings onSaved={() => setGeneration((g) => g + 1)} />}
     </main>
   );

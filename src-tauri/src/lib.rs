@@ -150,6 +150,8 @@ pub fn run() {
             commands::get_watch,
             commands::save_watch,
             commands::check_now,
+            commands::get_alert_log,
+            commands::clear_alert_log,
             commands::set_tray_labels
         ])
         .run(tauri::generate_context!())

@@ -10,7 +10,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 1º | **29** | Testar os avisos e a bandeja no app | Já está pronto; só falta você confirmar. |
 | ✅ | **46** | Iniciar com o Windows, escondido na bandeja | Feito e confirmado no app. |
 | ✅ | **44** | Guardar a lista de desejos e o último scan no disco | Feito e confirmado no app. |
-| 4º | **47** | Mostrar na tela as ofertas que a checagem achou | Se a notificação passar batido, a oferta não se perde. Os dados já estão gravados; falta a tela. |
+| 🟡 | **47** | Mostrar na tela as ofertas que a checagem achou | Feito; falta testar no app. |
 | 5º | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Mostra na hora quais promoções valem a pena, usando o que já está no cache. Pequenos. |
 | 6º | **48** | Aba "Melhores ofertas agora" | Junta lista de desejos e DLCs em promoção numa tela só, ordenada por desconto. |
 | 7º | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Menos tropeço: salvar leva para a lista, checagem vazia explica o motivo, chave errada é detectada na hora. |
@@ -37,8 +37,8 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 |---|---|---|---|
 | 29 | 🟡 | Checagem a cada 6 h, avisos de promoção e de menor preço da história, bandeja. Falta o seu teste. | — |
 | 46 | ✅ | Caixa "Iniciar com o Windows" em Configurações; o app abre escondido na bandeja. | Os avisos funcionam sem você lembrar de abrir o app. |
-| 47 | ⬜ | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
-| 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). | Vai direto para a oferta. |
+| 47 | 🟡 | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
+| 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). Hoje o plugin de notificações do Tauri não avisa o app do clique no Windows; precisa de outro caminho (ex.: notificação nativa do Windows com ação). | Vai direto para a oferta. |
 | 56 | ⬜ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
 | 57 | ⬜ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
 | 53 | ⬜ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
@@ -103,6 +103,10 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ⬜ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 19/12/2026, falta testar no app (item 47)
+- Aba nova **Ofertas encontradas**: tudo o que a checagem de preços avisou (promoção nova ou maior, ou ★ menor preço da história), do mais novo para o mais antigo, com data, desconto e o preço no momento do aviso. Cada linha tem "Abrir na Steam" e "Comparar"; há "Limpar histórico". Guarda os 500 avisos mais recentes, mesmo com as notificações desligadas. A lista se atualiza sozinha quando uma checagem termina.
+- Revisão: 1 detalhe corrigido (avisos de uma mesma checagem agora aparecem na mesma ordem da notificação).
 
 ## ✅ Feito em 19/12/2026 (itens 44 e 46) — confirmado no app
 - **46:** Configurações → Avisos de preço ganhou "Iniciar junto com o computador (escondido na bandeja)", desligado por padrão. Ligado, o app abre no login só com o ícone da bandeja; a janela aparece pelo ícone ou abrindo o app de novo. A opção é lida do próprio Windows, então mostra o estado real. No modo de desenvolvimento ela registra o executável de teste: para valer de verdade, ligue de novo depois de instalar (item 24).
