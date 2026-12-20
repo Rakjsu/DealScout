@@ -16,7 +16,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Feito e confirmado no app. |
 | ✅ | **24, 22, 61, 62** | Instalador de verdade | Feito, instalado em Arquivos de Programas e confirmado. |
 | ✅ | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Feito, CI passando e app com a CSP nova confirmado. Falta só a captura de tela do README. |
-| 🟡 | **52, 51** | Aviso "mais barato fora da Steam" e "Quanto custa completar" | Feito; falta testar no app. |
+| ✅ | **52, 51** | Aviso "mais barato fora da Steam" e "Quanto custa completar" | Feito e confirmado no app. |
 | Depois | resto | Funcionalidades maiores (37, 41…) e visual (27) | Rendem mais com a base acima pronta. |
 
 ---
@@ -43,7 +43,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 56 | ✅ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
 | 57 | ⬜ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
 | 53 | ⬜ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
-| 52 | 🟡 | Avisar também quando uma loja oficial fora da Steam fica pelo menos X% mais barata (só lista de desejos, por causa do limite do GG.deals). | O aviso passa a cobrir o objetivo principal: onde está mais barato. |
+| 52 | ✅ | Avisar também quando uma loja oficial fora da Steam fica pelo menos X% mais barata (só lista de desejos, por causa do limite do GG.deals). | O aviso passa a cobrir o objetivo principal: onde está mais barato. |
 
 ## C. Comparar preços
 
@@ -54,7 +54,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 48 | ✅ | Aba "Melhores ofertas agora": lista de desejos e DLCs em promoção juntas, ordenadas por desconto ou economia, com preço máximo e atalho para loja e Comparar. | Responde "o que está barato hoje" numa tela só. |
 | 55 | ⬜ | "Comparar todos" em blocos, preenchendo as colunas aos poucos, com progresso e cancelar (hoje são ~7 min com "—" em tudo). | O app não parece travado e uma falha no meio não perde tudo. |
 | 60 | ⬜ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
-| 51 | 🟡 | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
+| 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
 | 41 | ⬜ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
 | 37 | ⬜ | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
@@ -105,7 +105,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 20/12/2026, falta testar (itens 52 e 51)
+## ✅ Feito em 20/12/2026 (itens 52 e 51) — confirmado no app
 - **52 — aviso "mais barato fora da Steam":** em Configurações, "Avisar quando outra loja oficial estiver mais barata que a Steam" (Desligado, 10%, 20%, 30% ou 50%; padrão 20%). A checagem automática consulta no GG.deals os jogos da lista de desejos (só ela, por causa do limite da API) e avisa quando a loja oficial mais barata fica pelo menos esse tanto abaixo da Steam. Precisa da chave do GG.deals.
   - Não inunda: a primeira vez que vê um jogo só anota a diferença; avisa quando ela passa do limite e de novo se crescer 10 pontos; mudar o limite não dispara avisos de coisas que já estavam assim.
   - As consultas de "menor preço da história" têm prioridade e são feitas à parte, então uma falha na lista de desejos não as perde. No máximo 500 consultas por checagem.
