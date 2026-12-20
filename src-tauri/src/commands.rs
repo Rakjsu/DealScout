@@ -229,6 +229,7 @@ pub async fn compare_prices(
             .prices(&db, k, &ids, &cc, fresh)
             .await
             .unwrap_or_else(|e| {
+                log::warn!("compare: {}", e.clone().with_source(Source::GgDeals));
                 ggdeals_error = Some(e.with_source(Source::GgDeals).info());
                 HashMap::new()
             }),
@@ -239,6 +240,7 @@ pub async fn compare_prices(
             .prices(&db, k, &ids, &cc, fresh)
             .await
             .unwrap_or_else(|e| {
+                log::warn!("compare: {}", e.clone().with_source(Source::Itad));
                 itad_error = Some(e.with_source(Source::Itad).info());
                 HashMap::new()
             }),
@@ -248,6 +250,9 @@ pub async fn compare_prices(
     let via_augmented = augmented_active(&db, &itad_key);
     let aug_items = if via_augmented {
         let a = aug.prices(&db, &ids, &cc, fresh).await;
+        if let Some(e) = &a.error {
+            log::warn!("compare: {}", e.clone().with_source(Source::Augmented));
+        }
         itad_error = a.error.map(|e| e.with_source(Source::Augmented).info());
         a.items
     } else {
@@ -382,7 +387,7 @@ fn save_last<T: Serialize>(db: &Db, key: &str, value: &T) {
         .map_err(AppError::from)
         .and_then(|v| db.cache_put(key, &v))
     {
-        eprintln!("could not keep a copy of {key}: {e}");
+        log::warn!("could not keep a copy of {key}: {e}");
     }
 }
 
@@ -514,6 +519,7 @@ pub async fn scan_missing_dlcs(
     let lang = valid_lang(&lang)?;
     db.set_setting(watch::LANG_SETTING, lang)?;
     let guard = state.try_start().ok_or(AppError::ScanInProgress)?;
+    log::info!("scan started (fresh: {fresh})");
     let mut outcome = async {
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
         let (id, cc) = (steam_id(&db)?, region(&db)?);
@@ -529,6 +535,7 @@ pub async fn scan_missing_dlcs(
     }
     .await;
     if matches!(outcome, Err(AppError::Cancelled)) {
+        log::info!("scan cancelled");
         // Keep the previous result (and the watch list): only an old error would hide it.
         if matches!(state.last(), Some(Err(_))) {
             state.clear_last();
@@ -541,6 +548,13 @@ pub async fn scan_missing_dlcs(
         // `failed` batches are not in the scan's items, so only fresh prices get here.
         crate::sources::steam::record_history(&db, r.items.iter().map(|m| &m.dlc));
         r.scanned_at = now_secs();
+        log::info!(
+            "scan finished: {} missing DLCs, {} bundles, {} games and {} items failed",
+            r.items.len(),
+            r.bundles.len(),
+            r.failed_games,
+            r.failed_items
+        );
         save_last(&db, scan::LAST_SCAN_KEY, &*r);
     }
     // The background price check follows the DLCs still worth buying (not covered, sold here).
@@ -555,8 +569,11 @@ pub async fn scan_missing_dlcs(
             .map_err(AppError::from)
             .and_then(|v| db.cache_put(watch::DLC_KEY, &v))
         {
-            eprintln!("could not save the DLC list for price checks: {e}");
+            log::warn!("could not save the DLC list for price checks: {e}");
         }
+    }
+    if let Err(e) = &outcome {
+        log::warn!("scan failed: {e}");
     }
     // The outcome is delivered via state + event, so a remounted page gets it too.
     state.store(outcome);

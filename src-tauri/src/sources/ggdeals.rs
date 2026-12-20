@@ -262,6 +262,7 @@ impl GgDeals {
                 .map_err(|e| AppError::from(e).with_source(Source::GgDeals))?;
             match status.as_u16() {
                 429 => {
+                    log::warn!("rate limit (HTTP 429) from GG.deals");
                     return Err(AppError::coded(
                         Code::RateLimited,
                         Some(Source::GgDeals),

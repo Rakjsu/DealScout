@@ -30,6 +30,8 @@ tokio = { version = "1.54.2", features = ["time", "sync", "process", "io-util", 
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "query"] }
 steamworks = "0.13.1"
 tauri-plugin-notification = "2"
+tauri-plugin-log = "2"
+log = "0.4"
 
 
 [dev-dependencies]
@@ -40,7 +42,8 @@ tokio = { version = "1.54.2", features = ["test-util", "net"] }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Not "abort": the price-check loop catches panics (item 68), which needs unwinding.
+panic = "unwind"
 strip = true
 
 [target.'cfg(windows)'.dependencies]

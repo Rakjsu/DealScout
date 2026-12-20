@@ -123,6 +123,9 @@ pub fn net_code_for(
 
 /// An error for an HTTP answer that was not a success (429 and 401/403 get their own codes).
 pub fn http_status_error(status: u16, source: Source) -> AppError {
+    if status == 429 {
+        log::warn!("rate limit (HTTP 429) from {}", source.label());
+    }
     AppError::coded(
         net_code(false, false, false, Some(status)),
         Some(source),

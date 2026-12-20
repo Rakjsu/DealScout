@@ -1,6 +1,9 @@
 use crate::error::AppResult;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
 
 const SECS_PER_DAY: i64 = 86_400;
 /// Rows older than this are deleted (two years).
@@ -73,6 +76,10 @@ impl Db {
     pub fn open_in_memory() -> AppResult<Db> {
         Self::init(Connection::open_in_memory()?)
     }
+    /// The connection, even after a panic poisoned the lock (see `guard`).
+    pub(crate) fn lock_conn(&self) -> MutexGuard<'_, Connection> {
+        crate::guard::lock(&self.conn)
+    }
     fn init(conn: Connection) -> AppResult<Db> {
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
@@ -83,16 +90,14 @@ impl Db {
 
     pub fn get_setting(&self, key: &str) -> AppResult<Option<String>> {
         Ok(self
-            .conn
-            .lock()
-            .unwrap()
+            .lock_conn()
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
                 r.get(0)
             })
             .optional()?)
     }
     pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn().execute(
             "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
@@ -100,9 +105,7 @@ impl Db {
     }
     pub fn cache_get(&self, key: &str, max_age_secs: i64) -> AppResult<Option<String>> {
         Ok(self
-            .conn
-            .lock()
-            .unwrap()
+            .lock_conn()
             .query_row(
                 "SELECT value FROM cache WHERE key = ?1 AND stored_at >= unixepoch() - ?2",
                 params![key, max_age_secs],
@@ -113,9 +116,7 @@ impl Db {
     /// The cached value and its age in seconds, however old; callers choose what is fresh.
     pub fn cache_get_aged(&self, key: &str) -> AppResult<Option<(String, i64)>> {
         Ok(self
-            .conn
-            .lock()
-            .unwrap()
+            .lock_conn()
             .query_row(
                 "SELECT value, unixepoch() - stored_at FROM cache WHERE key = ?1",
                 [key],
@@ -126,9 +127,7 @@ impl Db {
     /// Unix seconds when the entry was stored, however old.
     pub fn cache_stored_at(&self, key: &str) -> AppResult<Option<i64>> {
         Ok(self
-            .conn
-            .lock()
-            .unwrap()
+            .lock_conn()
             .query_row("SELECT stored_at FROM cache WHERE key = ?1", [key], |r| {
                 r.get(0)
             })
@@ -136,7 +135,7 @@ impl Db {
     }
     /// Every entry whose key starts with `prefix` (no `%`/`_` in prefixes: they are LIKE wildcards).
     pub fn cache_scan(&self, prefix: &str) -> AppResult<Vec<(String, String)>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         let mut st = conn.prepare("SELECT key, value FROM cache WHERE key LIKE ?1 || '%'")?;
         let rows = st
             .query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -145,27 +144,25 @@ impl Db {
     }
     /// Rewrites a value but keeps its age (format migrations must not make old data look fresh).
     pub fn cache_replace(&self, key: &str, value: &str) -> AppResult<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn().execute(
             "UPDATE cache SET value = ?2 WHERE key = ?1",
             params![key, value],
         )?;
         Ok(())
     }
     pub fn cache_delete(&self, key: &str) -> AppResult<()> {
-        self.conn
-            .lock()
-            .unwrap()
+        self.lock_conn()
             .execute("DELETE FROM cache WHERE key = ?1", [key])?;
         Ok(())
     }
     /// Runs raw SQL (BEGIN/COMMIT around a bulk rewrite: one fsync instead of one per row).
     pub fn exec(&self, sql: &str) -> AppResult<()> {
-        self.conn.lock().unwrap().execute_batch(sql)?;
+        self.lock_conn().execute_batch(sql)?;
         Ok(())
     }
     /// Returns freed pages to the OS (SQLite keeps them in the file otherwise).
     pub fn vacuum(&self) -> AppResult<()> {
-        self.conn.lock().unwrap().execute_batch("VACUUM")?;
+        self.lock_conn().execute_batch("VACUUM")?;
         Ok(())
     }
     /// Stores today's Steam price of each `(appid, currency, final, discount)` (the day's latest
@@ -175,7 +172,7 @@ impl Db {
             return Ok(());
         }
         let day = now.div_euclid(SECS_PER_DAY);
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn();
         let tx = conn.transaction()?;
         {
             let mut st = tx.prepare_cached(
@@ -209,7 +206,7 @@ impl Db {
     /// The stored prices of one item, oldest first, last `HISTORY_SHOWN_DAYS` days, in the currency
     /// of its most recent row. Returns `(currency, [(day, final, discount)])`.
     pub fn price_history(&self, appid: u32, now: i64) -> AppResult<Option<StoredHistory>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         let currency: Option<String> = conn
             .query_row(
                 "SELECT currency FROM price_history WHERE appid = ?1 ORDER BY day DESC, rowid DESC LIMIT 1",
@@ -233,7 +230,7 @@ impl Db {
         Ok(Some((currency, points)))
     }
     pub fn cache_put(&self, key: &str, value: &str) -> AppResult<()> {
-        self.conn.lock().unwrap().execute(
+        self.lock_conn().execute(
             "INSERT INTO cache(key,value,stored_at) VALUES(?1,?2,unixepoch())
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, stored_at = excluded.stored_at",
             params![key, value],
@@ -258,7 +255,7 @@ mod tests {
         )
         .unwrap();
         let db = Db::init(conn).unwrap();
-        let c = db.conn.lock().unwrap();
+        let c = db.lock_conn();
         let cheaper: Option<i64> = c
             .query_row(
                 "SELECT cheaper_pct FROM watch_state WHERE appid = 1",
@@ -277,6 +274,20 @@ mod tests {
         migrate(&c).unwrap();
     }
     #[test]
+    fn the_database_survives_a_panic_while_it_is_locked() {
+        let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
+        db.set_setting("k", "v").unwrap();
+        let d2 = std::sync::Arc::clone(&db);
+        let _ = std::thread::spawn(move || {
+            let _c = d2.lock_conn();
+            panic!("poisoning on purpose");
+        })
+        .join();
+        assert!(db.conn.is_poisoned());
+        assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("v"));
+        db.set_setting("k", "w").unwrap();
+    }
+    #[test]
     fn settings_roundtrip() {
         let db = Db::open_in_memory().unwrap();
         assert_eq!(db.get_setting("region").unwrap(), None);
@@ -289,9 +300,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.cache_put("k", "v").unwrap();
         assert_eq!(db.cache_get("k", 60).unwrap().as_deref(), Some("v"));
-        db.conn
-            .lock()
-            .unwrap()
+        db.lock_conn()
             .execute("UPDATE cache SET stored_at = stored_at - 120", [])
             .unwrap();
         assert_eq!(db.cache_get("k", 60).unwrap(), None);
@@ -302,9 +311,7 @@ mod tests {
         db.cache_put("a:1", "x").unwrap();
         db.cache_put("a:2", "y").unwrap();
         db.cache_put("b:1", "z").unwrap();
-        db.conn
-            .lock()
-            .unwrap()
+        db.lock_conn()
             .execute(
                 "UPDATE cache SET stored_at = stored_at - 500 WHERE key = 'a:1'",
                 [],
@@ -351,7 +358,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let now = 2000 * SECS_PER_DAY;
         {
-            let c = db.conn.lock().unwrap();
+            let c = db.lock_conn();
             for day in [1000, 1269, 1270, 1635, 1999] {
                 c.execute(
                     "INSERT INTO price_history VALUES(1, ?1, 'USD', 1000, 0)",
@@ -366,9 +373,7 @@ mod tests {
         let days: Vec<i64> = pts.iter().map(|p| p.0).collect();
         assert_eq!(days, vec![1635, 1999, 2000]);
         let stored: i64 = db
-            .conn
-            .lock()
-            .unwrap()
+            .lock_conn()
             .query_row("SELECT COUNT(*) FROM price_history", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored, 4, "1000 and 1269 were pruned, 1270 kept");

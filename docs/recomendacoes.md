@@ -8,8 +8,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
-| 2º | **68** | Checagem das 6 h que não morre sozinha | É o coração de "não perder oferta": um erro inesperado hoje pode parar os avisos até reiniciar o app. Esforço pequeno. |
-| 3º | **67** | Diário do app e botão "Copiar diagnóstico" | O app roda escondido; se parar de achar ofertas, hoje não há nada para olhar. Ajuda a achar o que o 68 protege. |
+| 2º | **68** | Checagem das 6 h que não morre sozinha | É o coração de "não perder oferta": um erro inesperado hoje pode parar os avisos até reiniciar o app. Esforço pequeno. Feito; falta conferir no app. |
+| 3º | **67** | Diário do app e botão "Copiar diagnóstico" | O app roda escondido; se parar de achar ofertas, hoje não há nada para olhar. Ajuda a achar o que o 68 protege. Feito; falta conferir no app. |
 | 4º | **69** | Esconder itens silenciados das listas | Limpa a lista de 689 desejos e ~2.400 DLCs de uma vez; esforço pequeno. |
 | 5º | **70** | Caixa de busca por nome | Achar um jogo hoje é rolar ou ordenar; esforço pequeno. |
 | 6º | **71** | Comparação "mais barato fora da Steam" em Melhores ofertas | Responde "onde é mais barato" justamente na lista do que está em promoção hoje. |
@@ -47,8 +47,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 68 | ⬜ | Se uma checagem falhar de forma inesperada, o app registra o erro e segue para as próximas 6 h. Hoje o `db.rs` tem 10 `lock().unwrap()` e o laço em `watch.rs` (~1148-1170) é um `spawn` simples, sem proteção; o padrão tolerante já existe em `lib.rs:41`. É suspeita de risco, não bug reproduzido. | Um erro não para os avisos até reiniciar o app. | P |
-| 67 | ⬜ | Diário do app: arquivo pequeno com rotação (~1-2 MB) com o resumo de cada checagem, erros por fonte, pausas por limite e falhas inesperadas. Em Configurações: "Abrir pasta do log" e "Copiar diagnóstico" (versão, última checagem, último erro; sem chaves). Hoje `main.rs:2` usa `windows_subsystem = "windows"`, então os `eprintln!` somem, e o `Cargo.toml` não tem plugin de log. | Quando o app parar de achar ofertas, há o que olhar. | P-M |
+| 68 | 🟡 | Se uma checagem falhar de forma inesperada, o app registra o erro e segue para as próximas 6 h. Hoje o `db.rs` tem 10 `lock().unwrap()` e o laço em `watch.rs` (~1148-1170) é um `spawn` simples, sem proteção; o padrão tolerante já existe em `lib.rs:41`. É suspeita de risco, não bug reproduzido. | Um erro não para os avisos até reiniciar o app. | P |
+| 67 | 🟡 | Diário do app: arquivo pequeno com rotação (~1-2 MB) com o resumo de cada checagem, erros por fonte, pausas por limite e falhas inesperadas. Em Configurações: "Abrir pasta do log" e "Copiar diagnóstico" (versão, última checagem, último erro; sem chaves). Hoje `main.rs:2` usa `windows_subsystem = "windows"`, então os `eprintln!` somem, e o `Cargo.toml` não tem plugin de log. | Quando o app parar de achar ofertas, há o que olhar. | P-M |
 | 72 | ⬜ | Cópia diária do banco (últimas 3-5) e checagem de integridade ao abrir; se estiver corrompido, avisa e restaura a mais recente. Botão "Fazer backup agora". Não há `integrity_check`, `user_version` nem backup em `src-tauri/src`. | Protege silenciados, histórico de avisos e histórico de preço, que o app constrói e não dá para baixar de novo. | M |
 | 75 | ⬜ | Uma vez por dia apaga do cache as entradas antigas e as de jogos que saíram da lista, e mostra o tamanho do banco em Configurações. Não há `DELETE` de expiração do cache em `db.rs`, só apagar por chave. | O banco não cresce sem fim nem deixa a abertura lenta com o tempo. | P-M |
 
@@ -67,6 +67,11 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 74 | ⬜ | O app avisa que há versão nova e se atualiza a partir do GitHub Releases. Não há plugin de updater no `Cargo.toml` nem no `tauri.conf.json`, e o README manda baixar dos Releases. Exige guardar uma chave de assinatura com cuidado; só compensa se for publicar versões com frequência. | O app fica meses na bandeja; cada correção deixa de pedir o instalador à mão. | M |
 
 ---
+
+## 🟡 Itens 68 e 67 — falta conferir no app
+- **68, o que foi feito:** o banco e o estado compartilhado passaram a ignorar o "envenenamento" de um lock (um erro com o lock aberto não derruba mais as chamadas seguintes). Cada checagem roda como tarefa própria: se der erro inesperado, ele é registrado no diário, a tela mostra "Erro inesperado" na última checagem e o laço segue; nova tentativa em 30 min. Vale também para "Checar agora" (botão e bandeja). A checagem que quebrou não conta nada como verificado e não mexe no que o app já sabe dos preços. Para isso o build final passou de `panic = "abort"` para `"unwind"` (o app fica um pouco maior).
+- **67, o que foi feito:** o app grava um diário pequeno (até ~1 MB por arquivo, guarda mais 3 antigos) com o início e o fim de cada checagem (só contagens), erros por fonte (Steam, GG.deals, IsThereAnyDeal, Augmented Steam), pausas por limite (429), início/fim/cancelamento do scan e qualquer erro inesperado (com o lugar no código). Chaves, SteamID, endereços com chave e a pasta do seu usuário são escondidos antes de gravar. Em Configurações, "Diagnóstico": **Abrir pasta do log** e **Copiar diagnóstico** (versão, sistema, se as chaves existem sim/não, Augmented Steam ligado ou não, intervalo, última checagem e último erro, último scan, tamanho do banco e as últimas 50 linhas do diário).
+- **Como testar:** em Configurações, clique **Copiar diagnóstico**, cole num bloco de notas e confira que não aparece nenhuma chave, nenhum número de 17 dígitos (SteamID) nem o nome da sua pasta de usuário. Clique **Abrir pasta do log**: abre `%LOCALAPPDATA%\com.dealscout.desktop\logs` com o arquivo `dealscout.log`. Use "Checar agora" e veja as linhas "price check started/finished" no diário. A checagem continua rodando de 6 em 6 horas (ou no intervalo escolhido).
 
 ## 🟡 Item 43 — falta conferir no app
 - **O que faz:** clicar numa notificação do DealScout mostra a janela (mesmo escondida na bandeja) e leva ao lugar certo. Aviso de preço de um item só: aba "Ofertas encontradas", rolando até a linha mais nova daquele jogo e destacando por 3 s. Aviso de vários itens ou "Checar agora" da bandeja com achados: a aba "Ofertas encontradas". Fim do scan de DLCs: aba DLCs. O aviso de teste das Configurações só mostra a janela.

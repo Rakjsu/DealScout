@@ -56,6 +56,10 @@ Pushing a tag such as `v0.2.0` makes GitHub Actions build the installer and atta
 - Prices outside Steam: data provided by [GG.deals](https://gg.deals/); optional [IsThereAnyDeal](https://isthereanydeal.com/).
 - Augmented Steam (temporary, off by default, unofficial): an opt-in setting that, while you have no IsThereAnyDeal key, asks `api.augmentedsteam.com` for per-store prices and the all-time low. The data is IsThereAnyDeal's, served by the Augmented Steam extension's server; it may stop working at any time and will be removed once an IsThereAnyDeal key is in use. Never used when you have an IsThereAnyDeal key.
 
+## Troubleshooting
+
+DealScout writes a small rotating log (about 1 MB per file, a few kept) to `%LOCALAPPDATA%\com.dealscout.desktop\logs`. In Settings, **Open log folder** opens it and **Copy diagnostics** copies a report (version, last check, last error, the last log lines) to paste in a bug report. The log and the report hide your API keys, your SteamID and your user folder.
+
 ## Third-party
 
 `steam_api64.dll` is Valve's Steamworks redistributable, shipped with the installer under the Steamworks SDK license. It is not kept in this repository: the build copies it from the [`steamworks-sys`](https://crates.io/crates/steamworks-sys) crate.

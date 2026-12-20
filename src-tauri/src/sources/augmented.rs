@@ -333,9 +333,7 @@ impl Augmented {
     }
 
     fn reserve(&self) -> AppResult<()> {
-        self.budget
-            .lock()
-            .unwrap()
+        crate::guard::lock(&self.budget)
             .reserve(Instant::now())
             .map_err(|_| AppError::coded(Code::RateLimited, Some(Source::Augmented), ""))
     }
@@ -357,7 +355,11 @@ impl Augmented {
         let status = r.status();
         if status.as_u16() == 429 {
             let wait = retry_after(r.headers().get("retry-after").and_then(|h| h.to_str().ok()));
-            self.budget.lock().unwrap().blocked_until = Some(Instant::now() + wait);
+            log::warn!(
+                "rate limit (HTTP 429) from Augmented Steam, paused for {} s",
+                wait.as_secs()
+            );
+            crate::guard::lock(&self.budget).blocked_until = Some(Instant::now() + wait);
         }
         if !status.is_success() {
             return Err(http_status_error(status.as_u16(), Source::Augmented));
@@ -693,7 +695,9 @@ mod tests {
         );
         let a = aug.prices(&db, &[292030], "br", false).await;
         assert!(a.error.is_some() && a.items.is_empty());
-        let until = aug.budget.lock().unwrap().blocked_until.expect("paused");
+        let until = crate::guard::lock(&aug.budget)
+            .blocked_until
+            .expect("paused");
         let left = until.saturating_duration_since(Instant::now());
         assert!(left > Duration::from_secs(100) && left <= Duration::from_secs(120));
         // The next call does not reach the network at all.
@@ -725,13 +729,11 @@ mod tests {
     async fn a_paused_source_fails_softly_and_serves_the_older_copy() {
         let db = Db::open_in_memory().unwrap();
         put(&db, "aug:292030:BR", &low_item(1299, "BRL"));
-        db.conn
-            .lock()
-            .unwrap()
+        db.lock_conn()
             .execute("UPDATE cache SET stored_at = stored_at - 100000", [])
             .unwrap();
         let aug = Augmented::new();
-        aug.budget.lock().unwrap().blocked_until = Some(Instant::now() + HOUR);
+        crate::guard::lock(&aug.budget).blocked_until = Some(Instant::now() + HOUR);
         // Expired entry + `fresh`: both would need the network, which is paused (a 429 earlier).
         for fresh in [false, true] {
             let a = aug.prices(&db, &[292030, 5], "br", fresh).await;

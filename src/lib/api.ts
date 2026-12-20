@@ -47,6 +47,10 @@ export const api = {
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
   getMuted: () => invoke<Muted[]>("get_muted"),
   setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
+  /** Opens the folder of the app log. */
+  openLogDir: () => invoke<void>("open_log_dir"),
+  /** The text to paste into a bug report (no keys, no SteamID). */
+  getDiagnostics: () => invoke<string>("get_diagnostics"),
   clearAlertLog: () => invoke<void>("clear_alert_log"),
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),

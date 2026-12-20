@@ -79,6 +79,7 @@ pub fn from_old_identifier(new_id: &str) {
     ] {
         if let Some(base) = std::env::var_os(var) {
             let base = Path::new(&base);
+            // Runs before the logger exists (it needs the app identifier), so this one stays on stderr.
             if let Err(e) = copy(&base.join(OLD_ID), &base.join(new_id)) {
                 eprintln!("migration from {OLD_ID} skipped ({var}): {e}");
             }

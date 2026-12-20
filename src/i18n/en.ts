@@ -303,5 +303,12 @@ export const en = {
   "action.showHiddenGames": "Show all games",
   "action.expand": "Show items",
   "action.collapse": "Collapse",
+  "diag.title": "Diagnostics",
+  "diag.help": "If DealScout stops finding deals, this helps to see why. The text hides your keys, your SteamID and your user folder, so it is safe to paste in a bug report.",
+  "diag.openLog": "Open log folder",
+  "diag.copy": "Copy diagnostics",
+  "diag.copied": "Diagnostics copied. Paste them where you need.",
+  "diag.copyFailed": "Could not copy automatically. Open the log folder instead, or try again.",
+  "diag.openFailed": "Could not open the log folder.",
 } as const;
 export type TranslationKey = keyof typeof en;

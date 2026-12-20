@@ -304,4 +304,11 @@ export const ptBR: Record<TranslationKey, string> = {
   "action.showHiddenGames": "Mostrar todos os jogos",
   "action.expand": "Mostrar itens",
   "action.collapse": "Recolher",
+  "diag.title": "Diagnóstico",
+  "diag.help": "Se o DealScout parar de achar ofertas, isto ajuda a ver o motivo. O texto esconde suas chaves, seu SteamID e a pasta do seu usuário, então é seguro colar num relato de problema.",
+  "diag.openLog": "Abrir pasta do log",
+  "diag.copy": "Copiar diagnóstico",
+  "diag.copied": "Diagnóstico copiado. Cole onde precisar.",
+  "diag.copyFailed": "Não foi possível copiar automaticamente. Abra a pasta do log ou tente de novo.",
+  "diag.openFailed": "Não foi possível abrir a pasta do log.",
 };

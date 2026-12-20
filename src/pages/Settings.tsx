@@ -9,6 +9,7 @@ import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
 import { sourceErrorText } from "../lib/errors";
+import { copyText } from "../lib/clipboard";
 import { useMuted } from "../lib/useMuted";
 import { languages, useI18n, type LangCode } from "../i18n";
 
@@ -96,6 +97,19 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
   }
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  const [diagMsg, setDiagMsg] = useState("");
+  const [diagErr, setDiagErr] = useState("");
+  async function copyDiagnostics() {
+    setDiagMsg(""); setDiagErr("");
+    try {
+      const ok = await copyText(await api.getDiagnostics());
+      if (ok) setDiagMsg(t("diag.copied")); else setDiagErr(t("diag.copyFailed"));
+    } catch (e) { setDiagErr(errorText(e, t)); }
+  }
+  async function openLog() {
+    setDiagMsg(""); setDiagErr("");
+    try { await api.openLogDir(); } catch { setDiagErr(t("diag.openFailed")); }
+  }
 
   useEffect(() => {
     api.getSettings().then((s) => {
@@ -259,6 +273,14 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
           ))}
         </ul>
       )}
+      </div>
+      <div className="card">
+      <h3>{t("diag.title")}</h3>
+      <p className="help">{t("diag.help")}</p>
+      <button onClick={openLog}>{t("diag.openLog")}</button>
+      <button onClick={copyDiagnostics}>{t("diag.copy")}</button>
+      <LiveStatus block className="ok" text={diagMsg} />
+      {diagErr && <p className="error" role="alert">{diagErr}</p>}
       </div>
       <LiveStatus block className="ok" text={msg} />
       {err && <p className="error" role="alert">{err}</p>}

@@ -5,6 +5,7 @@
 use crate::{
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
+    guard,
     scan::{GameBundle, ScanResult, ScanState},
     secrets,
     sources::{
@@ -199,7 +200,7 @@ pub fn release_step(
 }
 
 fn load_release_state(db: &Db) -> AppResult<HashMap<u32, bool>> {
-    let conn = db.conn.lock().unwrap();
+    let conn = db.lock_conn();
     let mut st = conn.prepare("SELECT appid, coming_soon FROM release_state")?;
     let rows = st
         .query_map([], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)? != 0)))?
@@ -208,7 +209,7 @@ fn load_release_state(db: &Db) -> AppResult<HashMap<u32, bool>> {
 }
 
 fn store_release_state(db: &Db, states: &[(u32, bool)]) -> AppResult<()> {
-    let mut conn = db.conn.lock().unwrap();
+    let mut conn = db.lock_conn();
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
@@ -461,7 +462,7 @@ pub fn bundle_alerts(
 }
 
 fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
-    let conn = db.conn.lock().unwrap();
+    let conn = db.lock_conn();
     let mut st = conn.prepare("SELECT bundleid, game_appid, saving_pct FROM bundle_state")?;
     let rows = st
         .query_map([], |r| {
@@ -475,7 +476,7 @@ fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
 }
 
 fn store_bundle_state(db: &Db, states: &[(BundleKey, Option<u32>)]) -> AppResult<()> {
-    let mut conn = db.conn.lock().unwrap();
+    let mut conn = db.lock_conn();
     let tx = conn.transaction()?;
     for ((bundleid, game), pct) in states {
         match pct {
@@ -529,10 +530,7 @@ pub fn stale_bundle_states(
 
 /// Forgets every stored bundle saving (another account or region: they belong to the old one).
 pub fn clear_bundle_state(db: &Db) -> AppResult<()> {
-    db.conn
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM bundle_state", [])?;
+    db.lock_conn().execute("DELETE FROM bundle_state", [])?;
     Ok(())
 }
 
@@ -596,7 +594,7 @@ pub fn muted_list(db: &Db) -> AppResult<Vec<Muted>> {
         return Ok(Vec::new());
     };
     Ok(serde_json::from_str(&raw).unwrap_or_else(|e| {
-        eprintln!("muted list is damaged, treating it as empty: {e}");
+        log::warn!("muted list is damaged, treating it as empty: {e}");
         Vec::new()
     }))
 }
@@ -716,7 +714,7 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
     if alerts.is_empty() {
         return Ok(());
     }
-    let mut conn = db.conn.lock().unwrap();
+    let mut conn = db.lock_conn();
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
@@ -748,7 +746,7 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
 
 /// The history, newest first (same order inside one check as its notification).
 pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
-    let conn = db.conn.lock().unwrap();
+    let conn = db.lock_conn();
     let mut st = conn.prepare(
         "SELECT at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name FROM alert_log ORDER BY at DESC, id ASC",
     )?;
@@ -795,15 +793,12 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
 }
 
 pub fn clear_alert_log(db: &Db) -> AppResult<()> {
-    db.conn
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM alert_log", [])?;
+    db.lock_conn().execute("DELETE FROM alert_log", [])?;
     Ok(())
 }
 
 fn load_prev(db: &Db) -> AppResult<HashMap<u32, Prev>> {
-    let conn = db.conn.lock().unwrap();
+    let conn = db.lock_conn();
     let mut st = conn.prepare(
         "SELECT appid, discount, final, currency, low_notified, cheaper_pct FROM watch_state",
     )?;
@@ -825,7 +820,7 @@ fn load_prev(db: &Db) -> AppResult<HashMap<u32, Prev>> {
 }
 
 fn store_prev(db: &Db, states: &[(u32, Prev)]) -> AppResult<()> {
-    let mut conn = db.conn.lock().unwrap();
+    let mut conn = db.lock_conn();
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
@@ -926,16 +921,24 @@ impl Drop for Running<'_> {
     }
 }
 
-async fn check(app: &AppHandle, fresh: bool) -> CheckSummary {
+async fn check(app: AppHandle, fresh: bool) -> CheckSummary {
     let db = app.state::<Db>();
     let mut s = CheckSummary {
         at: now(),
         ..Default::default()
     };
-    if let Err(e) = check_into(app, &db, &mut s, fresh).await {
+    if let Err(e) = check_into(&app, &db, &mut s, fresh).await {
+        log::warn!("price check failed: {e}");
         s.error = Some(e.info());
     }
     s
+}
+
+/// Keeps a failed source for the summary and logs it (the log is where a hidden app can be inspected).
+fn note_error(errors: &mut Vec<ErrorInfo>, e: AppError, source: Source) {
+    let e = e.with_source(source);
+    log::warn!("price check: {e}");
+    errors.push(e.info());
 }
 
 fn empty_reason(has_account: bool) -> &'static str {
@@ -967,7 +970,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                 wishlist.extend(w.iter().copied());
                 ids.extend(w)
             }
-            Err(e) => errors.push(e.with_source(Source::Steam).info()),
+            Err(e) => note_error(&mut errors, e, Source::Steam),
         }
     }
     ids.sort_unstable();
@@ -1023,7 +1026,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         let room = MAX_LOW_LOOKUPS.saturating_sub(lookups.len());
         let (extra, dropped) = cheaper_extra_ids(&items, &wishlist, &have, room);
         if dropped > 0 {
-            eprintln!(
+            log::warn!(
                 "price check: {dropped} wishlist items left out of the GG.deals lookup (cap {MAX_LOW_LOOKUPS})"
             );
         }
@@ -1043,7 +1046,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                 .await
             {
                 Ok(m) => lows.extend(m),
-                Err(e) => errors.push(e.with_source(Source::GgDeals).info()),
+                Err(e) => note_error(&mut errors, e, Source::GgDeals),
             }
         }
     }
@@ -1076,10 +1079,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .extend(item_alerts(d, p, silent, alert, cheaper_alert));
         states.push((d.appid, next));
     }
-    store_prev(db, &states)?;
     match bundle_step(&steam, db, &cc, &priced, &muted, threshold).await {
         Ok(a) => s.alerts.extend(a),
-        Err(e) => errors.push(e.with_source(Source::Steam).info()),
+        Err(e) => note_error(&mut errors, e, Source::Steam),
     }
     if s.failed > 0 {
         errors.push(
@@ -1106,6 +1108,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .then(b.discount.cmp(&a.discount))
             .then(a.appid.cmp(&b.appid))
     });
+    // Last on purpose: a panic in the steps above must leave the baseline as it was, so the same
+    // discounts are alerted again by the next check.
+    store_prev(db, &states)?;
     set_errors(s, errors);
     Ok(())
 }
@@ -1129,12 +1134,23 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     }
     let _guard = Running(&state.running);
     let _ = app.emit("watch-updated", ());
-    let summary = check(app, fresh).await;
+    log::info!("price check started (fresh: {fresh})");
+    // Its own task: a panic inside the check becomes a failed summary instead of ending the caller
+    // (the 6 h loop, the tray click or the command). The stored baseline is only written near the
+    // end of a good check, so a crash leaves it as it was.
+    let summary = match guard::catch_panic(check(app.clone(), fresh)).await {
+        Ok(s) => s,
+        Err(msg) => {
+            log::error!("price check crashed: {msg}");
+            crashed_summary()
+        }
+    };
+    log_summary(&summary);
     let db = app.state::<Db>();
     db.set_setting(LAST_SETTING, &serde_json::to_string(&summary)?)?;
     // The history is a convenience: failing to write it must not lose the summary or the alert.
     if let Err(e) = log_alerts(&db, summary.at, &summary.alerts) {
-        eprintln!("could not add alerts to the history: {e}");
+        log::warn!("could not add alerts to the history: {e}");
     }
     if !summary.alerts.is_empty() && notify_enabled(&db) {
         let _ = app.emit("price-alerts", &summary.alerts);
@@ -1144,35 +1160,127 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     Ok(summary)
 }
 
-/// The periodic loop, started once at app setup.
+/// What the log says about a finished check: counts and the first error, never item names.
+fn log_summary(s: &CheckSummary) {
+    let first = s
+        .error
+        .as_ref()
+        .map(|e| format!("{}: {}", e.code, e.message))
+        .unwrap_or_else(|| "none".into());
+    log::info!(
+        "price check finished: {} checked, {} failed, {} alerts, {} more errors, first error: {first}",
+        s.checked,
+        s.failed,
+        s.alerts.len(),
+        s.more_errors
+    );
+}
+
+/// The summary kept when a check (or the loop around it) panicked: nothing counts as checked and
+/// the error makes the next try come after `RETRY_AFTER_FAILURE`.
+fn crashed_summary() -> CheckSummary {
+    CheckSummary {
+        at: now(),
+        error: Some(
+            AppError::coded(Code::Internal, None, "the price check stopped unexpectedly").info(),
+        ),
+        ..Default::default()
+    }
+}
+
+/// Stores `crashed_summary` so the screen shows the failure and the retry timer starts.
+fn record_crash(app: &AppHandle) {
+    if let Some(db) = app.try_state::<Db>()
+        && let Ok(json) = serde_json::to_string(&crashed_summary())
+    {
+        let _ = db.set_setting(LAST_SETTING, &json);
+    }
+    let _ = app.emit("watch-updated", ());
+}
+
+/// One pass of the periodic loop: waits until a check is due, runs it, and returns (the caller
+/// asks again, so changes to the interval and a finished scan are noticed).
+async fn tick(app: &AppHandle) {
+    let db = app.state::<Db>();
+    let hours = interval_hours(&db).unwrap_or(DEFAULT_HOURS);
+    let due = next_due(last_summary(&db).ok().flatten().as_ref(), hours);
+    let wait = due - now();
+    if wait > 0 {
+        tokio::time::sleep(Duration::from_secs(wait.min(MAX_SLEEP) as u64)).await;
+        return;
+    }
+    // A scan uses the same Steam rate limit; wait for it to finish.
+    if app.state::<ScanState>().is_running() {
+        tokio::time::sleep(BUSY_RETRY).await;
+        return;
+    }
+    if let Err(e) = run_and_emit(app, false).await {
+        log::warn!("price check skipped: {e}");
+        tokio::time::sleep(BUSY_RETRY).await;
+    }
+}
+
+/// The periodic loop, started once at app setup. Each pass is supervised: a panic is logged,
+/// shown as a failed check and followed by a pause, never the end of the loop.
 pub fn spawn(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(STARTUP_DELAY).await;
-        loop {
-            let db = app.state::<Db>();
-            let hours = interval_hours(&db).unwrap_or(DEFAULT_HOURS);
-            let due = next_due(last_summary(&db).ok().flatten().as_ref(), hours);
-            let wait = due - now();
-            if wait > 0 {
-                tokio::time::sleep(Duration::from_secs(wait.min(MAX_SLEEP) as u64)).await;
-                continue;
-            }
-            // A scan uses the same Steam rate limit; wait for it to finish.
-            if app.state::<ScanState>().is_running() {
-                tokio::time::sleep(BUSY_RETRY).await;
-                continue;
-            }
-            if let Err(e) = run_and_emit(&app, false).await {
-                eprintln!("price check skipped: {e}");
-                tokio::time::sleep(BUSY_RETRY).await;
-            }
-        }
+        let for_tick = app.clone();
+        let for_failure = app.clone();
+        guard::supervise(
+            move || {
+                let app = for_tick.clone();
+                async move { tick(&app).await }
+            },
+            BUSY_RETRY,
+            || true,
+            move |_| record_crash(&for_failure),
+        )
+        .await;
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crashed_check_counts_nothing_and_is_retried_soon() {
+        let s = crashed_summary();
+        assert_eq!((s.checked, s.failed, s.alerts.len()), (0, 0, 0));
+        assert!(s.empty.is_none(), "it is a failure, not an empty check");
+        assert_eq!(s.error.as_ref().map(|e| e.code.as_str()), Some("internal"));
+        assert_eq!(next_due(Some(&s), 6), s.at + RETRY_AFTER_FAILURE);
+    }
+
+    #[test]
+    fn a_crash_summary_is_stored_without_touching_the_baseline() {
+        let db = Db::open_in_memory().unwrap();
+        store_prev(
+            &db,
+            &[(
+                7,
+                Prev {
+                    discount: 50,
+                    final_: 500,
+                    currency: "USD".into(),
+                    low_notified: true,
+                    cheaper: None,
+                },
+            )],
+        )
+        .unwrap();
+        db.set_setting(
+            LAST_SETTING,
+            &serde_json::to_string(&crashed_summary()).unwrap(),
+        )
+        .unwrap();
+        let prev = load_prev(&db).unwrap();
+        assert_eq!(prev.get(&7).map(|p| p.final_), Some(500));
+        let last = last_summary(&db).unwrap().unwrap();
+        assert_eq!(last.checked, 0);
+        assert!(last.error.is_some());
+    }
 
     fn details(appid: u32, parent: Option<u32>) -> AppDetails {
         AppDetails {

@@ -1,7 +1,9 @@
 mod commands;
 mod coverage;
 mod db;
+mod diag;
 mod error;
+mod guard;
 mod migrate;
 mod notify_open;
 pub mod ownership;
@@ -111,6 +113,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diag::install_panic_hook();
     let context = tauri::generate_context!();
     migrate::from_old_identifier(&context.config().identifier);
     let builder = tauri::Builder::default();
@@ -127,6 +130,7 @@ pub fn run() {
             .build(),
     );
     builder
+        .plugin(diag::plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
@@ -148,7 +152,7 @@ pub fn run() {
             let db = db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?;
             // One-time shrink of the old cache format; on failure the app still works with it.
             if let Err(e) = sources::steam::compact_cache(&db) {
-                eprintln!("cache compaction skipped: {e}");
+                log::warn!("cache compaction skipped: {e}");
             }
             app.manage(db);
             app.manage(sources::steam::Steam::new());
@@ -170,7 +174,7 @@ pub fn run() {
             let has_tray = match build_tray(app) {
                 Ok(()) => true,
                 Err(e) => {
-                    eprintln!("tray icon unavailable: {e}");
+                    log::warn!("tray icon unavailable: {e}");
                     false
                 }
             };
@@ -179,6 +183,11 @@ pub fn run() {
             if !(has_tray && std::env::args().any(|a| a == AUTOSTART_ARG)) {
                 show_main(app.handle());
             }
+            log::info!(
+                "DealScout {} started ({})",
+                app.package_info().version,
+                std::env::consts::OS
+            );
             watch::spawn(app.handle().clone());
             Ok(())
         })
@@ -208,7 +217,9 @@ pub fn run() {
             commands::get_muted,
             commands::set_muted,
             commands::set_tray_labels,
-            commands::take_pending_open
+            commands::take_pending_open,
+            diag::open_log_dir,
+            diag::get_diagnostics
         ])
         .run(context)
         .expect("error while running DealScout");

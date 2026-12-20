@@ -162,7 +162,7 @@ async fn game_bundles(
     let mut known = owned.clone();
     match ownership::owned_subset(&apps).await {
         Ok(o) => known.extend(o),
-        Err(e) => eprintln!("bundle ownership check skipped: {e}"),
+        Err(e) => log::warn!("bundle ownership check skipped: {e}"),
     }
     Ok(build_game_bundles(items, &known, &ids_by_game, &details))
 }
@@ -481,7 +481,7 @@ pub async fn run(
             Ok(_) => {}
             Err(e) => {
                 failed_games += 1;
-                eprintln!("game {} skipped: {e}", g.appid);
+                log::warn!("game {} skipped: {e}", g.appid);
             }
         }
         on_progress(Progress {
@@ -549,13 +549,13 @@ pub async fn run(
             apply_verdicts(&mut out, &cov, &inc);
         }
         // Safe direction: nothing is hidden. Logged so a missing verdict is diagnosable.
-        Err(e) => eprintln!("pass coverage skipped: {e}"),
+        Err(e) => log::warn!("pass coverage skipped: {e}"),
     }
     // Best effort too: without it the screen just shows no bundles.
     let bundles = match game_bundles(steam, db, cc, &out, &owned, &on_progress).await {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("bundles skipped: {e}");
+            log::warn!("bundles skipped: {e}");
             Vec::new()
         }
     };
@@ -600,7 +600,7 @@ async fn add_page_dlcs(
                 }
             }
             Err(e) => {
-                eprintln!("dlc page of {} skipped: {e}", g.appid);
+                log::warn!("dlc page of {} skipped: {e}", g.appid);
                 fails += 1;
             }
         }
@@ -612,7 +612,7 @@ async fn add_page_dlcs(
         // The store is rejecting requests: stop hammering it (best effort phase, the lists from
         // the other two sources stay as they are).
         if fails >= DLC_PAGE_MAX_FAILS {
-            eprintln!("dlc page: {fails} failures in a row, phase stopped");
+            log::warn!("dlc page: {fails} failures in a row, phase stopped");
             break;
         }
     }
@@ -626,7 +626,7 @@ async fn add_page_dlcs(
     {
         Ok(f) => f.items,
         Err(e) => {
-            eprintln!("dlc page validation skipped: {e}");
+            log::warn!("dlc page validation skipped: {e}");
             return;
         }
     };
@@ -636,7 +636,7 @@ async fn add_page_dlcs(
         dropped_total += dropped;
         dlc_by_game[i].1.extend(kept);
     }
-    eprintln!("dlc page: {dropped_total} ids dropped (not DLC of that game or not listed)");
+    log::info!("dlc page: {dropped_total} ids dropped (not DLC of that game or not listed)");
 }
 
 /// Coverage verdicts and pass contents, both keyed by (game, pass).

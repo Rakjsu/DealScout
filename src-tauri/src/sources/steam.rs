@@ -83,7 +83,7 @@ pub fn record_history<'a>(db: &Db, items: impl IntoIterator<Item = &'a AppDetail
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     if let Err(e) = db.record_prices(&rows, now) {
-        eprintln!("could not record the price history: {e}");
+        log::warn!("could not record the price history: {e}");
     }
 }
 
@@ -145,7 +145,7 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
     let price = d.get("price_overview").and_then(|p| {
         let parsed = parse_price(p);
         if parsed.is_none() {
-            eprintln!("app {appid}: malformed price_overview ignored");
+            log::warn!("app {appid}: malformed price_overview ignored");
         }
         parsed
     });
@@ -928,7 +928,7 @@ impl Steam {
                         got = Some(m);
                         break;
                     }
-                    Err(e) if attempt > 0 => eprintln!("dlc index batch skipped: {e}"),
+                    Err(e) if attempt > 0 => log::warn!("dlc index batch skipped: {e}"),
                     Err(_) => {}
                 }
             }
@@ -1124,7 +1124,7 @@ impl Steam {
                     }
                 }
                 Err(e) => {
-                    eprintln!("store batch of {} apps failed: {e}", chunk.len());
+                    log::warn!("store batch of {} apps failed: {e}", chunk.len());
                     out.failed.extend_from_slice(chunk);
                 }
             }
@@ -1174,7 +1174,7 @@ impl Steam {
                 Ok(f) => f,
                 Err(e) => {
                     // No verdict for these passes (safe); logged so it is diagnosable.
-                    eprintln!("pass descriptions skipped for {} apps: {e}", chunk.len());
+                    log::warn!("pass descriptions skipped for {} apps: {e}", chunk.len());
                     continue;
                 }
             };
@@ -1237,7 +1237,7 @@ impl Steam {
                         }
                     }
                 }
-                Err(e) => eprintln!("bundle ids skipped for {} apps: {e}", chunk.len()),
+                Err(e) => log::warn!("bundle ids skipped for {} apps: {e}", chunk.len()),
             }
         }
         Ok(out)
@@ -1294,7 +1294,7 @@ impl Steam {
                         }
                     }
                 }
-                Err(e) => eprintln!("bundle details skipped for {} bundles: {e}", chunk.len()),
+                Err(e) => log::warn!("bundle details skipped for {} bundles: {e}", chunk.len()),
             }
         }
         Ok(out)
@@ -1891,9 +1891,7 @@ mod tests {
         .unwrap();
         db.cache_put("appdetails:1:br:brazilian", NOT_LISTED)
             .unwrap();
-        db.conn
-            .lock()
-            .unwrap()
+        db.lock_conn()
             .execute("UPDATE cache SET stored_at = stored_at - 1000", [])
             .unwrap();
         compact_cache(&db).unwrap();
