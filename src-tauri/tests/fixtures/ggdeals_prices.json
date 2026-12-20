@@ -1,0 +1,28 @@
+{
+ "success": true,
+ "data": {
+  "220": {
+   "title": "Example Game",
+   "url": "https://gg.deals/game/example-game/",
+   "prices": {
+    "currentRetail": "9.99",
+    "currentKeyshops": "6.49",
+    "historicalRetail": "1.99",
+    "historicalKeyshops": "0.89",
+    "currency": "BRL"
+   }
+  },
+  "221": {
+   "title": "Example DLC",
+   "url": "https://gg.deals/dlc/example-dlc/",
+   "prices": {
+    "currentRetail": "12",
+    "currentKeyshops": null,
+    "historicalRetail": "4.5",
+    "historicalKeyshops": null,
+    "currency": "BRL"
+   }
+  },
+  "999999999": null
+ }
+}

@@ -9,6 +9,9 @@ import {
 } from "../lib/dlcView";
 import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
+import { ComparePanel } from "../lib/ComparePanel";
+import { useCompare } from "../lib/useCompare";
+import { Fragment } from "react";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
@@ -27,6 +30,7 @@ export default function MissingDlcs() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<MissingDlc[] | null>(null);
   const [failed, setFailed] = useState(0);
+  const cmp = useCompare();
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
@@ -142,7 +146,8 @@ export default function MissingDlcs() {
                   <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
                   <tbody>
                     {g.items.map((d) => (
-                      <tr key={d.appid}>
+                      <Fragment key={d.appid}>
+                      <tr>
                         <td>
                           {d.name}
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
@@ -151,8 +156,15 @@ export default function MissingDlcs() {
                           )}
                         </td>
                         <PriceCells d={d} />
-                        <td><button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button></td>
+                        <td className="actions">
+                          <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
+                          <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
+                        </td>
                       </tr>
+                      {cmp.isOpen(d.appid) && (
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={4} />
+                      )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>

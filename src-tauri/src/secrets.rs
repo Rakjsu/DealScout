@@ -1,6 +1,8 @@
 use crate::error::{AppError, AppResult};
 const SERVICE: &str = "DealScout";
 pub const STEAM_KEY: &str = "steam_api_key";
+pub const GGDEALS_KEY: &str = "ggdeals_api_key";
+pub const ITAD_KEY: &str = "itad_api_key";
 
 fn entry(name: &str) -> AppResult<keyring::Entry> {
     keyring::Entry::new(SERVICE, name).map_err(|e| AppError::Other(e.to_string()))

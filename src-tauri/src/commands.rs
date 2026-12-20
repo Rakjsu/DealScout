@@ -2,9 +2,14 @@ use crate::{
     db::Db,
     error::{AppError, AppResult},
     scan, secrets,
-    sources::steam::{AppDetails, Steam},
+    sources::{
+        ggdeals::{GgDeals, GgPrices},
+        itad::{Itad, ItadPrices},
+        steam::{AppDetails, Steam},
+    },
 };
 use serde::Serialize;
+use std::collections::HashMap;
 use tauri::{Emitter, State};
 
 #[derive(Serialize)]
@@ -13,6 +18,8 @@ pub struct Settings {
     steam_id: Option<String>,
     region: Option<String>,
     has_steam_key: bool,
+    has_ggdeals_key: bool,
+    has_itad_key: bool,
 }
 
 #[tauri::command]
@@ -21,6 +28,8 @@ pub fn get_settings(db: State<'_, Db>) -> AppResult<Settings> {
         steam_id: db.get_setting("steam_id")?,
         region: db.get_setting("region")?,
         has_steam_key: secrets::get(secrets::STEAM_KEY)?.is_some(),
+        has_ggdeals_key: secrets::get(secrets::GGDEALS_KEY)?.is_some(),
+        has_itad_key: secrets::get(secrets::ITAD_KEY)?.is_some(),
     })
 }
 
@@ -74,6 +83,89 @@ fn valid_key(s: &str) -> AppResult<&str> {
 #[tauri::command]
 pub fn save_steam_key(key: String) -> AppResult<()> {
     secrets::set(secrets::STEAM_KEY, valid_key(&key)?)
+}
+
+/// Saves the key of a price source ("ggdeals" or "itad") in the system keychain.
+#[tauri::command]
+pub fn save_api_key(service: String, key: String) -> AppResult<()> {
+    let name = match service.as_str() {
+        "ggdeals" => secrets::GGDEALS_KEY,
+        "itad" => secrets::ITAD_KEY,
+        _ => return Err(AppError::InvalidInput),
+    };
+    secrets::set(name, valid_key(&key)?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    gg: Option<GgPrices>,
+    itad: Option<ItadPrices>,
+}
+
+/// Prices outside Steam for some apps. A source without a key is skipped (`has*Key` false); a
+/// source that fails reports its error and the other one still answers.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareResult {
+    items: HashMap<u32, Comparison>,
+    has_ggdeals_key: bool,
+    has_itad_key: bool,
+    ggdeals_error: Option<String>,
+    itad_error: Option<String>,
+}
+
+/// Upper bound per call: a whole wishlist, not the whole DLC list (GG.deals quota).
+const MAX_COMPARE: usize = 1000;
+
+#[tauri::command]
+pub async fn compare_prices(
+    db: State<'_, Db>,
+    gg: State<'_, GgDeals>,
+    itad: State<'_, Itad>,
+    ids: Vec<u32>,
+) -> AppResult<CompareResult> {
+    if ids.is_empty() || ids.len() > MAX_COMPARE {
+        return Err(AppError::InvalidInput);
+    }
+    let cc = region(&db)?;
+    let gg_key = secrets::get(secrets::GGDEALS_KEY)?;
+    let itad_key = secrets::get(secrets::ITAD_KEY)?;
+    let mut ggdeals_error = None;
+    let mut itad_error = None;
+    let gg_prices = match &gg_key {
+        Some(k) => gg.prices(&db, k, &ids, &cc).await.unwrap_or_else(|e| {
+            ggdeals_error = Some(e.to_string());
+            HashMap::new()
+        }),
+        None => HashMap::new(),
+    };
+    let itad_prices = match &itad_key {
+        Some(k) => itad.prices(&db, k, &ids, &cc).await.unwrap_or_else(|e| {
+            itad_error = Some(e.to_string());
+            HashMap::new()
+        }),
+        None => HashMap::new(),
+    };
+    let items = ids
+        .iter()
+        .map(|id| {
+            (
+                *id,
+                Comparison {
+                    gg: gg_prices.get(id).cloned().flatten(),
+                    itad: itad_prices.get(id).cloned(),
+                },
+            )
+        })
+        .collect();
+    Ok(CompareResult {
+        items,
+        has_ggdeals_key: gg_key.is_some(),
+        has_itad_key: itad_key.is_some(),
+        ggdeals_error,
+        itad_error,
+    })
 }
 
 fn region(db: &Db) -> AppResult<String> {

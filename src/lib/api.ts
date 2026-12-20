@@ -9,13 +9,14 @@ export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails;
 /** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number };
 export type WishlistResult = { items: AppDetails[]; failed: number };
-export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean };
+export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
 export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput"; message: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
   saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
+  saveApiKey: (service: "ggdeals" | "itad", key: string) => invoke<void>("save_api_key", { service, key }),
   getWishlist: (lang: string) => invoke<WishlistResult>("get_wishlist", { lang }),
   isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),

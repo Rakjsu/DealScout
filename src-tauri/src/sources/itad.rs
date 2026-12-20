@@ -1,0 +1,327 @@
+//! IsThereAnyDeal API v2: current price in each tracked store and historical lows. Lookup of
+//! Steam app ids needs no key; prices need one (registration of new apps is paused until 2027,
+//! so this source stays off until the user has a key). Docs: https://docs.isthereanydeal.com/
+use crate::{
+    db::Db,
+    error::{AppError, AppResult},
+    ratelimit::RateLimiter,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::time::Duration;
+
+const API: &str = "https://api.isthereanydeal.com";
+/// prices/v3 accepts 1..=200 game ids per call.
+pub const BATCH: usize = 200;
+pub const PRICE_TTL: i64 = 6 * 3600;
+/// Steam app id -> ITAD game id never changes once found; a miss may be fixed later.
+const ID_TTL: i64 = 90 * 24 * 3600;
+const MISS_TTL: i64 = 7 * 24 * 3600;
+const NONE: &str = "null";
+/// ITAD's id for the Steam store.
+const STEAM_SHOP: u32 = 61;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Money {
+    /// Cents of `currency`.
+    pub amount: i64,
+    pub currency: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Deal {
+    pub shop_id: u32,
+    pub shop: String,
+    pub price: Money,
+    pub regular: Money,
+    /// Discount in percent.
+    pub cut: u32,
+    /// Coupon code needed for this price, if any.
+    pub voucher: Option<String>,
+    /// Lowest price ever in this store.
+    pub store_low: Option<Money>,
+    /// ITAD redirect link (kept as returned: it carries their affiliate tags, which must stay).
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ItadPrices {
+    /// Cheapest first.
+    pub deals: Vec<Deal>,
+    /// Lowest price ever across stores.
+    pub history_low: Option<Money>,
+}
+
+fn money(v: &Value) -> Option<Money> {
+    Some(Money {
+        amount: v["amountInt"].as_i64()?,
+        currency: v["currency"].as_str()?.to_string(),
+    })
+}
+
+/// `POST /lookup/id/shop/61/v1` answer: `{"app/<id>": "<uuid>" | null}`.
+pub fn parse_lookup(json: &str) -> AppResult<HashMap<u32, Option<String>>> {
+    let v: Value = serde_json::from_str(json)?;
+    let obj = v
+        .as_object()
+        .ok_or_else(|| AppError::Parse("ITAD lookup: not an object".into()))?;
+    Ok(obj
+        .iter()
+        .filter_map(|(k, id)| {
+            let appid = k.strip_prefix("app/")?.parse().ok()?;
+            Some((appid, id.as_str().map(str::to_string)))
+        })
+        .collect())
+}
+
+/// `POST /games/prices/v3` answer, keyed by ITAD game id.
+pub fn parse_prices(json: &str) -> AppResult<HashMap<String, ItadPrices>> {
+    let v: Value = serde_json::from_str(json)?;
+    let games = v
+        .as_array()
+        .ok_or_else(|| AppError::Parse("ITAD prices: not an array".into()))?;
+    Ok(games
+        .iter()
+        .filter_map(|g| {
+            let id = g["id"].as_str()?.to_string();
+            let mut deals: Vec<Deal> = g["deals"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|d| {
+                            Some(Deal {
+                                shop_id: u32::try_from(d["shop"]["id"].as_u64()?).ok()?,
+                                shop: d["shop"]["name"].as_str()?.to_string(),
+                                price: money(&d["price"])?,
+                                regular: money(&d["regular"])?,
+                                cut: u32::try_from(d["cut"].as_u64().unwrap_or(0)).unwrap_or(0),
+                                voucher: d["voucher"].as_str().map(str::to_string),
+                                store_low: money(&d["storeLow"]),
+                                url: crate::sources::ggdeals::https_only(&d["url"]),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            deals.sort_by_key(|d| d.price.amount);
+            Some((
+                id,
+                ItadPrices {
+                    deals,
+                    history_low: money(&g["historyLow"]["all"]),
+                },
+            ))
+        })
+        .collect())
+}
+
+pub struct Itad {
+    http: reqwest::Client,
+    limit: RateLimiter,
+}
+
+impl Itad {
+    pub fn new() -> Self {
+        Self {
+            http: reqwest::Client::builder()
+                .user_agent("DealScout")
+                .timeout(Duration::from_secs(20))
+                .build()
+                .expect("http client"),
+            // 1,000 requests per 5 minutes allowed; stay well below.
+            limit: RateLimiter::new(Duration::from_millis(500)),
+        }
+    }
+
+    async fn post(&self, path: &str, query: &[(&str, &str)], body: &Value) -> AppResult<String> {
+        self.limit.wait().await;
+        let r = self
+            .http
+            .post(format!("{API}{path}"))
+            .query(query)
+            .json(body)
+            .send()
+            .await?;
+        let status = r.status();
+        let text = r.text().await?;
+        if !status.is_success() {
+            // Error bodies are {"status_code","reason_phrase"}; never echo the key back.
+            let reason: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            let msg = reason["reason_phrase"]
+                .as_str()
+                .unwrap_or("request refused");
+            return Err(AppError::Http(format!(
+                "IsThereAnyDeal HTTP {}: {msg}",
+                status.as_u16()
+            )));
+        }
+        Ok(text)
+    }
+
+    /// Steam app id -> ITAD game id (no key needed), cached.
+    async fn game_ids(&self, db: &Db, appids: &[u32]) -> AppResult<HashMap<u32, String>> {
+        let ck = |id: u32| format!("itad:id:{id}");
+        let mut out = HashMap::new();
+        let mut todo = Vec::new();
+        for &a in appids {
+            match db.cache_get_aged(&ck(a))? {
+                Some((c, age)) if c == NONE && age <= MISS_TTL => {}
+                Some((c, age)) if c != NONE && age <= ID_TTL => {
+                    out.insert(a, c);
+                }
+                _ => todo.push(a),
+            }
+        }
+        for chunk in todo.chunks(BATCH) {
+            let body = Value::from(chunk.iter().map(|a| format!("app/{a}")).collect::<Vec<_>>());
+            let found = parse_lookup(
+                &self
+                    .post(&format!("/lookup/id/shop/{STEAM_SHOP}/v1"), &[], &body)
+                    .await?,
+            )?;
+            for &a in chunk {
+                match found.get(&a).cloned().flatten() {
+                    Some(id) => {
+                        db.cache_put(&ck(a), &id)?;
+                        out.insert(a, id);
+                    }
+                    None => db.cache_put(&ck(a), NONE)?,
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Prices in every store ITAD tracks, for Steam app ids, in `country` (ISO code, e.g. "BR").
+    /// Apps ITAD does not know are absent from the result.
+    pub async fn prices(
+        &self,
+        db: &Db,
+        key: &str,
+        appids: &[u32],
+        country: &str,
+    ) -> AppResult<HashMap<u32, ItadPrices>> {
+        let mut unique = appids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let ids = self.game_ids(db, &unique).await?;
+        let country = country.to_uppercase();
+        let ck = |gid: &str| format!("itad:p:{gid}:{country}");
+        let mut by_game: HashMap<String, ItadPrices> = HashMap::new();
+        let mut todo = Vec::new();
+        for gid in ids.values() {
+            match db.cache_get(&ck(gid), PRICE_TTL)? {
+                Some(c) => match serde_json::from_str(&c) {
+                    Ok(p) => {
+                        by_game.insert(gid.clone(), p);
+                    }
+                    Err(_) => todo.push(gid.clone()),
+                },
+                None => todo.push(gid.clone()),
+            }
+        }
+        todo.sort();
+        todo.dedup();
+        for chunk in todo.chunks(BATCH) {
+            let found = parse_prices(
+                &self
+                    .post(
+                        "/games/prices/v3",
+                        &[("key", key), ("country", &country)],
+                        &Value::from(chunk.to_vec()),
+                    )
+                    .await?,
+            )?;
+            for gid in chunk {
+                let p = found.get(gid).cloned().unwrap_or_default();
+                db.cache_put(&ck(gid), &serde_json::to_string(&p)?)?;
+                by_game.insert(gid.clone(), p);
+            }
+        }
+        Ok(ids
+            .into_iter()
+            .filter_map(|(a, gid)| Some((a, by_game.get(&gid)?.clone())))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fx(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn lookup_maps_app_ids_and_misses() {
+        let m = parse_lookup(&fx("itad_lookup.json")).unwrap();
+        assert_eq!(
+            m[&220].as_deref(),
+            Some("018d937f-012f-73b8-ab2c-898516969e6a")
+        );
+        assert_eq!(m[&999999999], None);
+    }
+
+    #[test]
+    fn prices_parse_the_official_example() {
+        let m = parse_prices(&fx("itad_prices.json")).unwrap();
+        let p = &m["018d937f-012f-73b8-ab2c-898516969e6a"];
+        assert_eq!(
+            p.history_low,
+            Some(Money {
+                amount: 99,
+                currency: "USD".into()
+            })
+        );
+        let d = &p.deals[0];
+        assert_eq!((d.shop_id, d.shop.as_str(), d.cut), (61, "Steam", 0));
+        assert_eq!(d.price.amount, 999);
+        assert_eq!(d.store_low.as_ref().unwrap().amount, 99);
+        assert_eq!(d.voucher, None);
+        assert!(d.url.starts_with("https://"));
+    }
+
+    #[test]
+    fn deals_are_sorted_cheapest_first() {
+        let j = r#"[{"id":"g","historyLow":{"all":null},"deals":[
+          {"shop":{"id":35,"name":"GOG"},"price":{"amountInt":500,"currency":"BRL"},"regular":{"amountInt":1000,"currency":"BRL"},"cut":50,"voucher":"SAVE","storeLow":null,"url":"u1"},
+          {"shop":{"id":50,"name":"Nuuvem"},"price":{"amountInt":300,"currency":"BRL"},"regular":{"amountInt":1000,"currency":"BRL"},"cut":70,"voucher":null,"storeLow":null,"url":"u2"}]}]"#;
+        let p = &parse_prices(j).unwrap()["g"];
+        assert_eq!(
+            p.deals.iter().map(|d| d.shop.as_str()).collect::<Vec<_>>(),
+            ["Nuuvem", "GOG"]
+        );
+        assert_eq!(p.deals[1].voucher.as_deref(), Some("SAVE"));
+        assert_eq!(p.history_low, None);
+    }
+
+    #[tokio::test]
+    async fn cached_ids_and_prices_need_no_network() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("itad:id:220", "g1").unwrap();
+        db.cache_put("itad:id:5", NONE).unwrap();
+        let p = ItadPrices {
+            deals: vec![],
+            history_low: Some(Money {
+                amount: 1,
+                currency: "BRL".into(),
+            }),
+        };
+        db.cache_put("itad:p:g1:BR", &serde_json::to_string(&p).unwrap())
+            .unwrap();
+        let out = Itad::new()
+            .prices(&db, "unused", &[220, 5], "br")
+            .await
+            .unwrap();
+        assert_eq!(out[&220], p);
+        assert!(!out.contains_key(&5));
+    }
+}

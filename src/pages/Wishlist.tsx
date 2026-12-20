@@ -5,6 +5,11 @@ import { PriceCells } from "../lib/PriceCell";
 import { discountOf, loadPref, savePref, sortItems, type SortKey } from "../lib/dlcView";
 import { DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
+import { ComparePanel } from "../lib/ComparePanel";
+import { useCompare } from "../lib/useCompare";
+import { bestKeyshop, bestOfficial, type Money } from "../lib/compare";
+import { formatPrice } from "../lib/format";
+import { Fragment } from "react";
 
 const VIEW_KEY = "dealscout_wishlist_view";
 
@@ -12,6 +17,15 @@ export default function Wishlist() {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<AppDetails[] | null>(null);
   const [failed, setFailed] = useState(0);
+  const cmp = useCompare();
+  const [compared, setCompared] = useState(false);
+  const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
+  async function compareAll() {
+    if (!items?.length) return;
+    setCompared(true);
+    // The backend caps one call at 1000 ids; a wishlist rarely gets near it.
+    await cmp.fetchAll(items.slice(0, 1000).map((d) => d.appid));
+  }
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [view, setView] = useState(() => {
@@ -51,20 +65,53 @@ export default function Wishlist() {
           <div className="controls">
             <SortSelect value={view.sort} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
+            <button onClick={compareAll} disabled={cmp.anyLoading}>{cmp.anyLoading ? t("compare.loading") : t("compare.all")}</button>
           </div>
           {items.length > shown.length && <p className="help">{plural(t, items.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</p>}
           {shown.length === 0 && <p>{t("filter.noMatch")}</p>}
+          {compared && (() => {
+            const r = items.map((d) => cmp.result(d.appid)).find(Boolean);
+            const e = items.map((d) => cmp.error(d.appid)).find(Boolean);
+            if (e) return <p className="error">{e}</p>;
+            if (!r) return null;
+            if (!r.hasGgdealsKey && !r.hasItadKey) return <p className="help">{t("compare.noKeys")}</p>;
+            return (
+              <p className="help">
+                {r.ggdealsError && <span className="error">{t("compare.sourceError", { source: "GG.deals", message: r.ggdealsError })} </span>}
+                {r.itadError && <span className="error">{t("compare.sourceError", { source: "IsThereAnyDeal", message: r.itadError })} </span>}
+                {t("compare.colKeyshopHelp")} · {t("compare.dataFrom")}{" "}
+                {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
+                {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>IsThereAnyDeal</button>}
+              </p>
+            );
+          })()}
           {shown.length > 0 && (
             <table>
-              <thead><tr><th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th><th /></tr></thead>
+              <thead><tr>
+                <th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th>
+                {compared && <><th>{t("compare.colOfficial")}</th><th>{t("compare.colKeyshop")}</th></>}
+                <th />
+              </tr></thead>
               <tbody>
-                {shown.map((d) => (
-                  <tr key={d.appid}>
-                    <td>{d.name}</td>
-                    <PriceCells d={d} />
-                    <td><button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button></td>
-                  </tr>
-                ))}
+                {shown.map((d) => {
+                  const c = cmp.result(d.appid)?.items[d.appid];
+                  return (
+                    <Fragment key={d.appid}>
+                      <tr>
+                        <td>{d.name}</td>
+                        <PriceCells d={d} />
+                        {compared && <><td>{money(bestOfficial(c))}</td><td>{money(bestKeyshop(c))}</td></>}
+                        <td className="actions">
+                          <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
+                          <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
+                        </td>
+                      </tr>
+                      {cmp.isOpen(d.appid) && (
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 6 : 4} />
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           )}

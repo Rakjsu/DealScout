@@ -23,6 +23,8 @@ pub fn run() {
             }
             app.manage(db);
             app.manage(sources::steam::Steam::new());
+            app.manage(sources::ggdeals::GgDeals::new());
+            app.manage(sources::itad::Itad::new());
             app.manage(scan::ScanState::default());
             Ok(())
         })
@@ -30,6 +32,8 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::save_steam_key,
+            commands::save_api_key,
+            commands::compare_prices,
             commands::get_wishlist,
             commands::scan_missing_dlcs,
             commands::is_scanning,

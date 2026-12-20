@@ -8,6 +8,9 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
   const [region, setRegion] = useState<string>("us");
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
+  const [ggKey, setGgKey] = useState("");
+  const [itadKey, setItadKey] = useState("");
+  const [has, setHas] = useState({ ggdeals: false, itad: false });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -16,6 +19,7 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
       setSteamId(s.steamId ?? "");
       if (s.region) setRegion(s.region);
       setHasKey(s.hasSteamKey);
+      setHas({ ggdeals: s.hasGgdealsKey, itad: s.hasItadKey });
     }).catch((e) => setErr(errorText(e, t)));
   }, []);
 
@@ -36,6 +40,16 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
       await api.saveSteamKey(key);
       setKey("");
       setHasKey(true);
+      setMsg(t("settings.keySaved"));
+    } catch (e) { setErr(errorText(e, t)); }
+  }
+
+  async function saveSourceKey(service: "ggdeals" | "itad", value: string, clear: () => void) {
+    setErr(""); setMsg("");
+    try {
+      await api.saveApiKey(service, value);
+      clear();
+      setHas((h) => ({ ...h, [service]: true }));
       setMsg(t("settings.keySaved"));
     } catch (e) { setErr(errorText(e, t)); }
   }
@@ -65,6 +79,18 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
       </label>
       <p className="help">{t("settings.steamKeyHelp")}</p>
       <button onClick={saveKey} disabled={!key.trim()}>{t("settings.save")}</button>
+      <label>
+        {t("settings.ggdealsKey")}
+        <input type="password" autoComplete="off" value={ggKey} onChange={(e) => setGgKey(e.target.value)} placeholder={has.ggdeals ? "••••••••" : ""} />
+      </label>
+      <p className="help">{t("settings.ggdealsKeyHelp")}</p>
+      <button onClick={() => saveSourceKey("ggdeals", ggKey, () => setGgKey(""))} disabled={!ggKey.trim()}>{t("settings.save")}</button>
+      <label>
+        {t("settings.itadKey")}
+        <input type="password" autoComplete="off" value={itadKey} onChange={(e) => setItadKey(e.target.value)} placeholder={has.itad ? "••••••••" : ""} />
+      </label>
+      <p className="help">{t("settings.itadKeyHelp")}</p>
+      <button onClick={() => saveSourceKey("itad", itadKey, () => setItadKey(""))} disabled={!itadKey.trim()}>{t("settings.save")}</button>
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
     </section>

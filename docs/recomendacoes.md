@@ -80,7 +80,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 28 | ⬜ | **Fase 2:** preços em outras lojas pelo IsThereAnyDeal (preço por loja, menor preço da história, voucher) e keyshops pelo GG.deals (separadas e marcadas). | O objetivo principal: saber onde está mais barato. |
+| 28 | 🟡 | **Fase 2:** preços em outras lojas pelo IsThereAnyDeal (preço por loja, menor preço da história, voucher) e keyshops pelo GG.deals (separadas e marcadas). | O objetivo principal: saber onde está mais barato. |
 | 29 | ⬜ | **Fase 3:** cupons manuais, preço-alvo, checagem a cada 6 h e aviso na bandeja. | O app te avisa quando chega no seu preço. |
 | 30 | ⬜ | Adicionar item à mão na lista de desejos. | Acompanha algo sem precisar pôr na lista de desejos da Steam. |
 | 31 | ⬜ | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
@@ -90,9 +90,17 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | 35 | ⬜ | Jogos de Compartilhamento Familiar como lista opcional, marcada como "compartilhado". | Mostra DLCs de jogos que você usa emprestado. |
 | 36 | ⬜ | Mostrar "em breve" (precisa buscar o `release_date`, que hoje não vem). | Você sabe de DLCs que vão sair. |
 | 37 | ⬜ | Quando um Season Pass ou pacote cobre DLCs que você ainda não tem, mostrar o preço dele ao lado da soma dessas DLCs avulsas, com "economia de R$ X". | Fica claro quando o passe sai mais barato do que comprar uma a uma. |
+| 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro de apps (previsto para o 1º trimestre de 2027), criar a chave e testar a tabela "preço em cada loja" com dados reais. Hoje o código está pronto e testado só com o exemplo oficial da documentação. | Liga a comparação loja a loja (GOG, Nuuvem, Epic…) e os cupons por loja. |
+| 40 | ⬜ | Na primeira chamada real ao GG.deals, conferir se a região `br` é aceita, se DLCs aparecem e como vêm os ids sem página (a documentação oficial está atrás do Cloudflare e não pôde ser lida). | Confirma que o formato que o app espera é o de verdade. |
+| 41 | ⬜ | "Comparar todos" nas DLCs que faltam, consultando aos poucos em segundo plano (o limite do GG.deals é de ~1.000 itens/hora, não confirmado). | Coluna "mais barato fora da Steam" também nas DLCs. |
 | 38 | ⬜ | Avisar quando a Steam devolve uma DLC no índice de busca (`GetDLCForAppsSolr`) que a página do jogo não lista — hoje elas já entram na lista (170 a mais em 56 jogos na sua conta); conferir algumas à mão para ver se são DLCs de verdade ou itens antigos. | Confirma que as DLCs extras são úteis e não ruído. |
 
 ---
+
+## 🟡 Feito em 19/12/2026, falta testar com chave (item 28)
+- **GG.deals:** chave em Configurações (fica no cofre de senhas do sistema). Botão **Comparar** em cada item da lista de desejos e das DLCs que faltam: mostra a loja oficial mais barata e a keyshop mais barata (marcada como "revenda de chaves"), cada uma com o menor preço da história, e o link "Dados: GG.deals". **Comparar todos** na lista de desejos adiciona as colunas "Oficial mais barata" e "Keyshop". Preços guardados por 6 h; consultas espaçadas (600 ms por item).
+- **IsThereAnyDeal:** código pronto (preço em cada loja, desconto, cupom, menor preço da loja e da história), mas desligado até existir uma chave: o cadastro de apps novos está suspenso até o início de 2027 (ver 39).
+- Segurança: só links `https://` vindos das APIs são abertos; preço sem moeda válida é descartado; chave nunca aparece em mensagens de erro.
 
 ## ✅ Feito em 19/12/2026 (itens 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 17)
 - **1:** lista de desejos e preços das DLCs em lotes de 100 (`IStoreBrowseService/GetItems` + `appdetails` com `filters=price_overview`). Teste ao vivo: 5 itens em 1,8 s. Confirmado no app: a lista de desejos de 689 itens carregou rápido. O preço vem **só** do preço avulso da loja; o "melhor preço" do GetItems pode ser um bundle (ex.: R$ 65,30 da Deluxe Edition no lugar da DLC) e não é usado. Itens fora da loja ficam marcados no cache.
