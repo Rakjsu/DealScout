@@ -46,7 +46,7 @@
           "PortugueseBR",
           "English"
         ],
-        "installMode": "currentUser"
+        "installMode": "perMachine"
       }
     }
   }
