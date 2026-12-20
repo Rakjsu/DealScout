@@ -8,7 +8,8 @@ import Offers from "./pages/Offers";
 import Deals from "./pages/Deals";
 import { listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
-import { alertNotification, type Alert } from "./lib/alerts";
+import { alertNotification, checkResultText, type Alert, type CheckSummary } from "./lib/alerts";
+import { errorText } from "./lib/api";
 import "./styles.css";
 
 type Tab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
@@ -18,6 +19,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("deals");
   // Bumped when the account or region is saved: the lists remount and drop the old data.
   const [generation, setGeneration] = useState(0);
+  // Set when the first SteamID is saved: the wishlist then loads at once.
+  const [firstSetup, setFirstSetup] = useState(false);
 
   useEffect(() => {
     // First run: no SteamID yet, so send the user to Settings.
@@ -35,7 +38,14 @@ export default function App() {
       const n = alertNotification(e.payload, t, lang);
       if (n) sendNotification(n);
     });
-    return () => { off.then((f) => f()); };
+    // "Check now" from the tray: always answer, since the window may be hidden.
+    const offTray = listen<{ summary?: CheckSummary; notified?: boolean; error?: unknown }>("tray-check-done", (e) => {
+      const { summary, notified, error } = e.payload;
+      if (notified) return;
+      const body = summary ? checkResultText(summary, t) : errorText(error, t);
+      sendNotification({ title: "DealScout", body });
+    });
+    return () => { off.then((f) => f()); offTray.then((f) => f()); };
   }, [lang]);
 
   const tabs: { id: Tab; label: string }[] = [
@@ -54,11 +64,16 @@ export default function App() {
         ))}
       </nav>
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
-      <div hidden={tab !== "wishlist"}><Wishlist key={generation} /></div>
+      <div hidden={tab !== "wishlist"}><Wishlist key={generation} autoLoad={firstSetup} /></div>
       <div hidden={tab !== "missingDlcs"}><MissingDlcs key={generation} /></div>
       {tab === "deals" && <Deals key={generation} onGoTo={setTab} />}
       {tab === "offers" && <Offers />}
-      {tab === "settings" && <Settings onSaved={() => setGeneration((g) => g + 1)} />}
+      {tab === "settings" && <Settings onSaved={(first) => {
+        setGeneration((g) => g + 1);
+        // Only the very first save loads the wishlist on its own; later saves wait for the button.
+        setFirstSetup(first);
+        if (first) setTab("wishlist");
+      }} />}
     </main>
   );
 }

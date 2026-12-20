@@ -97,20 +97,55 @@ fn valid_key(s: &str) -> AppResult<&str> {
     }
 }
 
-#[tauri::command]
-pub fn save_steam_key(key: String) -> AppResult<()> {
-    secrets::set(secrets::STEAM_KEY, valid_key(&key)?)
+/// Result of testing a key right after saving it. The key is kept either way (a network failure
+/// must not lose it); `error` says why the test failed, never containing the key.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyCheck {
+    /// False when the key could not be tested (no SteamID yet, or no test for this service).
+    tested: bool,
+    error: Option<String>,
 }
 
-/// Saves the key of a price source ("ggdeals" or "itad") in the system keychain.
+fn key_name(service: &str) -> AppResult<&'static str> {
+    match service {
+        "steam" => Ok(secrets::STEAM_KEY),
+        "ggdeals" => Ok(secrets::GGDEALS_KEY),
+        "itad" => Ok(secrets::ITAD_KEY),
+        _ => Err(AppError::InvalidInput),
+    }
+}
+
+/// Saves a key ("steam", "ggdeals" or "itad") in the system keychain, then tests it with one
+/// real request when there is a way to (IsThereAnyDeal keys can't be had yet, so not tested).
 #[tauri::command]
-pub fn save_api_key(service: String, key: String) -> AppResult<()> {
-    let name = match service.as_str() {
-        "ggdeals" => secrets::GGDEALS_KEY,
-        "itad" => secrets::ITAD_KEY,
-        _ => return Err(AppError::InvalidInput),
+pub async fn save_api_key(
+    db: State<'_, Db>,
+    steam: State<'_, Steam>,
+    gg: State<'_, GgDeals>,
+    service: String,
+    key: String,
+) -> AppResult<KeyCheck> {
+    let key = valid_key(&key)?;
+    secrets::set(key_name(&service)?, key)?;
+    let result = match service.as_str() {
+        "steam" => match db.get_setting("steam_id")? {
+            Some(id) => Some(steam.test_key(key, &id).await),
+            None => None,
+        },
+        "ggdeals" => Some(gg.test_key(key, &region(&db)?).await),
+        _ => None,
     };
-    secrets::set(name, valid_key(&key)?)
+    Ok(KeyCheck {
+        tested: result.is_some(),
+        error: result.and_then(|r| r.err()).map(|e| e.to_string()),
+    })
+}
+
+/// Removes a saved key from the system keychain.
+#[tauri::command]
+pub fn delete_api_key(service: String) -> AppResult<()> {
+    secrets::delete(key_name(&service)?)
 }
 
 #[derive(Serialize)]
@@ -307,6 +342,7 @@ pub fn last_wishlist(db: State<'_, Db>) -> AppResult<Option<WishlistResult>> {
 
 #[tauri::command]
 pub async fn get_wishlist(
+    app: tauri::AppHandle,
     db: State<'_, Db>,
     steam: State<'_, Steam>,
     lang: String,
@@ -316,7 +352,12 @@ pub async fn get_wishlist(
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     let ids = steam.wishlist(&db, &id).await?;
     let mut found = steam
-        .items_details(&db, &ids, &cc, lang, 24 * 3600, |_, _| {})
+        .items_details(&db, &ids, &cc, lang, 24 * 3600, |done, total| {
+            let _ = app.emit(
+                "wishlist-progress",
+                serde_json::json!({ "done": done, "total": total }),
+            );
+        })
         .await?;
     let r = WishlistResult {
         // Keep the wishlist's own order; an id listed twice shows once.

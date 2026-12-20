@@ -3,18 +3,23 @@ import { listen } from "@tauri-apps/api/event";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
-import { api, errorText, REGIONS } from "../lib/api";
+import { checkResultText } from "../lib/alerts";
+import { api, errorText, REGIONS, type KeyCheck, type KeyService } from "../lib/api";
 import { languages, useI18n, type LangCode } from "../i18n";
 
-export default function Settings({ onSaved }: { onSaved?: () => void }) {
+/** onSaved(first): first is true when this save set the SteamID for the first time. */
+export default function Settings({ onSaved }: { onSaved?: (first: boolean) => void }) {
   const { t, lang, setLang } = useI18n();
   const [steamId, setSteamId] = useState("");
   const [region, setRegion] = useState<string>("us");
-  const [key, setKey] = useState("");
-  const [hasKey, setHasKey] = useState(false);
-  const [ggKey, setGgKey] = useState("");
-  const [itadKey, setItadKey] = useState("");
-  const [has, setHas] = useState({ ggdeals: false, itad: false });
+  const KEYS: KeyService[] = ["steam", "ggdeals", "itad"];
+  const [keys, setKeys] = useState<Record<KeyService, string>>({ steam: "", ggdeals: "", itad: "" });
+  const [has, setHas] = useState<Record<KeyService, boolean>>({ steam: false, ggdeals: false, itad: false });
+  // Outcome of the last save of each key (tested, or why the test failed).
+  const [checks, setChecks] = useState<Partial<Record<KeyService, KeyCheck>>>({});
+  const [saving, setSaving] = useState(false);
+  // The SteamID stored before this visit to Settings ("" on first use).
+  const [savedId, setSavedId] = useState("");
   const [watch, setWatch] = useState<WatchInfo | null>(null);
   const loadWatch = () => api.getWatch().then(setWatch).catch((e) => setErr(errorText(e, t)));
   // Read from the system (the login item), not from the app's settings: it is the real state.
@@ -47,7 +52,7 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
     setErr(""); setMsg("");
     try {
       const s = await api.checkNow();
-      setMsg(s.alerts.length ? t("watch.foundAlerts", { n: s.alerts.length }) : t("watch.noAlerts"));
+      if (s.error) setErr(checkResultText(s, t)); else setMsg(checkResultText(s, t));
     } catch (e) { setErr(errorText(e, t)); }
     loadWatch();
   }
@@ -58,41 +63,64 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
   useEffect(() => {
     api.getSettings().then((s) => {
       setSteamId(s.steamId ?? "");
+      setSavedId(s.steamId ?? "");
       if (s.region) setRegion(s.region);
-      setHasKey(s.hasSteamKey);
-      setHas({ ggdeals: s.hasGgdealsKey, itad: s.hasItadKey });
+      setHas({ steam: s.hasSteamKey, ggdeals: s.hasGgdealsKey, itad: s.hasItadKey });
     }).catch((e) => setErr(errorText(e, t)));
   }, []);
 
   const regionNames = new Intl.DisplayNames([lang], { type: "region" });
 
-  async function saveGeneral() {
-    setErr(""); setMsg("");
+  /** One button for the whole account: SteamID and region first (the Steam key test needs the
+   *  SteamID), then every key typed in, each tested when possible. */
+  async function saveAll() {
+    setErr(""); setMsg(""); setChecks({}); setSaving(true);
     try {
+      const first = !savedId;
       await api.saveSettings(steamId, region);
-      setMsg(t("settings.saved"));
-      onSaved?.();
+      setSavedId(steamId.trim());
+      // The account is saved from here on: the lists must be told even if a key fails below.
+      let keyFailed = false;
+      try {
+        for (const s of KEYS) {
+          if (!keys[s].trim()) continue;
+          const c = await api.saveApiKey(s, keys[s]);
+          setKeys((k) => ({ ...k, [s]: "" }));
+          setHas((h) => ({ ...h, [s]: true }));
+          setChecks((x) => ({ ...x, [s]: c }));
+          keyFailed ||= !!c.error;
+        }
+        setMsg(t("settings.saved"));
+      } catch (e) { keyFailed = true; setErr(errorText(e, t)); }
+      // First setup jumps to the lists, unless a key failed and needs to be seen here.
+      onSaved?.(first && !keyFailed);
+    } catch (e) { setErr(errorText(e, t)); }
+    finally { setSaving(false); }
+  }
+
+  async function removeKey(s: KeyService) {
+    if (!window.confirm(t("settings.removeKeyConfirm"))) return;
+    setErr(""); setMsg("");
+    try {
+      await api.deleteApiKey(s);
+      setHas((h) => ({ ...h, [s]: false }));
+      setChecks((x) => ({ ...x, [s]: undefined }));
+      setMsg(t("settings.keyRemoved"));
     } catch (e) { setErr(errorText(e, t)); }
   }
 
-  async function saveKey() {
-    setErr(""); setMsg("");
-    try {
-      await api.saveSteamKey(key);
-      setKey("");
-      setHasKey(true);
-      setMsg(t("settings.keySaved"));
-    } catch (e) { setErr(errorText(e, t)); }
-  }
-
-  async function saveSourceKey(service: "ggdeals" | "itad", value: string, clear: () => void) {
-    setErr(""); setMsg("");
-    try {
-      await api.saveApiKey(service, value);
-      clear();
-      setHas((h) => ({ ...h, [service]: true }));
-      setMsg(t("settings.keySaved"));
-    } catch (e) { setErr(errorText(e, t)); }
+  const KEY_LABEL: Record<KeyService, "settings.steamKey" | "settings.ggdealsKey" | "settings.itadKey"> =
+    { steam: "settings.steamKey", ggdeals: "settings.ggdealsKey", itad: "settings.itadKey" };
+  const KEY_HELP: Record<KeyService, "settings.steamKeyHelp" | "settings.ggdealsKeyHelp" | "settings.itadKeyHelp"> =
+    { steam: "settings.steamKeyHelp", ggdeals: "settings.ggdealsKeyHelp", itad: "settings.itadKeyHelp" };
+  function keyStatus(s: KeyService) {
+    const c = checks[s];
+    if (c?.error) return <p className="error">{t("settings.keyTestFailed", { message: c.error })}</p>;
+    if (c) return <p className="help">{c.tested ? t("settings.keyWorks") : t("settings.keySaved")}</p>;
+    if (has[s]) return (
+      <p className="help">{t("settings.keyStored")} <button className="link" onClick={() => removeKey(s)}>{t("settings.removeKey")}</button></p>
+    );
+    return null;
   }
 
   return (
@@ -113,25 +141,18 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
         {t("settings.steamId")}
         <input value={steamId} onChange={(e) => setSteamId(e.target.value)} inputMode="numeric" maxLength={17} />
       </label>
-      <button onClick={saveGeneral}>{t("settings.save")}</button>
-      <label>
-        {t("settings.steamKey")}
-        <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={hasKey ? "••••••••" : ""} />
-      </label>
-      <p className="help">{t("settings.steamKeyHelp")}</p>
-      <button onClick={saveKey} disabled={!key.trim()}>{t("settings.save")}</button>
-      <label>
-        {t("settings.ggdealsKey")}
-        <input type="password" autoComplete="off" value={ggKey} onChange={(e) => setGgKey(e.target.value)} placeholder={has.ggdeals ? "••••••••" : ""} />
-      </label>
-      <p className="help">{t("settings.ggdealsKeyHelp")}</p>
-      <button onClick={() => saveSourceKey("ggdeals", ggKey, () => setGgKey(""))} disabled={!ggKey.trim()}>{t("settings.save")}</button>
-      <label>
-        {t("settings.itadKey")}
-        <input type="password" autoComplete="off" value={itadKey} onChange={(e) => setItadKey(e.target.value)} placeholder={has.itad ? "••••••••" : ""} />
-      </label>
-      <p className="help">{t("settings.itadKeyHelp")}</p>
-      <button onClick={() => saveSourceKey("itad", itadKey, () => setItadKey(""))} disabled={!itadKey.trim()}>{t("settings.save")}</button>
+      <p className="help">{t("settings.steamIdHelp")}</p>
+      {KEYS.map((s) => (
+        <div key={s}>
+          <label>
+            {t(KEY_LABEL[s])}
+            <input type="password" autoComplete="off" value={keys[s]} onChange={(e) => setKeys((k) => ({ ...k, [s]: e.target.value }))} placeholder={has[s] ? "••••••••" : ""} />
+          </label>
+          <p className="help">{t(KEY_HELP[s])}</p>
+          {keyStatus(s)}
+        </div>
+      ))}
+      <button onClick={saveAll} disabled={saving}>{saving ? t("settings.saving") : t("settings.save")}</button>
       <h3>{t("watch.title")}</h3>
       <p className="help">{t("watch.help")}</p>
       {watch && (
@@ -162,6 +183,7 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
               : t("watch.never")}
             {!watch.running && watch.nextDue > 0 && <> · {t("watch.next", { when: when(watch.nextDue) })}</>}
           </p>
+          {watch.last?.empty && <p className="help">{checkResultText(watch.last, t)}</p>}
           {watch.last?.error && <p className="error">{t("error.generic", { message: watch.last.error })}</p>}
           {watch.last && watch.last.failed > 0 && <p className="help">{t("watch.failed", { n: watch.last.failed })}</p>}
           <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>

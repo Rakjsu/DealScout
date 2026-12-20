@@ -2,12 +2,23 @@ import { formatPrice } from "./format";
 import type { TranslationKey } from "../i18n/en";
 
 export type Alert = { appid: number; name: string; kind: "sale" | "low"; discount: number; price: number; currency: string };
-export type CheckSummary = { at: number; checked: number; failed: number; alerts: Alert[]; error: string | null };
+export type CheckSummary = {
+  at: number; checked: number; failed: number; alerts: Alert[]; error: string | null;
+  /** Why nothing was checked: no SteamID saved, or an empty wishlist and no scan yet. */
+  empty?: "noAccount" | "nothingToWatch" | null;
+};
 export type WatchInfo = {
   intervalHours: number; notify: boolean; keepInTray: boolean; running: boolean;
   last: CheckSummary | null; nextDue: number;
 };
 type T = (k: TranslationKey, p?: Record<string, string | number>) => string;
+
+/** One line saying how a check went (for "Check now", in Settings or the tray). */
+export function checkResultText(s: CheckSummary, t: T): string {
+  if (s.error) return t("error.generic", { message: s.error });
+  if (s.empty) return t(s.empty === "noAccount" ? "watch.emptyNoAccount" : "watch.emptyNothing");
+  return s.alerts.length ? t("watch.foundAlerts", { n: s.alerts.length }) : t("watch.noAlerts");
+}
 
 /** How many items a grouped notification names before "and N more". */
 const LISTED = 4;

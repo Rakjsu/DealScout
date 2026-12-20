@@ -369,6 +369,23 @@ impl Steam {
         Ok(r.text().await?)
     }
 
+    /// Checks a Web API key with one uncached call (the owned-games call the scan makes).
+    pub async fn test_key(&self, key: &str, steamid: &str) -> AppResult<()> {
+        let r = self
+            .http
+            .get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
+            .query(&[("key", key), ("steamid", steamid)])
+            .send()
+            .await?;
+        match r.status().as_u16() {
+            401 | 403 => Err(AppError::Http(
+                "Steam refused the key (HTTP 403): check it in Settings".into(),
+            )),
+            s if !(200..300).contains(&s) => Err(AppError::Http(format!("Steam HTTP {s}"))),
+            _ => Ok(()),
+        }
+    }
+
     pub async fn owned_games(
         &self,
         db: &Db,

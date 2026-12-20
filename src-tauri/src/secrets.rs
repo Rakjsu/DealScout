@@ -19,8 +19,6 @@ pub fn set(name: &str, value: &str) -> AppResult<()> {
         .set_password(value)
         .map_err(|e| AppError::Other(e.to_string()))
 }
-// Not wired to a command yet (planned: "remove key" in Settings).
-#[allow(dead_code)]
 pub fn delete(name: &str) -> AppResult<()> {
     match entry(name)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

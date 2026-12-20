@@ -4,6 +4,9 @@ import type { Alert, CheckSummary, WatchInfo } from "./alerts";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
+export type KeyService = "steam" | "ggdeals" | "itad";
+/** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
+export type KeyCheck = { tested: boolean; error: string | null };
 export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; total: number };
 /** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). */
 export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
@@ -19,8 +22,9 @@ export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (steamId: string, region: string) => invoke<void>("save_settings", { steamId, region }),
-  saveSteamKey: (key: string) => invoke<void>("save_steam_key", { key }),
-  saveApiKey: (service: "ggdeals" | "itad", key: string) => invoke<void>("save_api_key", { service, key }),
+  /** Saves a key in the system keychain, then tests it when possible (the key is kept either way). */
+  saveApiKey: (service: KeyService, key: string) => invoke<KeyCheck>("save_api_key", { service, key }),
+  deleteApiKey: (service: KeyService) => invoke<void>("delete_api_key", { service }),
   getWishlist: (lang: string) => invoke<WishlistResult>("get_wishlist", { lang }),
   isScanning: () => invoke<boolean>("is_scanning"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),

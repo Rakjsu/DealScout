@@ -11,10 +11,12 @@ import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from ".
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
 import { Fragment } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 const VIEW_KEY = "dealscout_wishlist_view";
 
-export default function Wishlist() {
+/** autoLoad: load at once even with nothing saved (right after the first SteamID is saved). */
+export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<AppDetails[] | null>(null);
   const [failed, setFailed] = useState(0);
@@ -36,8 +38,14 @@ export default function Wishlist() {
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
 
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  useEffect(() => {
+    const off = listen<{ done: number; total: number }>("wishlist-progress", (e) => setProgress(e.payload));
+    return () => { off.then((f) => f()); };
+  }, []);
+
   async function load() {
-    setLoading(true); setErr(""); setFailed(0);
+    setLoading(true); setErr(""); setFailed(0); setProgress(null);
     try {
       const r = await api.getWishlist(steamLanguage(lang));
       setItems(r.items); setFailed(r.failed); setSavedAt(r.savedAt);
@@ -51,7 +59,8 @@ export default function Wishlist() {
   useEffect(() => {
     let live = true;
     api.lastWishlist().then((r) => {
-      if (!live || !r) return;
+      if (!live) return;
+      if (!r) { if (autoLoad) load(); return; }
       setItems((cur) => cur ?? r.items);
       setFailed((f) => f || r.failed);
       setSavedAt((s) => s || r.savedAt);
@@ -84,7 +93,10 @@ export default function Wishlist() {
   return (
     <section>
       <button onClick={load} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
-      {loading && items && <span className="help"> {t("wishlist.refreshing")}</span>}
+      {loading && items && !progress && <span className="help"> {t("wishlist.refreshing")}</span>}
+      {loading && progress && progress.total > 0 && <span className="help"> {t("wishlist.progress", { done: progress.done, total: progress.total })}</span>}
+      {loading && !items && !progress && <span className="help"> {t("wishlist.loading")}</span>}
+      {!loading && !items && !err && <p className="help">{t("wishlist.firstHelp")}</p>}
       {!loading && items && savedAt > 0 && <span className="help"> {t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
       {err && <p className="error">{err}</p>}
       {!loading && failed > 0 && (

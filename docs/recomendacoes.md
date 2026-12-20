@@ -13,7 +13,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **47** | Mostrar na tela as ofertas que a checagem achou | Feito e conferido (a lista enche no primeiro aviso). |
 | ✅ | **49, 50** | Selo "menor preço da história" e "economia contra a Steam" nas listas | Feito e confirmado no app. |
 | ✅ | **48** | Aba "Melhores ofertas agora" | Feito e confirmado no app. |
-| 7º | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Menos tropeço: salvar leva para a lista, checagem vazia explica o motivo, chave errada é detectada na hora. |
+| 🟡 | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Feito; falta testar no app. |
 | 8º | **24, 22, 61, 62** | Instalador de verdade | O app até agora só rodou em modo de desenvolvimento. Trocar o identificador (61) tem que vir antes do primeiro instalador. |
 | 9º | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Licença, DLL da Valve, README, CI e segurança. |
 | Depois | resto | Funcionalidades maiores (52, 51, 37, 41…) e visual (27) | Rendem mais com a base acima pronta. |
@@ -25,7 +25,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 44 | ✅ | Guarda no disco a lista de desejos (com o resultado do "Comparar todos") e o último scan de DLCs. Ao abrir o app ou voltar à aba, mostra na hora o que já tinha e atualiza em segundo plano. | Hoje a lista de desejos some ao trocar de aba e precisa de novo clique; o scan some ao fechar o app e a aba de DLCs volta vazia. |
-| 45 | ⬜ | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
+| 45 | 🟡 | Primeiro uso guiado: salvar o SteamID leva para a lista de desejos (a tela já tem esse gancho, mas ele não está ligado), um botão só salva tudo, e as abas vazias explicam o próximo passo ("clique em Verificar meus jogos; a primeira vez demora e precisa do Steam aberto"). Inclui o antigo item **2** (mostrar progresso ao carregar a lista de desejos). | Quem abre o app pela primeira vez sabe o que fazer e vê que ele está trabalhando. |
 | 18 | ⬜ | Botão "atualizar" que ignora o cache (biblioteca 24 h, lista de desejos 1 h, preços). | Ver uma promoção nova sem esperar o cache vencer. |
 | 54 | ⬜ | Botão "Cancelar" no scan e uma notificação quando ele termina (hoje, com a janela na bandeja, você não fica sabendo). | Dá para parar uma operação longa e saber quando ela acabou. |
 | 59 | ⬜ | Acessibilidade básica: abas marcadas como abas, mensagens de status anunciadas por leitor de tela e foco visível no teclado. | Usável pelo teclado e por leitor de tela. |
@@ -39,7 +39,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 46 | ✅ | Caixa "Iniciar com o Windows" em Configurações; o app abre escondido na bandeja. | Os avisos funcionam sem você lembrar de abrir o app. |
 | 47 | ✅ | Lista "Ofertas encontradas" com o histórico dos avisos (item, promoção ou menor preço, desconto, preço, data) e atalho para a loja ou o Comparar. | Nenhuma promoção encontrada se perde, e dá para conferir que a checagem funciona. |
 | 43 | ⬜ | Clicar na notificação abre o app no item (ou na lista do 47). Hoje o plugin de notificações do Tauri não avisa o app do clique no Windows; precisa de outro caminho (ex.: notificação nativa do Windows com ação). | Vai direto para a oferta. |
-| 56 | ⬜ | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
+| 56 | 🟡 | Quando não há nada para checar (sem lista de desejos e sem scan), dizer o motivo em vez de "0 preços · 0 avisos"; o "Checar agora" da bandeja passa a dar retorno. | Você entende por que a checagem não acha nada. |
 | 57 | ⬜ | Conferir a permissão de notificação e ter um botão "enviar aviso de teste". | Evita ligar os avisos e nunca receber nada sem saber por quê (importante no Mac e no Linux). |
 | 53 | ⬜ | Silenciar um jogo ou item na checagem (hoje "Ocultar jogo" vale só para a tela). | Sem avisos de itens que você não quer, como as DLCs do Rocksmith, e menos consultas ao GG.deals. |
 | 52 | ⬜ | Avisar também quando uma loja oficial fora da Steam fica pelo menos X% mais barata (só lista de desejos, por causa do limite do GG.deals). | O aviso passa a cobrir o objetivo principal: onde está mais barato. |
@@ -92,7 +92,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 21 | ◐ | Limpar as linhas repetidas do `.gitignore`. O SteamID de teste já é falso. | Repositório limpo. |
 | 23 | ⬜ | CI mais completa: cache de cargo e npm, `cargo fmt --check`, `clippy`, checagem de tipos, auditoria de dependências, Dependabot e rodar também em Linux. | Pega erros e dependências vulneráveis antes de publicar. |
 | 14 | ⬜ | Definir a CSP (hoje `csp: null`). | Fecha brecha para conteúdo externo malicioso. |
-| 58 | ⬜ | Em Configurações, testar a chave ao salvar e poder apagar uma chave. | Chave errada aparece na hora; apagar também é privacidade. |
+| 58 | 🟡 | Em Configurações, testar a chave ao salvar e poder apagar uma chave. | Chave errada aparece na hora; apagar também é privacidade. |
 
 ## G. Qualidade de código
 
@@ -103,6 +103,12 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 27 | ⬜ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 19/12/2026, falta testar no app (itens 45, 56 e 58)
+- **45 — primeiro uso guiado:** as Configurações têm agora **um botão Salvar só** (SteamID, região e todas as chaves de uma vez). Ao salvar o SteamID pela primeira vez, o app vai direto para a Lista de desejos e já começa a carregar. As abas vazias explicam o próximo passo (lista de desejos: perfil público; DLCs que faltam: Steam aberto, chave da Steam e detalhes de jogos públicos). Ao carregar a lista de desejos aparece o progresso ("Carregando preços: X de Y itens…"). O antigo item 2 entrou aqui.
+- **56 — checagem vazia explicada:** quando não há nada para checar, a checagem diz por quê (sem SteamID salvo, ou lista de desejos vazia/privada e sem scan) em vez de "0 preços · 0 avisos". O "Checar agora" da bandeja sempre responde com uma notificação (mesmo com a janela escondida), salvo quando os avisos de promoção já foram notificados.
+- **58 — chaves testadas e removíveis:** ao salvar, a chave é testada com uma chamada real (Steam: a mesma consulta de jogos do scan; GG.deals: um preço). A tela mostra "funciona" ou o motivo da falha; a chave fica guardada mesmo se o teste falhar (ex.: sem rede). A chave do IsThereAnyDeal ainda não é testada (não há chave para testar até 2027). Cada chave guardada tem "Remover chave", que apaga do cofre de senhas do sistema.
+- Revisão (2 revisores + verificador): 2 ajustes — se uma chave der erro ao salvar, as listas ainda são avisadas da troca de conta; e só o primeiro salvamento carrega a lista de desejos sozinho.
 
 ## ✅ Feito em 19/12/2026 (item 48) — confirmado no app
 - Aba nova **Melhores ofertas**, agora a primeira e a que abre por padrão: tudo o que está em promoção na Steam da lista de desejos e das DLCs que faltam (último scan), numa lista só. Ordenar (desconto, economia, preço, nome), filtrar por origem (lista de desejos / DLCs), desconto mínimo, preço máximo, "só no menor preço ou perto" e trilhas sonoras; selo de menor preço; "Abrir na Steam" e "Comparar"; mostra 200 por vez. Passes já cobertos e DLCs fora da sua região ficam de fora; item que está nas duas listas aparece uma vez.

@@ -76,6 +76,10 @@ pub struct CheckSummary {
     pub alerts: Vec<Alert>,
     /// Set when the check could not run or a source failed (the rest is still reported).
     pub error: Option<String>,
+    /// Why there was nothing to check: "noAccount" (no SteamID saved) or "nothingToWatch" (empty
+    /// wishlist and no scan yet). None when items were checked.
+    #[serde(default)]
+    pub empty: Option<String>,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -324,6 +328,14 @@ async fn check(app: &AppHandle) -> CheckSummary {
     s
 }
 
+fn empty_reason(has_account: bool) -> &'static str {
+    if has_account {
+        "nothingToWatch"
+    } else {
+        "noAccount"
+    }
+}
+
 async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult<()> {
     let steam = app.state::<Steam>();
     let cc = db.get_setting("region")?.unwrap_or_else(|| "us".into());
@@ -336,7 +348,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
         .and_then(|(v, _)| serde_json::from_str(&v).ok())
         .unwrap_or_default();
     let mut errors = Vec::new();
-    if let Some(steamid) = db.get_setting("steam_id")? {
+    let steam_id = db.get_setting("steam_id")?;
+    let has_account = steam_id.is_some();
+    if let Some(steamid) = steam_id {
         match steam.wishlist(db, &steamid).await {
             Ok(w) => ids.extend(w),
             Err(e) => errors.push(format!("wishlist: {e}")),
@@ -346,6 +360,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary) -> AppResult
     ids.dedup();
     if ids.is_empty() {
         s.error = errors.into_iter().next();
+        if s.error.is_none() {
+            s.empty = Some(empty_reason(has_account).into());
+        }
         return Ok(());
     }
     let found = steam

@@ -19,6 +19,8 @@ const PER_ID: Duration = Duration::from_millis(600);
 /// Prices change during the day; six hours keeps repeated views free.
 pub const PRICE_TTL: i64 = 6 * 3600;
 const NOT_FOUND: &str = "null";
+/// A long-listed game used only to check that a key works.
+const TEST_APPID: u32 = 220;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -191,6 +193,41 @@ impl GgDeals {
             }
         }
         for chunk in todo.chunks(BATCH) {
+            let found = self.fetch(key, chunk, region).await?;
+            for &id in chunk {
+                match found.get(&id) {
+                    Some(Some(p)) => {
+                        db.cache_put(&ck(id), &serde_json::to_string(p)?)?;
+                        out.insert(id, Some(p.clone()));
+                    }
+                    // Explicit null: GG.deals has no page for it.
+                    Some(None) => {
+                        db.cache_put(&ck(id), NOT_FOUND)?;
+                        out.insert(id, None);
+                    }
+                    // Absent from the answer: unknown, so not cached.
+                    None => {
+                        out.insert(id, None);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Checks a key with one real request (no cache), for Settings.
+    pub async fn test_key(&self, key: &str, region: &str) -> AppResult<()> {
+        self.fetch(key, &[TEST_APPID], region).await.map(|_| ())
+    }
+
+    /// One paced request; errors say what went wrong without the key.
+    async fn fetch(
+        &self,
+        key: &str,
+        chunk: &[u32],
+        region: &str,
+    ) -> AppResult<HashMap<u32, Option<GgPrices>>> {
+        {
             self.pace(chunk.len()).await;
             let ids = chunk
                 .iter()
@@ -230,25 +267,8 @@ impl GgDeals {
             if !status.is_success() {
                 return Err(AppError::Http(format!("GG.deals HTTP {}", status.as_u16())));
             }
-            for &id in chunk {
-                match found.get(&id) {
-                    Some(Some(p)) => {
-                        db.cache_put(&ck(id), &serde_json::to_string(p)?)?;
-                        out.insert(id, Some(p.clone()));
-                    }
-                    // Explicit null: GG.deals has no page for it.
-                    Some(None) => {
-                        db.cache_put(&ck(id), NOT_FOUND)?;
-                        out.insert(id, None);
-                    }
-                    // Absent from the answer: unknown, so not cached.
-                    None => {
-                        out.insert(id, None);
-                    }
-                }
-            }
+            Ok(found)
         }
-        Ok(out)
     }
 }
 

@@ -10,7 +10,7 @@ mod sources;
 mod watch;
 
 use tauri::{
-    Manager, WindowEvent,
+    Emitter, Manager, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -48,9 +48,19 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "check" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = watch::run_and_emit(&app).await {
-                        eprintln!("price check skipped: {e}");
-                    }
+                    // The UI turns this into a notification (in its language), so a click on
+                    // "Check now" in the tray always gets an answer.
+                    let r = watch::run_and_emit(&app).await;
+                    let payload = match &r {
+                        Ok(s) => {
+                            // Alerts already got their own notification when notifications are on.
+                            let notified = !s.alerts.is_empty()
+                                && watch::notify_enabled(&app.state::<db::Db>());
+                            serde_json::json!({ "summary": s, "notified": notified })
+                        }
+                        Err(e) => serde_json::json!({ "error": e }),
+                    };
+                    let _ = app.emit("tray-check-done", payload);
                 });
             }
             "quit" => app.exit(0),
@@ -138,8 +148,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
-            commands::save_steam_key,
             commands::save_api_key,
+            commands::delete_api_key,
             commands::compare_prices,
             commands::history_lows,
             commands::best_deals,

@@ -105,6 +105,7 @@ export default function MissingDlcs() {
           <button className="link" onClick={scan}>{t("action.retry")}</button>
         </p>
       )}
+      {!scanning && !items && !err && <p className="help">{t("dlc.firstHelp")}</p>}
       {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
 
       {items && items.length > 0 && (
