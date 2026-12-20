@@ -1,8 +1,13 @@
+# Dependencies and build output
 node_modules/
 dist/
+dist-ssr/
 src-tauri/target/
+
+# Local data and secrets (keys live in the system keychain, never in files)
 .env
 .env.*
+*.local
 *.db
 *.sqlite
 .superpowers/
@@ -11,21 +16,11 @@ src-tauri/target/
 logs
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-node_modules
-dist
-dist-ssr
-*.local
-# Editor directories and files
+
+# Editors and OS
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
 *.suo
-*.ntvs*
-*.njsproj
-*.sln
 *.sw?

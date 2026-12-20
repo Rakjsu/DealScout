@@ -94,17 +94,14 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
     let d = entry
         .get("data")
         .ok_or_else(|| AppError::Parse("no data".into()))?;
-    let price = d
-        .get("price_overview")
-        .map(|p| -> AppResult<Price> {
-            Ok(Price {
-                currency: p["currency"].as_str().unwrap_or_default().to_string(),
-                initial: p["initial"].as_i64().unwrap_or(0),
-                final_: p["final"].as_i64().unwrap_or(0),
-                discount_percent: p["discount_percent"].as_u64().unwrap_or(0) as u32,
-            })
-        })
-        .transpose()?;
+    // A malformed price is treated as "no price" (and logged), never as a free item.
+    let price = d.get("price_overview").and_then(|p| {
+        let parsed = parse_price(p);
+        if parsed.is_none() {
+            eprintln!("app {appid}: malformed price_overview ignored");
+        }
+        parsed
+    });
     Ok(Some(AppDetails {
         appid,
         name: d["name"].as_str().unwrap_or_default().to_string(),
@@ -115,7 +112,7 @@ pub fn parse_appdetails(json: &str, appid: u32) -> AppResult<Option<AppDetails>>
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
-                    .filter_map(|x| x.as_u64().map(|n| n as u32))
+                    .filter_map(|x| x.as_u64().and_then(|n| u32::try_from(n).ok()))
                     .collect()
             })
             .unwrap_or_default(),
@@ -162,6 +159,23 @@ pub fn game_ttl(appid: u32) -> i64 {
 pub struct Fetched {
     pub items: HashMap<u32, AppDetails>,
     pub failed: Vec<u32>,
+}
+
+/// A Steam `price_overview`; None when a field is missing or out of range.
+fn parse_price(p: &Value) -> Option<Price> {
+    let currency = p.get("currency")?.as_str()?;
+    let initial = p.get("initial")?.as_i64()?;
+    let final_ = p.get("final")?.as_i64()?;
+    let discount_percent = u32::try_from(p.get("discount_percent")?.as_u64()?).ok()?;
+    if currency.is_empty() || initial < 0 || final_ < 0 || discount_percent > 100 {
+        return None;
+    }
+    Some(Price {
+        currency: currency.to_string(),
+        initial,
+        final_,
+        discount_percent,
+    })
 }
 
 pub(crate) fn cached_price(v: &str) -> Option<Price> {
@@ -295,15 +309,7 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<u32, Price>> {
         .iter()
         .filter_map(|(k, e)| {
             let p = e.get("data")?.get("price_overview")?;
-            Some((
-                k.parse().ok()?,
-                Price {
-                    currency: p["currency"].as_str()?.to_string(),
-                    initial: p["initial"].as_i64()?,
-                    final_: p["final"].as_i64()?,
-                    discount_percent: p["discount_percent"].as_u64().unwrap_or(0) as u32,
-                },
-            ))
+            Some((k.parse().ok()?, parse_price(p)?))
         })
         .collect())
 }
@@ -364,11 +370,6 @@ impl Steam {
         }
     }
 
-    async fn get_text(&self, url: &str) -> AppResult<String> {
-        let r = self.http.get(url).send().await?.error_for_status()?;
-        Ok(r.text().await?)
-    }
-
     /// Checks a Web API key with one uncached call (the owned-games call the scan makes).
     pub async fn test_key(&self, key: &str, steamid: &str) -> AppResult<()> {
         let r = self
@@ -396,10 +397,17 @@ impl Steam {
         if let Some(c) = db.cache_get(&ck, 24 * 3600)? {
             return parse_owned(&c);
         }
-        let url = format!(
-            "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={key}&steamid={steamid}&include_appinfo=1&include_played_free_games=1"
-        );
-        let body = self.get_text(&url).await?;
+        let body = self
+            .get_query(
+                "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/",
+                &[
+                    ("key", key.to_string()),
+                    ("steamid", steamid.to_string()),
+                    ("include_appinfo", "1".into()),
+                    ("include_played_free_games", "1".into()),
+                ],
+            )
+            .await?;
         let games = parse_owned(&body)?;
         // Empty usually means a private profile: don't pin that for the whole TTL.
         if !games.is_empty() {
@@ -413,10 +421,12 @@ impl Steam {
         if let Some(c) = db.cache_get(&ck, 3600)? {
             return parse_wishlist(&c);
         }
-        let url = format!(
-            "https://api.steampowered.com/IWishlistService/GetWishlist/v1/?steamid={steamid}"
-        );
-        let body = self.get_text(&url).await?;
+        let body = self
+            .get_query(
+                "https://api.steampowered.com/IWishlistService/GetWishlist/v1/",
+                &[("steamid", steamid.to_string())],
+            )
+            .await?;
         let ids = parse_wishlist(&body)?;
         if !ids.is_empty() {
             db.cache_put(&ck, &body)?;
@@ -525,15 +535,19 @@ impl Steam {
         cc: &str,
         lang: &str,
     ) -> AppResult<Option<AppDetails>> {
-        let url = format!(
-            "https://store.steampowered.com/api/appdetails?appids={appid}&cc={cc}&l={lang}&filters=basic,price_overview"
-        );
+        let query = [
+            ("appids", appid.to_string()),
+            ("cc", cc.to_string()),
+            ("l", lang.to_string()),
+            ("filters", "basic,price_overview".to_string()),
+        ];
+        let url = "https://store.steampowered.com/api/appdetails";
         self.store_limit.wait().await;
-        let mut res = self.get_text(&url).await;
+        let mut res = self.get_query(url, &query).await;
         if res.is_err() && self.fail_streak.load(Ordering::Relaxed) < FAIL_STREAK {
             tokio::time::sleep(RETRY_DELAY).await;
             self.store_limit.wait().await;
-            res = self.get_text(&url).await;
+            res = self.get_query(url, &query).await;
         }
         match res {
             Ok(body) => {
@@ -832,6 +846,20 @@ impl Steam {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn malformed_prices_are_none_not_zero() {
+        let ok = serde_json::json!({"currency": "BRL", "initial": 1000, "final": 500, "discount_percent": 50});
+        assert_eq!(parse_price(&ok).unwrap().final_, 500);
+        for bad in [
+            serde_json::json!({"currency": "BRL", "initial": 1000, "discount_percent": 50}),
+            serde_json::json!({"currency": "", "initial": 1000, "final": 500, "discount_percent": 50}),
+            serde_json::json!({"currency": "BRL", "initial": 1000, "final": "5,00", "discount_percent": 50}),
+            serde_json::json!({"currency": "BRL", "initial": 1000, "final": 500, "discount_percent": 5000000000u64}),
+        ] {
+            assert_eq!(parse_price(&bad), None, "{bad}");
+        }
+    }
+
     use super::*;
     fn fx(name: &str) -> String {
         std::fs::read_to_string(format!(

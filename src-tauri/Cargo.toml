@@ -3,6 +3,8 @@ name = "dealscout"
 version = "0.1.0"
 description = "Compare Steam game and DLC prices across stores"
 authors = ["DealScout contributors"]
+license = "MIT"
+repository = "https://github.com/Rakjsu/DealScout"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

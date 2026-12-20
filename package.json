@@ -2,6 +2,13 @@
   "name": "dealscout",
   "private": true,
   "version": "0.1.0",
+  "description": "Steam wishlist and missing-DLC price tracker",
+  "license": "MIT",
+  "author": "DealScout contributors",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rakjsu/DealScout.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -15,7 +15,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **48** | Aba "Melhores ofertas agora" | Feito e confirmado no app. |
 | ✅ | **45, 56, 58** | Primeiro uso guiado e Configurações mais claras | Feito e confirmado no app. |
 | ✅ | **24, 22, 61, 62** | Instalador de verdade | Feito, instalado em Arquivos de Programas e confirmado. |
-| 9º | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Licença, DLL da Valve, README, CI e segurança. |
+| 🟡 | **63, 64, 20, 21, 23, 14, 25** | Antes de o repositório virar público | Feito; falta conferir o app com a CSP nova e a CI no GitHub. |
 | Depois | resto | Funcionalidades maiores (52, 51, 37, 41…) e visual (27) | Rendem mais com a base acima pronta. |
 
 ---
@@ -86,23 +86,34 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 63 | ⬜ | Arquivo LICENSE (ex.: MIT) e licença, repositório e autores no `Cargo.toml` e no `package.json`. | Sem licença, ninguém pode usar nem contribuir legalmente. |
-| 64 | ⬜ | Decidir o que fazer com a `steam_api64.dll` que está no git: conferir se a Valve permite redistribuir e, na dúvida, tirá-la do repositório e copiá-la no build. | Não publicar um binário de terceiros no histórico, que é difícil de apagar depois. |
-| 20 | ⬜ | README completo: o que o app faz, captura de tela, como instalar, pré-requisitos de compilação (cmake/NASM no Windows; `libdbus-1-dev` e `pkg-config` no Linux), como obter cada chave, onde elas ficam e o crédito ao GG.deals. | Quem chega consegue instalar e configurar. |
-| 21 | ◐ | Limpar as linhas repetidas do `.gitignore`. O SteamID de teste já é falso. | Repositório limpo. |
-| 23 | ⬜ | CI mais completa: cache de cargo e npm, `cargo fmt --check`, `clippy`, checagem de tipos, auditoria de dependências, Dependabot e rodar também em Linux. | Pega erros e dependências vulneráveis antes de publicar. |
-| 14 | ⬜ | Definir a CSP (hoje `csp: null`). | Fecha brecha para conteúdo externo malicioso. |
+| 63 | 🟡 | Arquivo LICENSE (ex.: MIT) e licença, repositório e autores no `Cargo.toml` e no `package.json`. | Sem licença, ninguém pode usar nem contribuir legalmente. |
+| 64 | 🟡 | Decidir o que fazer com a `steam_api64.dll` que está no git: conferir se a Valve permite redistribuir e, na dúvida, tirá-la do repositório e copiá-la no build. | Não publicar um binário de terceiros no histórico, que é difícil de apagar depois. |
+| 20 | 🟡 | README completo: o que o app faz, captura de tela, como instalar, pré-requisitos de compilação (cmake/NASM no Windows; `libdbus-1-dev` e `pkg-config` no Linux), como obter cada chave, onde elas ficam e o crédito ao GG.deals. | Quem chega consegue instalar e configurar. |
+| 21 | 🟡 | Limpar as linhas repetidas do `.gitignore`. O SteamID de teste já é falso. | Repositório limpo. |
+| 23 | 🟡 | CI mais completa: cache de cargo e npm, `cargo fmt --check`, `clippy`, checagem de tipos, auditoria de dependências, Dependabot e rodar também em Linux. | Pega erros e dependências vulneráveis antes de publicar. |
+| 14 | 🟡 | Definir a CSP (hoje `csp: null`). | Fecha brecha para conteúdo externo malicioso. |
 | 58 | ✅ | Em Configurações, testar a chave ao salvar e poder apagar uma chave. | Chave errada aparece na hora; apagar também é privacidade. |
 
 ## G. Qualidade de código
 
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
-| 25 | ◐ | Montar as URLs restantes com `.query()` — principalmente a que leva a chave da Steam no texto da URL —, avisar quando um preço vem malformado (hoje vira R$ 0) e evitar `as u32`. | Menos bugs escondidos e a chave nunca aparece em log. |
+| 25 | 🟡 | Montar as URLs restantes com `.query()` — principalmente a que leva a chave da Steam no texto da URL —, avisar quando um preço vem malformado (hoje vira R$ 0) e evitar `as u32`. | Menos bugs escondidos e a chave nunca aparece em log. |
 | 26 | ◐ | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
 | 27 | ⬜ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
+
+## 🟡 Feito em 20/12/2026, falta conferir (itens 63, 64, 20, 21, 23, 14 e 25)
+- **63 — licença:** arquivo `LICENSE` (MIT, "DealScout contributors") e licença, autor e repositório no `Cargo.toml` e no `package.json`.
+- **64 — DLL da Valve fora do git:** a `steam_api64.dll` saiu do repositório (e entrou no `.gitignore`). O `build.rs` a copia do pacote `steamworks-sys`, que traz o mesmo arquivo da Valve (conferido byte a byte), antes de o Tauri montar o instalador. Ela só é exigida no Windows (`tauri.windows.conf.json`). O instalador continua levando a DLL, como o SDK da Steam permite. Ela ainda existe nos commits antigos; apagar de lá exigiria reescrever o histórico (força no push), o que não foi feito.
+- **20 — README completo:** o que o app faz, como instalar (inclusive o aviso do SmartScreen), como obter cada chave e para que serve, onde ficam chaves e dados, como compilar no Windows e no Linux, fontes de dados com crédito ao GG.deals, e aviso de que não há vínculo com a Valve. Falta a captura de tela.
+- **21 — `.gitignore`:** linhas repetidas removidas e organizadas por grupo.
+- **23 — CI mais completa:** testes em Windows e Linux, com cache de npm e cargo, `cargo fmt --check`, `clippy` sem avisos, checagem de tipos (build da tela), `npm audit` e `cargo audit`, mais o gitleaks que já existia. Dependabot semanal para npm, cargo e GitHub Actions. O `cargo audit` achou 4 falhas em dependências indiretas (quinn-proto, quinn-udp, webpki-root-certs), já atualizadas.
+- **14 — CSP:** a tela só carrega scripts e estilos do próprio app e só conversa com o backend do Tauri. Fica bloqueado conteúdo externo, formulários e molduras. No modo de desenvolvimento a CSP fica desligada, por causa do recarregamento automático do Vite.
+- **25 — URLs e preços:** as chamadas à Steam passam os parâmetros com `.query()`, então a chave nunca fica no texto da URL. Um preço malformado vira "sem preço" (e vai para o log) em vez de R$ 0. Saíram os `as u32` sobre dados da API. Ganhou um teste.
+- **Varredura do histórico:** 46 commits sem dados pessoais. Os únicos SteamIDs são os falsos dos testes, e os autores usam o e-mail noreply do GitHub.
+- **Revisão** (2 revisores + verificadores): 1 ajuste. A DLL constava como recurso obrigatório em todas as plataformas, o que quebraria a CI no Linux; agora consta só no Windows.
 
 ## ✅ Feito em 19/12/2026 (itens 61, 62, 22 e 24) — instalado e confirmado
 - **61 — identificador definitivo:** `com.dealscout.app` virou `com.dealscout.desktop`. Na primeira abertura, o app copia da pasta antiga o banco (listas salvas, histórico de ofertas, configurações) e as preferências da tela (idioma e filtros). Ele copia e não apaga: a pasta antiga fica como cópia de segurança. A cópia é feita num nome temporário e só vale quando termina, então uma falha é tentada de novo na próxima abertura. As chaves ficam no cofre de senhas do sistema e não mudam. A opção "Iniciar junto com o computador" precisa ser marcada de novo no app instalado.

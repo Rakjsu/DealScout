@@ -1,15 +1,60 @@
 # DealScout
 
-Desktop app (Tauri 2 + React) that compares game and DLC prices across stores.
+A Windows desktop app that keeps an eye on the games you want on Steam.
 
-## Development
+- **Wishlist:** your Steam wishlist with current prices, discounts and the lowest price ever recorded.
+- **Missing DLCs:** scans the games you own and lists their DLCs you do not have yet (season passes you already own the contents of are marked as covered).
+- **Best deals now:** everything on sale from both lists in one place.
+- **Compare:** prices in other official stores and key shops for any item, through [GG.deals](https://gg.deals/) (and [IsThereAnyDeal](https://isthereanydeal.com/) when you have a key).
+- **Price alerts:** a background check (every few hours, also from the tray) notifies you when something goes on sale, its discount grows, or it reaches its lowest price ever.
+- English and Brazilian Portuguese.
+
+DealScout is not affiliated with or endorsed by Valve, GG.deals or IsThereAnyDeal.
+
+## Install
+
+Download `DealScout_x.y.z_x64-setup.exe` from the [Releases](../../releases) page and run it. It installs to `C:\Program Files\DealScout` and asks for administrator rights. The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info → Run anyway**.
+
+Requirements: Windows 10 or 11 (64-bit), with the Steam client installed for the DLC scan.
+
+## Setup
+
+Open **Settings** and fill in:
+
+| What | Where to get it | Needed for |
+|---|---|---|
+| SteamID64 (17 digits) | Your profile link on [steamid.io](https://steamid.io/) | Everything |
+| Steam Web API key | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) | Missing DLCs (reads your library) |
+| GG.deals API key | gg.deals → account settings → API (free, personal use) | Compare, lowest-ever badge and alerts |
+| IsThereAnyDeal API key | isthereanydeal.com → apps (new keys are currently paused) | Optional: per-store prices and store coupons |
+
+Your Steam profile and **game details** must be public for the wishlist and library to be readable. The DLC scan also needs the Steam client running: it asks Steam which DLCs you own, in a short-lived helper process.
+
+Keys are tested when you save them and are kept in the **Windows Credential Manager** (service "DealScout"), never in files. Each key can be removed from Settings. Everything else (saved lists, price cache, alert history) lives in `%APPDATA%\com.dealscout.desktop\dealscout.db`.
+
+## Build from source
+
+Prerequisites: [Node.js](https://nodejs.org/) 22, [Rust](https://rustup.rs/) (stable) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. On Windows that is the Visual Studio C++ Build Tools and WebView2 (already part of Windows 11); some crypto dependencies may also want CMake and NASM. On Linux: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config`.
 
 ```
 npm install
-npm run tauri dev
+npm run tauri dev        # run in development
+npm test                 # UI tests
 cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build          # Windows installer in src-tauri/target/release/bundle/nsis/
 ```
+
+Pushing a tag such as `v0.2.0` makes GitHub Actions build the installer and attach it to a draft release.
+
+## Data sources and limits
+
+- Steam Store and Web APIs: wishlist, library, prices (at most one store call every 1.5 s, to respect Steam's rate limit).
+- Prices outside Steam: data provided by [GG.deals](https://gg.deals/); optional [IsThereAnyDeal](https://isthereanydeal.com/).
 
 ## Third-party
 
-`steam_api64.dll` is Valve's Steamworks redistributable, distributed under the Steamworks SDK license. It is used only to check DLC ownership in a short-lived child process.
+`steam_api64.dll` is Valve's Steamworks redistributable, shipped with the installer under the Steamworks SDK license. It is not kept in this repository: the build copies it from the [`steamworks-sys`](https://crates.io/crates/steamworks-sys) crate.
+
+## License
+
+[MIT](LICENSE)
