@@ -81,7 +81,7 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 28 | ✅ | **Fase 2:** preços em outras lojas pelo IsThereAnyDeal (preço por loja, menor preço da história, voucher) e keyshops pelo GG.deals (separadas e marcadas). | O objetivo principal: saber onde está mais barato. |
-| 29 | ⬜ | **Fase 3:** cupons manuais, preço-alvo, checagem a cada 6 h e aviso na bandeja. | O app te avisa quando chega no seu preço. |
+| 29 | 🟡 | **Fase 3:** cupons manuais, ~~preço-alvo~~ (descartado), checagem a cada 6 h e aviso na bandeja. | O app te avisa quando chega no seu preço. |
 | 30 | ⬜ | Adicionar item à mão na lista de desejos. | Acompanha algo sem precisar pôr na lista de desejos da Steam. |
 | 31 | ⬜ | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
 | 32 | ⬜ | Avisar quando o item está num bundle mais barato. | Economia extra. |
@@ -93,9 +93,18 @@ Legenda: ⬜ a fazer · ✅ feito. Os números são fixos; use-os para pedir ("f
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro de apps (previsto para o 1º trimestre de 2027), criar a chave e testar a tabela "preço em cada loja" com dados reais. Hoje o código está pronto e testado só com o exemplo oficial da documentação. | Liga a comparação loja a loja (GOG, Nuuvem, Epic…) e os cupons por loja. |
 | 40 | ⬜ | ~~Região `br` aceita~~ ✅ (preços em R$). Falta conferir se DLCs aparecem e como vêm os ids sem página (a documentação oficial está atrás do Cloudflare e não pôde ser lida). | Confirma que o formato que o app espera é o de verdade. |
 | 41 | ⬜ | "Comparar todos" nas DLCs que faltam, consultando aos poucos em segundo plano (o limite do GG.deals é de ~1.000 itens/hora, não confirmado). | Coluna "mais barato fora da Steam" também nas DLCs. |
+| 42 | ⬜ | Cupons só se aplicam a lojas com preço próprio (Steam e as lojas do IsThereAnyDeal). O "menor preço oficial" do GG.deals não diz a loja, então não dá para aplicar cupom nele. | Fica claro onde o cupom vale. |
+| 43 | ⬜ | Clicar na notificação abrir o item no app (hoje ela só avisa). | Vai direto para a oferta. |
 | 38 | ⬜ | Avisar quando a Steam devolve uma DLC no índice de busca (`GetDLCForAppsSolr`) que a página do jogo não lista — hoje elas já entram na lista (170 a mais em 56 jogos na sua conta); conferir algumas à mão para ver se são DLCs de verdade ou itens antigos. | Confirma que as DLCs extras são úteis e não ruído. |
 
 ---
+
+## 🟡 Feito em 19/12/2026, falta testar no app (item 29)
+- **Checagem de preços** a cada 3, 6, 12 ou 24 h (padrão 6 h), enquanto o app ou o ícone da bandeja estão abertos. A primeira roda cerca de 1,5 min depois de abrir o app. Cobre a lista de desejos e as DLCs que faltam do último scan (sem season passes já cobertos e sem as que não estão à venda na sua região).
+- **Avisos** (sem preço-alvo, como você pediu): "entrou em promoção ou o desconto aumentou" e "menor preço da história" (Steam igual ou abaixo do menor registrado pelo GG.deals). É um aviso só por promoção, e vários itens viram uma notificação só. A primeira checagem só registra os preços, sem avisar.
+- **Bandeja:** fechar a janela esconde o app na bandeja (dá para desligar em Configurações). O menu tem Abrir, Checar agora e Sair. Abrir o app de novo traz de volta a janela escondida, sem abrir uma segunda cópia.
+- **Cupons:** nova aba para cadastrar loja, % ou valor fixo, compra mínima, validade, código e observação. O Comparar mostra "Steam com o seu cupom" e a coluna "Com cupom" nas lojas do IsThereAnyDeal.
+- A revisão encontrou 6 problemas, todos corrigidos: segunda cópia do app, itens com falha avaliados por preço antigo, nova tentativa em 30 min quando algo falha, escolha estável de quais itens consultam o histórico, falso "menor preço" em promoções que já existiam na primeira checagem, e moeda escondida ao editar cupom.
 
 ## ✅ Feito em 19/12/2026 (item 28) — confirmado no app com a chave do GG.deals, preços em R$
 - **GG.deals:** chave em Configurações (fica no cofre de senhas do sistema). Botão **Comparar** em cada item da lista de desejos e das DLCs que faltam: mostra a loja oficial mais barata e a keyshop mais barata (marcada como "revenda de chaves"), cada uma com o menor preço da história, e o link "Dados: GG.deals". **Comparar todos** na lista de desejos adiciona as colunas "Oficial mais barata" e "Keyshop". Preços guardados por 6 h; consultas espaçadas (600 ms por item).

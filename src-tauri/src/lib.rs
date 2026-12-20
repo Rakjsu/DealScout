@@ -1,4 +1,5 @@
 mod commands;
+mod coupons;
 mod coverage;
 mod db;
 mod error;
@@ -7,13 +8,96 @@ mod ratelimit;
 mod scan;
 mod secrets;
 mod sources;
+mod watch;
+
+use tauri::{
+    Manager, WindowEvent,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+
+/// Tray menu items, kept so the UI can translate them (`set_tray_labels`).
+pub struct TrayMenu {
+    pub open: MenuItem<tauri::Wry>,
+    pub check: MenuItem<tauri::Wry>,
+    pub quit: MenuItem<tauri::Wry>,
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    // English until the UI sends its translations a moment later.
+    let open = MenuItem::with_id(app, "open", "Open DealScout", true, None::<&str>)?;
+    let check = MenuItem::with_id(app, "check", "Check prices now", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &check, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("DealScout")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "check" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = watch::run_and_emit(&app).await {
+                        eprintln!("price check skipped: {e}");
+                    }
+                });
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    app.manage(TrayMenu { open, check, quit });
+    Ok(())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Closing hides to the tray, so launching again must bring that window back, not start a
+    // second copy (two price checks, two trays, twice the Steam rate limit). Registered first.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main(app)
+    }));
+    builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .on_window_event(|window, event| {
+            // Closing hides to the tray (unless turned off), so price checks keep running.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && window
+                    .try_state::<db::Db>()
+                    .is_some_and(|db| watch::flag(&db, watch::TRAY_SETTING))
+                && window.app_handle().try_state::<TrayMenu>().is_some()
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
-            use tauri::Manager;
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("dealscout.db")).map_err(|e| e.to_string())?;
@@ -26,6 +110,12 @@ pub fn run() {
             app.manage(sources::ggdeals::GgDeals::new());
             app.manage(sources::itad::Itad::new());
             app.manage(scan::ScanState::default());
+            app.manage(watch::WatchState::default());
+            // Without a tray (some Linux desktops) closing the window just quits.
+            if let Err(e) = build_tray(app) {
+                eprintln!("tray icon unavailable: {e}");
+            }
+            watch::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,7 +128,14 @@ pub fn run() {
             commands::scan_missing_dlcs,
             commands::is_scanning,
             commands::scan_progress,
-            commands::last_scan
+            commands::last_scan,
+            commands::get_watch,
+            commands::save_watch,
+            commands::check_now,
+            commands::set_tray_labels,
+            commands::list_coupons,
+            commands::save_coupon,
+            commands::delete_coupon
         ])
         .run(tauri::generate_context!())
         .expect("error while running DealScout");

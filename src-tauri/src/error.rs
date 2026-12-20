@@ -20,6 +20,8 @@ pub enum AppError {
     InvalidSteamId,
     #[error("invalid input")]
     InvalidInput,
+    #[error("a price check is already running")]
+    CheckInProgress,
 }
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -36,6 +38,7 @@ impl Serialize for AppError {
             AppError::ScanInProgress => "scanInProgress",
             AppError::InvalidSteamId => "invalidSteamId",
             AppError::InvalidInput => "invalidInput",
+            AppError::CheckInProgress => "checkInProgress",
         };
         let mut st = s.serialize_struct("AppError", 2)?;
         st.serialize_field("kind", kind)?;

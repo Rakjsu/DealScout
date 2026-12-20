@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import type { WatchInfo } from "../lib/alerts";
 import { api, errorText, REGIONS } from "../lib/api";
 import { languages, useI18n, type LangCode } from "../i18n";
 
@@ -11,6 +13,33 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
   const [ggKey, setGgKey] = useState("");
   const [itadKey, setItadKey] = useState("");
   const [has, setHas] = useState({ ggdeals: false, itad: false });
+  const [watch, setWatch] = useState<WatchInfo | null>(null);
+  const loadWatch = () => api.getWatch().then(setWatch).catch((e) => setErr(errorText(e, t)));
+  useEffect(() => {
+    loadWatch();
+    const off = listen("watch-updated", () => { loadWatch(); });
+    return () => { off.then((f) => f()); };
+  }, []);
+
+  async function saveWatch(next: Partial<Pick<WatchInfo, "intervalHours" | "notify" | "keepInTray">>) {
+    if (!watch) return;
+    const w = { ...watch, ...next };
+    setErr(""); setMsg("");
+    try {
+      await api.saveWatch(w.intervalHours, w.notify, w.keepInTray);
+      await loadWatch();
+    } catch (e) { setErr(errorText(e, t)); }
+  }
+
+  async function checkNow() {
+    setErr(""); setMsg("");
+    try {
+      const s = await api.checkNow();
+      setMsg(s.alerts.length ? t("watch.foundAlerts", { n: s.alerts.length }) : t("watch.noAlerts"));
+    } catch (e) { setErr(errorText(e, t)); }
+    loadWatch();
+  }
+  const when = (secs: number) => new Date(secs * 1000).toLocaleString(lang, { dateStyle: "short", timeStyle: "short" });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -91,6 +120,35 @@ export default function Settings({ onSaved }: { onSaved?: () => void }) {
       </label>
       <p className="help">{t("settings.itadKeyHelp")}</p>
       <button onClick={() => saveSourceKey("itad", itadKey, () => setItadKey(""))} disabled={!itadKey.trim()}>{t("settings.save")}</button>
+      <h3>{t("watch.title")}</h3>
+      <p className="help">{t("watch.help")}</p>
+      {watch && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={watch.notify} onChange={(e) => saveWatch({ notify: e.target.checked })} />
+            {t("watch.notify")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={watch.keepInTray} onChange={(e) => saveWatch({ keepInTray: e.target.checked })} />
+            {t("watch.keepInTray")}
+          </label>
+          <label>
+            {t("watch.interval")}
+            <select value={watch.intervalHours} onChange={(e) => saveWatch({ intervalHours: Number(e.target.value) })}>
+              {[3, 6, 12, 24].map((h) => <option key={h} value={h}>{t("watch.hours", { n: h })}</option>)}
+            </select>
+          </label>
+          <p className="help">
+            {watch.running ? t("watch.running") : watch.last
+              ? t("watch.last", { when: when(watch.last.at), n: watch.last.checked, alerts: watch.last.alerts.length })
+              : t("watch.never")}
+            {!watch.running && watch.nextDue > 0 && <> · {t("watch.next", { when: when(watch.nextDue) })}</>}
+          </p>
+          {watch.last?.error && <p className="error">{t("error.generic", { message: watch.last.error })}</p>}
+          {watch.last && watch.last.failed > 0 && <p className="help">{t("watch.failed", { n: watch.last.failed })}</p>}
+          <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>
+        </>
+      )}
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
     </section>

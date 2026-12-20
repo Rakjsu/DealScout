@@ -1,4 +1,5 @@
 use crate::{
+    coupons::{self, Coupon},
     db::Db,
     error::{AppError, AppResult},
     scan, secrets,
@@ -7,6 +8,7 @@ use crate::{
         itad::{Itad, ItadPrices},
         steam::{AppDetails, Steam},
     },
+    watch,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -189,6 +191,7 @@ pub async fn get_wishlist(
     lang: String,
 ) -> AppResult<WishlistResult> {
     let lang = valid_lang(&lang)?;
+    db.set_setting(watch::LANG_SETTING, lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     let ids = steam.wishlist(&db, &id).await?;
     let mut found = steam
@@ -210,6 +213,7 @@ pub async fn scan_missing_dlcs(
     lang: String,
 ) -> AppResult<()> {
     let lang = valid_lang(&lang)?;
+    db.set_setting(watch::LANG_SETTING, lang)?;
     let guard = state.try_start().ok_or(AppError::ScanInProgress)?;
     let outcome = async {
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
@@ -222,12 +226,104 @@ pub async fn scan_missing_dlcs(
         .await
     }
     .await;
+    // The background price check follows the DLCs still worth buying (not covered, sold here).
+    if let Ok(r) = &outcome {
+        let ids: Vec<u32> = r
+            .items
+            .iter()
+            .filter(|m| m.covered_by.is_empty() && !m.dlc.region_locked)
+            .map(|m| m.dlc.appid)
+            .collect();
+        if let Err(e) = serde_json::to_string(&ids)
+            .map_err(AppError::from)
+            .and_then(|v| db.cache_put(watch::DLC_KEY, &v))
+        {
+            eprintln!("could not save the DLC list for price checks: {e}");
+        }
+    }
     // The outcome is delivered via state + event, so a remounted page gets it too.
     state.store(outcome);
     // Release the slot first so a page remounting on "scan-done" never sees is_scanning() == true.
     drop(guard);
     let _ = app.emit("scan-done", ());
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchInfo {
+    interval_hours: u32,
+    notify: bool,
+    keep_in_tray: bool,
+    running: bool,
+    last: Option<watch::CheckSummary>,
+    /// Unix seconds; 0 = as soon as the app has been open for a minute and a half.
+    next_due: i64,
+}
+
+#[tauri::command]
+pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResult<WatchInfo> {
+    let hours = watch::interval_hours(&db)?;
+    let last = watch::last_summary(&db)?;
+    Ok(WatchInfo {
+        interval_hours: hours,
+        notify: watch::notify_enabled(&db),
+        keep_in_tray: watch::flag(&db, watch::TRAY_SETTING),
+        running: w.is_running(),
+        next_due: watch::next_due(last.as_ref(), hours),
+        last,
+    })
+}
+
+#[tauri::command]
+pub fn save_watch(
+    db: State<'_, Db>,
+    interval_hours: u32,
+    notify: bool,
+    keep_in_tray: bool,
+) -> AppResult<()> {
+    watch::save_settings(&db, interval_hours, notify, keep_in_tray)
+}
+
+#[tauri::command]
+pub async fn check_now(app: tauri::AppHandle) -> AppResult<watch::CheckSummary> {
+    watch::run_and_emit(&app).await
+}
+
+/// Tray menu texts come from the UI's translations (the tray is built before the UI loads).
+#[tauri::command]
+pub fn set_tray_labels(
+    tray: State<'_, crate::TrayMenu>,
+    open: String,
+    check: String,
+    quit: String,
+) -> AppResult<()> {
+    let set = |item: &tauri::menu::MenuItem<tauri::Wry>, text: &str| {
+        let text: String = text.trim().chars().take(60).collect();
+        if text.is_empty() {
+            return Err(AppError::InvalidInput);
+        }
+        item.set_text(text)
+            .map_err(|e| AppError::Other(e.to_string()))
+    };
+    set(&tray.open, &open)?;
+    set(&tray.check, &check)?;
+    set(&tray.quit, &quit)
+}
+
+#[tauri::command]
+pub fn list_coupons(db: State<'_, Db>) -> AppResult<Vec<Coupon>> {
+    coupons::list(&db)
+}
+
+#[tauri::command]
+pub fn save_coupon(db: State<'_, Db>, coupon: Coupon) -> AppResult<i64> {
+    coupons::save(&db, coupon)
+}
+
+#[tauri::command]
+pub fn delete_coupon(db: State<'_, Db>, id: i64) -> AppResult<()> {
+    coupons::delete(&db, id)
 }
 
 #[tauri::command]

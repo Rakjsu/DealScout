@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TranslationKey } from "../i18n/en";
+import type { CheckSummary, WatchInfo } from "./alerts";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean };
@@ -10,7 +11,7 @@ export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails;
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number };
 export type WishlistResult = { items: AppDetails[]; failed: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
-export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput"; message: string };
+export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput" | "checkInProgress"; message: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -22,6 +23,11 @@ export const api = {
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
+  getWatch: () => invoke<WatchInfo>("get_watch"),
+  saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean) =>
+    invoke<void>("save_watch", { intervalHours, notify, keepInTray }),
+  checkNow: () => invoke<CheckSummary>("check_now"),
+  setTrayLabels: (open: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, check, quit }),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;
 
@@ -33,5 +39,6 @@ export function errorText(e: unknown, t: (k: TranslationKey, p?: Record<string, 
   if (err?.kind === "scanInProgress") return t("error.scanInProgress");
   if (err?.kind === "invalidSteamId") return t("error.invalidSteamId");
   if (err?.kind === "invalidInput") return t("error.invalidInput");
+  if (err?.kind === "checkInProgress") return t("error.checkInProgress");
   return t("error.generic", { message: err?.message ?? String(e) });
 }
