@@ -10,6 +10,8 @@ import { listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { alertNotification, checkResultText, type Alert, type CheckSummary } from "./lib/alerts";
 import { errorText } from "./lib/api";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { scanDoneNotification } from "./lib/scanNotice";
 import "./styles.css";
 
 type Tab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
@@ -45,7 +47,22 @@ export default function App() {
       const body = summary ? checkResultText(summary, t) : errorText(error, t);
       sendNotification({ title: "DealScout", body });
     });
-    return () => { off.then((f) => f()); offTray.then((f) => f()); };
+    // A DLC scan ended while the window is hidden or unfocused (and notifications are on).
+    const offScan = listen<{ cancelled?: boolean }>("scan-done", async (e) => {
+      if (e.payload?.cancelled) return;
+      try {
+        const win = getCurrentWindow();
+        const [visible, focused] = await Promise.all([win.isVisible(), win.isFocused()]);
+        if (visible && focused) return;
+        const watch = await api.getWatch();
+        if (!watch.notify) return;
+        let n;
+        try { n = scanDoneNotification({ result: await api.lastScan() }, t); }
+        catch (err) { n = scanDoneNotification({ result: null, errorMessage: errorText(err, t) }, t); }
+        sendNotification(n);
+      } catch { /* no notification is better than a broken listener */ }
+    });
+    return () => { off.then((f) => f()); offTray.then((f) => f()); offScan.then((f) => f()); };
   }, [lang]);
 
   const tabs: { id: Tab; label: string }[] = [

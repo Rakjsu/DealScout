@@ -8,8 +8,8 @@ export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
 export type KeyCheck = { tested: boolean; error: string | null };
 export type ScanProgress = { phase: "games" | "dlcs" | "passes"; done: number; total: number };
-/** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). */
-export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[] };
+/** coveredBy: owned DLCs that make this season pass/upgrade redundant (empty = not covered). includes: missing DLCs of the game that the pass names. */
+export type MissingDlc = { gameAppid: number; gameName: string; dlc: AppDetails; coveredBy?: string[]; includes?: number[] };
 /** failedGames/failedItems: what the scan could not check (network error, Steam rate limit). */
 /** scannedAt / savedAt: Unix seconds (0 = unknown). */
 /** An alert from the history; at: Unix seconds when the check raised it. */
@@ -17,7 +17,7 @@ export type LoggedAlert = Alert & { at: number };
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number };
 export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean };
-export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput" | "checkInProgress"; message: string };
+export type AppError = { kind: "http" | "db" | "missingKey" | "steamNotRunning" | "parse" | "other" | "scanInProgress" | "invalidSteamId" | "invalidInput" | "checkInProgress" | "cancelled"; message: string };
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -27,6 +27,7 @@ export const api = {
   deleteApiKey: (service: KeyService) => invoke<void>("delete_api_key", { service }),
   getWishlist: (lang: string) => invoke<WishlistResult>("get_wishlist", { lang }),
   isScanning: () => invoke<boolean>("is_scanning"),
+  cancelScan: () => invoke<boolean>("cancel_scan"),
   scanMissingDlcs: (lang: string) => invoke<void>("scan_missing_dlcs", { lang }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
@@ -50,5 +51,6 @@ export function errorText(e: unknown, t: (k: TranslationKey, p?: Record<string, 
   if (err?.kind === "invalidSteamId") return t("error.invalidSteamId");
   if (err?.kind === "invalidInput") return t("error.invalidInput");
   if (err?.kind === "checkInProgress") return t("error.checkInProgress");
+  if (err?.kind === "cancelled") return t("scan.cancelled");
   return t("error.generic", { message: err?.message ?? String(e) });
 }

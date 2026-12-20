@@ -191,6 +191,44 @@ const GENERIC: &[&str] = &[
     "trajes",
 ];
 
+/// Siblings that could be content of a pass (games, demos, editions and the pass itself aside).
+fn candidates(pass_appid: u32, siblings: &[Sibling]) -> Vec<&Sibling> {
+    siblings
+        .iter()
+        .filter(|s| {
+            s.appid != pass_appid && !matches!(s.kind.as_str(), "game" | "demo" | "edition")
+        })
+        .collect()
+}
+
+/// Evidence shared by `covered_by` and `named_contents`: the regular DLCs (not passes or
+/// soundtracks) the description names by a distinctive name; at least two, and the pass must cost
+/// at least the full price of each.
+fn named_regular<'a>(
+    pass_price: i64,
+    desc: &str,
+    game: &str,
+    others: &[&'a Sibling],
+) -> Option<Vec<&'a Sibling>> {
+    let mentioned: Vec<&Sibling> = others
+        .iter()
+        .copied()
+        .filter(|s| s.kind != "music" && !is_pass_like(&s.name))
+        .filter(|s| distinctive(&s.name, game).is_some_and(|d| desc.contains(&d)))
+        .collect();
+    if mentioned.len() < 2 {
+        return None;
+    }
+    // A pass contains what it names only if it costs at least as much as each named DLC.
+    if mentioned
+        .iter()
+        .any(|s| s.price.is_some_and(|p| p > pass_price))
+    {
+        return None;
+    }
+    Some(mentioned)
+}
+
 /// Names of the owned DLCs that cover `pass_appid`, or None when the pass is not provably covered.
 ///
 /// `siblings` is every DLC of the game (owned or not, the pass itself may be among them);
@@ -204,38 +242,51 @@ pub fn covered_by(
 ) -> Option<Vec<String>> {
     let pass_price = pass_price.filter(|p| *p > 0)?;
     let desc = normalize(description);
-    // Games, demos and editions listed among the DLCs are not content a pass could add.
-    let others: Vec<&Sibling> = siblings
-        .iter()
-        .filter(|s| {
-            s.appid != pass_appid && !matches!(s.kind.as_str(), "game" | "demo" | "edition")
-        })
-        .collect();
-    let named = |s: &&&Sibling| distinctive(&s.name, game).is_some_and(|d| desc.contains(&d));
+    let others = candidates(pass_appid, siblings);
+    let named = |s: &Sibling| distinctive(&s.name, game).is_some_and(|d| desc.contains(&d));
     // Anything not owned might be part of the pass: no verdict. Soundtracks only block if named.
     if others
         .iter()
-        .any(|s| !s.owned && (s.kind != "music" || named(&s)))
+        .any(|s| !s.owned && (s.kind != "music" || named(s)))
     {
         return None;
     }
-    // Evidence comes only from regular DLCs: naming an owned pass or soundtrack proves nothing.
-    let mentioned: Vec<&&Sibling> = others
-        .iter()
-        .filter(|s| s.kind != "music" && !is_pass_like(&s.name))
-        .filter(named)
-        .collect();
-    if mentioned.len() < 2 {
-        return None;
-    }
-    // A pass contains what it names only if it costs at least as much as each named DLC.
-    if mentioned
-        .iter()
-        .any(|s| s.price.is_some_and(|p| p > pass_price))
-    {
-        return None;
-    }
+    let mentioned = named_regular(pass_price, &desc, game, &others)?;
     Some(mentioned.iter().map(|s| s.name.clone()).collect())
+}
+
+/// Wording (normalized) that says a named DLC is not part of the pass.
+const NOT_INCLUDED: &[&str] = &[
+    " does not include ",
+    " do not include ",
+    " not included ",
+    " sold separately ",
+    " excludes ",
+    " nao inclui ",
+    " nao incluso ",
+    " vendido separadamente ",
+    " vendidos separadamente ",
+];
+
+/// Appids of the regular DLCs the pass description names (owned or not), under the same evidence
+/// rules as `covered_by` except that other DLCs may be unowned or unknown. None when fewer than
+/// two are named or the pass is cheaper than one of them.
+pub fn named_contents(
+    pass_appid: u32,
+    pass_price: Option<i64>,
+    description: &str,
+    game: &str,
+    siblings: &[Sibling],
+) -> Option<Vec<u32>> {
+    let pass_price = pass_price.filter(|p| *p > 0)?;
+    let desc = normalize(description);
+    // "Sold separately" / "does not include" lists name DLCs the pass does not contain.
+    if NOT_INCLUDED.iter().any(|p| desc.contains(p)) {
+        return None;
+    }
+    let others = candidates(pass_appid, siblings);
+    let mentioned = named_regular(pass_price, &desc, game, &others)?;
+    Some(mentioned.iter().map(|s| s.appid).collect())
 }
 
 /// Strips Steam's BBCode tags (`[b]`, `[/list]`, `[url=...]`, `[*]`) so only readable text is
@@ -507,6 +558,53 @@ mod tests {
             covered_by(10, PASS, "Valley of the Yetis", "Game", &s),
             None
         );
+    }
+
+    #[test]
+    fn named_contents_lists_named_dlcs_even_when_unowned() {
+        let mut s = far_cry();
+        s[1].owned = false;
+        s[2].owned = false;
+        s.push(sib(15, "Far Cry 4 - Some Other Mission", false));
+        let ids = named_contents(10, PASS, &strip_bbcode(DESC), "Far Cry 4", &s).expect("named");
+        assert_eq!(ids, vec![11, 12, 13]);
+        assert_eq!(covered_by(10, PASS, DESC, "Far Cry 4", &s), None);
+    }
+
+    #[test]
+    fn named_contents_needs_two_names_and_a_pass_not_cheaper() {
+        let s = vec![
+            sib(11, "Game - Valley of the Yetis", false),
+            sib(12, "Game - Other Thing", false),
+        ];
+        assert_eq!(
+            named_contents(10, PASS, "Includes Valley of the Yetis.", "Game", &s),
+            None
+        );
+        let s = far_cry();
+        assert_eq!(named_contents(10, Some(1000), DESC, "Far Cry 4", &s), None);
+        assert_eq!(named_contents(10, None, DESC, "Far Cry 4", &s), None);
+    }
+
+    #[test]
+    fn named_contents_rejects_not_included_wording() {
+        let s = far_cry();
+        let desc = format!("{DESC} Valley of the Yetis is sold separately.");
+        assert_eq!(named_contents(10, PASS, &desc, "Far Cry 4", &s), None);
+        let desc = "Does not include Valley of the Yetis or Hurk Deluxe Pack.";
+        assert_eq!(named_contents(10, PASS, desc, "Far Cry 4", &s), None);
+    }
+
+    #[test]
+    fn named_contents_never_counts_passes_or_soundtracks() {
+        let s = vec![
+            sib(11, "Game Season Pass", false),
+            sib(12, "Game - Deluxe Upgrade", false),
+            ost(13, "Game - Valley of the Yetis Score"),
+            sib(14, "Game - Valley of the Yetis", false),
+        ];
+        let desc = "Requires the Season Pass and the Deluxe Upgrade. Valley of the Yetis Score.";
+        assert_eq!(named_contents(10, PASS, desc, "Game", &s), None);
     }
 
     #[test]

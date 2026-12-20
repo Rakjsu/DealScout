@@ -1,4 +1,5 @@
 import type { AppDetails, MissingDlc } from "./api";
+import { passValue, type PassValue } from "./passValue";
 
 /** How lists are ordered. "savings" = initial minus final price. */
 export type SortKey = "name" | "discount" | "savings" | "price";
@@ -84,6 +85,10 @@ export type GameGroup = {
   name: string;
   /** Owned DLCs covering each item that is an already-covered pass, by DLC appid. */
   coveredBy: Map<number, string[]>;
+  /** Price of each shown pass vs its named DLCs bought separately, by pass appid. */
+  passValues: Map<number, PassValue>;
+  /** Names of the shown passes that include each DLC, by DLC appid. */
+  includedIn: Map<number, string[]>;
   /** Items left after filters, deduplicated by DLC appid, sorted. */
   items: AppDetails[];
   /** Sum of final prices of the priced items (cents) and their currency. */
@@ -121,6 +126,8 @@ export function buildDlcView(
 ): DlcView {
   const byGame = new Map<number, { name: string; items: Map<number, AppDetails>; covered: Map<number, string[]> }>();
   const sizes = new Map<number, number>();
+  // Every scanned item of a visible game, filtered or not: pass sums do not depend on the filters.
+  const full = new Map<number, Map<number, MissingDlc>>();
   const hiddenSeen = new Set<number>();
   let filteredOut = 0;
   let hiddenCovered = 0;
@@ -133,6 +140,9 @@ export function buildDlcView(
     seen.add(k);
     if (hiddenGames.has(m.gameAppid)) { inHiddenGames++; hiddenSeen.add(m.gameAppid); continue; }
     sizes.set(m.gameAppid, (sizes.get(m.gameAppid) ?? 0) + 1);
+    const all = full.get(m.gameAppid) ?? new Map<number, MissingDlc>();
+    all.set(m.dlc.appid, m);
+    full.set(m.gameAppid, all);
     const covered = m.coveredBy ?? [];
     if (passes(m.dlc, f) && !f.showCovered && covered.length > 0) { filteredOut++; hiddenCovered++; continue; }
     if (!passes(m.dlc, f)) { filteredOut++; continue; }
@@ -144,12 +154,26 @@ export function buildDlcView(
   const groups: GameGroup[] = [...byGame.entries()].map(([appid, g]) => {
     const items = sortItems([...g.items.values()], sort, locale);
     // Totals and sorting count only what you would buy: a shown covered pass is not.
+    const passValues = new Map<number, PassValue>();
+    const includedIn = new Map<number, string[]>();
+    const all = full.get(appid);
+    for (const d of items) {
+      const inc = all?.get(d.appid)?.includes ?? [];
+      if (g.covered.has(d.appid) || inc.length === 0) continue;
+      const parts = inc.flatMap((id) => all?.get(id)?.dlc ?? []);
+      const v = passValue(d, parts);
+      if (!v) continue;
+      passValues.set(d.appid, v);
+      for (const id of inc) includedIn.set(id, [...(includedIn.get(id) ?? []), d.name]);
+    }
     const counted = items.filter((d) => !g.covered.has(d.appid));
     const priced = counted.filter((d) => d.price && !d.isFree);
     return {
       appid,
       name: g.name,
       coveredBy: g.covered,
+      passValues,
+      includedIn,
       items,
       total: priced.reduce((s, d) => s + (d.price?.final ?? 0), 0),
       currency: priced[0]?.price?.currency ?? null,

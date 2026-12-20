@@ -22,6 +22,8 @@ pub enum AppError {
     InvalidInput,
     #[error("a price check is already running")]
     CheckInProgress,
+    #[error("scan cancelled")]
+    Cancelled,
 }
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -39,6 +41,7 @@ impl Serialize for AppError {
             AppError::InvalidSteamId => "invalidSteamId",
             AppError::InvalidInput => "invalidInput",
             AppError::CheckInProgress => "checkInProgress",
+            AppError::Cancelled => "cancelled",
         };
         let mut st = s.serialize_struct("AppError", 2)?;
         st.serialize_field("kind", kind)?;
@@ -72,5 +75,9 @@ mod tests {
         let v = serde_json::to_value(AppError::Db("x".into())).unwrap();
         assert_eq!(v["kind"], "db");
         assert_eq!(v["message"], "database error: x");
+        assert_eq!(
+            serde_json::to_value(AppError::Cancelled).unwrap()["kind"],
+            "cancelled"
+        );
     }
 }

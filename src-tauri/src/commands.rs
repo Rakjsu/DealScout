@@ -384,14 +384,26 @@ pub async fn scan_missing_dlcs(
     let mut outcome = async {
         let key = secrets::get(secrets::STEAM_KEY)?.ok_or(AppError::MissingKey)?;
         let (id, cc) = (steam_id(&db)?, region(&db)?);
-        scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
-            // Kept in state so a page that remounts mid-scan can show it at once.
-            state.set_progress(p.clone());
-            let _ = app.emit("scan-progress", p);
-        })
-        .await
+        // Dropping the scan future on cancel also drops any request in flight.
+        tokio::select! {
+            r = scan::run(&steam, &db, &key, &id, &cc, lang, |p| {
+                // Kept in state so a page that remounts mid-scan can show it at once.
+                state.set_progress(p.clone());
+                let _ = app.emit("scan-progress", p);
+            }) => r,
+            _ = state.cancelled() => Err(AppError::Cancelled),
+        }
     }
     .await;
+    if matches!(outcome, Err(AppError::Cancelled)) {
+        // Keep the previous result (and the watch list): only an old error would hide it.
+        if matches!(state.last(), Some(Err(_))) {
+            state.clear_last();
+        }
+        drop(guard);
+        let _ = app.emit("scan-done", ScanDone { cancelled: true });
+        return Ok(());
+    }
     if let Ok(r) = &mut outcome {
         r.scanned_at = now_secs();
         save_last(&db, scan::LAST_SCAN_KEY, &*r);
@@ -415,8 +427,20 @@ pub async fn scan_missing_dlcs(
     state.store(outcome);
     // Release the slot first so a page remounting on "scan-done" never sees is_scanning() == true.
     drop(guard);
-    let _ = app.emit("scan-done", ());
+    let _ = app.emit("scan-done", ScanDone { cancelled: false });
     Ok(())
+}
+
+/// Payload of "scan-done"; `cancelled` scans keep the previous result.
+#[derive(Serialize, Clone)]
+struct ScanDone {
+    cancelled: bool,
+}
+
+/// Stops the running scan; false when none runs.
+#[tauri::command]
+pub fn cancel_scan(state: State<'_, scan::ScanState>) -> bool {
+    state.cancel()
 }
 
 #[derive(Serialize)]
@@ -590,6 +614,7 @@ mod tests {
             game_name: "Game".into(),
             dlc: d,
             covered_by: if covered { vec!["x".into()] } else { vec![] },
+            includes: vec![],
         };
         let mut locked = item(6, Some(price(5000, 50)));
         locked.region_locked = true;

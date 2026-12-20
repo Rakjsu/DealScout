@@ -159,6 +159,7 @@ pub fn run() {
             commands::get_wishlist,
             commands::scan_missing_dlcs,
             commands::is_scanning,
+            commands::cancel_scan,
             commands::scan_progress,
             commands::last_scan,
             commands::last_wishlist,

@@ -40,6 +40,7 @@ export default function MissingDlcs() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
+  const [cancelled, setCancelled] = useState(false);
   const [filters, setFilters] = useState<Filters>(() => loadPref(FILTERS_KEY, DEFAULT_FILTERS));
   const [sort, setSort] = useState<SortKey>(initialSort);
   const [hidden, setHidden] = useState<Set<number>>(initialHidden);
@@ -65,7 +66,7 @@ export default function MissingDlcs() {
 
   useEffect(() => {
     const unProgress = listen<ScanProgress>("scan-progress", (e) => setProgress(e.payload));
-    const unDone = listen("scan-done", () => { loadLast(); });
+    const unDone = listen<{ cancelled?: boolean }>("scan-done", (e) => { setCancelled(!!e.payload?.cancelled); loadLast(); });
     api.isScanning().then((r) => {
       if (!r) { loadLast(); return; }
       setScanning(true);
@@ -76,7 +77,7 @@ export default function MissingDlcs() {
   }, []);
 
   async function scan() {
-    setScanning(true); setErr(""); setFailed(0); setProgress(null);
+    setScanning(true); setErr(""); setFailed(0); setProgress(null); setCancelled(false);
     try { await api.scanMissingDlcs(steamLanguage(lang)); }
     catch (e) {
       setErr(errorText(e, t));
@@ -119,6 +120,8 @@ export default function MissingDlcs() {
       <button onClick={scan} disabled={scanning}>{t("dlc.scan")}</button>
       {!scanning && items && scannedAt > 0 && <span className="help"> {t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
       {scanning && progress && <p>{t(progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : "scan.progress", { done: progress.done, total: progress.total })}</p>}
+      {scanning && <> <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button></>}
+      {!scanning && cancelled && !err && <p className="help">{t("scan.cancelled")}</p>}
       {err && <p className="error">{err}</p>}
       {!scanning && failed > 0 && (
         <p className="error">
@@ -200,6 +203,24 @@ export default function MissingDlcs() {
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
                           )}
+                          {g.includedIn.get(d.appid)?.map((pass) => (
+                            <span key={pass} className="badge">{t("dlc.alsoIn", { pass })}</span>
+                          ))}
+                          {g.passValues.has(d.appid) && (() => {
+                            const v = g.passValues.get(d.appid)!;
+                            const money = (c: number) => formatPrice(c, v.currency, lang);
+                            return (
+                              <div className="help">
+                                {v.unpriced > 0 && v.saving <= 0
+                                  ? t("dlc.passValuePartial", { n: v.count, separate: money(v.separate), pass: money(v.passPrice) })
+                                  : v.saving > 0
+                                    ? t("dlc.passValue", { n: v.count, separate: money(v.separate), pass: money(v.passPrice), saving: money(v.saving) })
+                                    : v.saving === 0
+                                      ? t("dlc.passValueSame", { n: v.count, separate: money(v.separate), pass: money(v.passPrice) })
+                                      : t("dlc.passValueWorse", { n: v.count, separate: money(v.separate), pass: money(v.passPrice), diff: money(-v.saving) })}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <PriceCells d={d} />
                         <td className="actions">

@@ -162,3 +162,24 @@ describe("prefs", () => {
     expect(loadPref("k", DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS);
   });
 });
+
+describe("pass value", () => {
+  const pass = item(50, "Season Pass", { price: price(8000, 8000, 0) });
+  const a = item(51, "Alpha", { price: price(4000, 4000, 0) });
+  const b = item(52, "Beta", { price: price(5000, 5000, 0) });
+  const list = [{ ...m(1, "G", pass), includes: [51, 52] }, m(1, "G", a), m(1, "G", b)];
+  it("compares the pass with its named DLCs and marks them", () => {
+    const g = buildDlcView(list, DEFAULT_FILTERS, "name", new Set(), "en").groups[0];
+    expect(g.passValues.get(50)).toMatchObject({ count: 2, separate: 9000, saving: 1000 });
+    expect(g.includedIn.get(51)).toEqual(["Season Pass"]);
+    expect(g.total).toBe(17000);
+  });
+  it("counts included items hidden by filters", () => {
+    const g = buildDlcView(list, { ...DEFAULT_FILTERS, maxPrice: 4500 }, "name", new Set(), "en").groups[0];
+    expect(g.items.map((d) => d.appid)).toEqual([51]);
+    expect(g.passValues.size).toBe(0); // the pass itself is hidden
+    const g2 = buildDlcView(list, { ...DEFAULT_FILTERS, maxPrice: 8000 }, "name", new Set(), "en").groups[0];
+    expect(g2.items.map((d) => d.appid)).toEqual([51, 52, 50]);
+    expect(g2.passValues.get(50)?.separate).toBe(9000);
+  });
+});
