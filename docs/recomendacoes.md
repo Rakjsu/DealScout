@@ -26,7 +26,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **32, 12** | Aviso de pacote mais barato; DLCs da página de DLCs da loja | Feito e confirmado no app. |
 | ◐ | **36** | DLCs "em breve" com data e aviso de lançamento | Instalado e rodando; nenhum item seu está "em breve" hoje (0 de 4.392), então falta ver o selo num caso real. |
 | ✅ | **19, 59** | Erros técnicos traduzidos; mensagens anunciadas pelo leitor de tela | Feito e confirmado no app. |
-| 🟡 | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito, falta conferir no app. |
+| ✅ | **38, 26** | Conferir as DLCs extras do índice; mais testes e idioma da página | 38 conferido (todas válidas); 26 feito e confirmado no app. |
 | Depois | resto | Funcionalidades maiores (35, 33, 34…) | Rendem mais com a base acima pronta. |
 
 ---
@@ -111,12 +111,12 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | Nº | ✓ | O que faz | O que melhora |
 |---|---|---|---|
 | 25 | ✅ | Montar as URLs restantes com `.query()` — principalmente a que leva a chave da Steam no texto da URL —, avisar quando um preço vem malformado (hoje vira R$ 0) e evitar `as u32`. | Menos bugs escondidos e a chave nunca aparece em log. |
-| 26 | 🟡 | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
+| 26 | ✅ | Mais testes (tempo limite da conferência de posse, limitador com tempo simulado, paridade pt-BR → en), proteger o `localStorage` do idioma e atualizar o `<html lang>`. | Pega regressões antes de você ver. |
 | 27 | ✅ | Visual de verdade; hoje o layout é cru. | O app fica agradável de usar. |
 
 ---
 
-## 🟡 Feito em 21/12/2026, falta conferir (itens 38 e 26)
+## ✅ Feito em 21/12/2026 (itens 38 e 26) — confirmado no app
 - **38 — DLCs extras do índice de busca:** conferidas na loja, sem mudança de código. Numa biblioteca de 611 jogos, o índice (GetDLCForAppsSolr) trouxe 2.272 DLCs, com 46 jogos no teto de 20. Amostra de 24 jogos com a página do jogo lida na hora: dos 388 ids do índice, 27 (7%) não estão na lista do jogo; os 27 são DLC de verdade, do jogo certo e à venda (0 de outro tipo, de outro jogo ou removidos). No cache, os 1.057 ids do índice com detalhe são todos DLC. Não entrou filtro novo: sem nenhum caso inválido, uma regra "jogo-base igual" só derrubaria itens válidos (cache antigo sem jogo-base, DLC listada em vários jogos).
 - **26 — testes e idioma:** a conferência de posse com tempo esgotado agora é testada com tempo simulado (dá o erro certo e o processo filho é encerrado); o limitador da loja tem testes com tempo simulado (1,5 s entre chamadas, chamadas simultâneas entram na fila) e o intervalo virou a constante `STEAM_STORE_GAP`, com teste que impede baixar de 1,5 s; pt-BR e en agora também conferem os mesmos `{marcadores}` em cada texto e nenhum texto vazio. O idioma salvo é lido e gravado com proteção (armazenamento bloqueado ou valor estranho não quebra o app: usa o idioma do sistema), e o `<html lang>` acompanha o idioma escolhido (leitor de tela pronuncia certo).
 - Revisão (2 revisores + verificadores): 1 ajuste confirmado (fixar o intervalo de 1,5 s numa constante testada); 3 apontamentos refutados.
