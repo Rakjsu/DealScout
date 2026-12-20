@@ -22,7 +22,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | ✅ | **27** | Visual de verdade (tema escuro de loja, capas) | Feito e aprovado no app. |
 | ✅ | **18, 53** | Atualizar sem cache; silenciar avisos de um jogo ou item | Feito e confirmado no app. |
 | ✅ | **55, 60, 57** | Comparar todos em blocos; Tentar de novo e idade do preço; aviso de teste | Feito e confirmado no app. |
-| 🟡 | **31, 41** | Histórico de preço com gráfico; Comparar todos nas DLCs | Feito; falta testar no app. |
+| ✅ | **31, 41** | Histórico de preço com gráfico; Comparar todos nas DLCs | Confirmado no app; o gráfico só aparece com 2+ dias de preço guardado. |
 | Depois | resto | Funcionalidades maiores (32, 12, 30…) | Rendem mais com a base acima pronta. |
 
 ---
@@ -61,12 +61,12 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 | 55 | ✅ | "Comparar todos" em blocos, preenchendo as colunas aos poucos, com progresso e cancelar (hoje são ~7 min com "—" em tudo). | O app não parece travado e uma falha no meio não perde tudo. |
 | 60 | ✅ | Botão "Tentar de novo" dentro do Comparar quando falha, e mostrar a idade do preço. | Recupera de uma falha com um clique. |
 | 51 | ✅ | "Quanto custa completar este jogo": em cada jogo das DLCs, botão que compara só as DLCs dele e mostra o total na Steam e na loja mais barata. | Responde a pergunta sem esbarrar no limite do GG.deals das 2.400 DLCs. |
-| 41 | 🟡 | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
+| 41 | ✅ | "Comparar todos" nas DLCs, consultando aos poucos em segundo plano (limite do GG.deals não confirmado, ~1.000/hora). | Coluna "mais barato fora da Steam" também nas DLCs. |
 | 65 | ✅ | Pacotes oficiais da Steam ("bundles"): para cada jogo, os pacotes da Steam que têm DLCs que você não tem, com o conteúdo exato dado pela Steam, o preço avulso e o preço estimado no pacote ("complete o conjunto"). | Cobre coleções e pacotes que não são season pass, sem adivinhar pelo nome. |
 | 37 | ✅ | Quando um Season Pass ou pacote cobre DLCs que você não tem, mostrar o preço dele ao lado da soma delas avulsas, com "economia de R$ X". | Fica claro quando o passe compensa. |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. | Liga o preço em cada loja e os **cupons automáticos** das lojas. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
-| 31 | 🟡 | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
+| 31 | ◐ | Gráfico de histórico de preço por item. | Mostra se a promoção é boa de verdade. |
 | 32 | ⬜ | Avisar quando o item está num bundle mais barato. | Economia extra. |
 
 ## D. Precisão da lista de DLCs
@@ -112,7 +112,7 @@ Legenda: ⬜ a fazer · ✅ feito · 🟡 feito, falta testar · ◐ parte feita
 
 ---
 
-## 🟡 Feito em 21/12/2026, falta testar (itens 31 e 41)
+## ✅ Feito em 21/12/2026 (itens 31 e 41) — confirmado no app (gráfico do 31 a conferir quando houver 2+ dias de histórico)
 - **31 — histórico de preço:** nova tabela `price_history` guarda o preço da Steam de cada item uma vez por dia (o último do dia vale), sem consulta extra: grava quando a checagem automática, a Lista de desejos ou a verificação das DLCs já buscam preços. Itens grátis ou sem preço ficam de fora; falha ao gravar só vai para o log. Mantém 2 anos (limpeza no máximo uma vez por dia). O painel Comparar mostra um gráfico em degraus (SVG próprio, sem biblioteca) do último ano, com o menor preço registrado em linha tracejada, o preço de agora e data/preço/desconto ao passar o mouse; ao lado, o menor da história segundo GG.deals/ITAD, na moeda deles. Com menos de 2 dias guardados, explica que o gráfico aparece com o tempo.
 - **41 — Comparar todos nas DLCs:** botão "Comparar todos" na aba DLCs que faltam, em blocos com progresso e Cancelar (o mesmo da Lista de desejos, agora num componente comum), até 1.000 DLCs por vez (avisa quando há mais). As linhas ganham as colunas melhor loja oficial, economia vs Steam e revendedor de chaves; novo filtro "Mais barato fora da Steam" (ordena por economia). "Quanto custa completar" e Comparar por linha usam os mesmos resultados.
 - Revisão (2 revisores + verificadores): 8 ajustes — pontos do gráfico redondos em qualquer largura, gráfico limpo ao trocar de item e aviso se falhar, preço de agora com um dia só, moeda certa no empate, código morto removido; "Comparar todos" ignora o filtro "mais barato fora" para achar itens novos, não roda junto com "Quanto custa completar" e avisa quando tudo já foi comparado.
