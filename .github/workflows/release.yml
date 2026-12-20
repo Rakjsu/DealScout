@@ -1,0 +1,28 @@
+# Builds the Windows installer when a version tag (v0.1.0, v0.2.0, ...) is pushed and attaches it
+# to a draft GitHub release, to be reviewed and published by hand. Windows only: the Steam
+# library the app ships (steam_api64.dll) is the Windows one.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: DealScout ${{ github.ref_name }}
+          releaseBody: Windows installer (DealScout_x.y.z_x64-setup.exe).
+          releaseDraft: true

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f6bff"/>
+      <stop offset="1" stop-color="#2537b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#bg)"/>
+  <!-- price tag, tilted, pointing up-right -->
+  <g transform="rotate(-45 512 512)">
+    <path d="M250 312 L640 312 L870 512 L640 712 L250 712 Q190 712 190 652 L190 372 Q190 312 250 312 Z" fill="#ffffff"/>
+    <circle cx="690" cy="512" r="48" fill="#2f45d6"/>
+  </g>
+  <!-- percent sign, upright -->
+  <g fill="#2f45d6">
+    <circle cx="400" cy="500" r="62"/>
+    <circle cx="590" cy="700" r="62"/>
+    <rect x="466" y="430" width="60" height="340" rx="30" transform="rotate(40 496 600)"/>
+  </g>
+</svg>

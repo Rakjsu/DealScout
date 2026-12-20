@@ -2,6 +2,7 @@ mod commands;
 mod coverage;
 mod db;
 mod error;
+mod migrate;
 pub mod ownership;
 mod ratelimit;
 mod scan;
@@ -86,6 +87,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    migrate::from_old_identifier(&context.config().identifier);
     let builder = tauri::Builder::default();
     // Closing hides to the tray, so launching again must bring that window back, not start a
     // second copy (two price checks, two trays, twice the Steam rate limit). Registered first.
@@ -166,6 +169,6 @@ pub fn run() {
             commands::clear_alert_log,
             commands::set_tray_labels
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running DealScout");
 }
