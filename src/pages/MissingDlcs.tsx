@@ -9,12 +9,13 @@ import { formatPrice, formatWhen } from "../lib/format";
 import {
   buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
-import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { mutedHiddenCount, searchMissing, splitMuted } from "../lib/listFilter";
 import { bestKeyshop, bestOfficial, lowMark, outsideSavings, savingVsSteam, type Money } from "../lib/compare";
 import { CompareAllButton, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
@@ -29,6 +30,7 @@ const SORT_KEY = "dealscout_dlc_sort";
 const HIDDEN_KEY = "dealscout_hidden_games";
 const ONLY_LOW_KEY = "dealscout_dlc_only_low";
 const ONLY_OUTSIDE_KEY = "dealscout_dlc_only_outside";
+const HIDE_MUTED_KEY = "dealscout_dlc_hide_muted";
 
 function initialSort(): SortKey {
   const s = loadPref(SORT_KEY, { sort: "discount" as SortKey }).sort;
@@ -64,6 +66,10 @@ export default function MissingDlcs() {
   useEffect(() => savePref(ONLY_LOW_KEY, { on: onlyLow }), [onlyLow]);
   const [onlyOutside, setOnlyOutside] = useState(() => loadPref(ONLY_OUTSIDE_KEY, { on: false }).on);
   useEffect(() => savePref(ONLY_OUTSIDE_KEY, { on: onlyOutside }), [onlyOutside]);
+  const [hideMuted, setHideMuted] = useState(() => loadPref(HIDE_MUTED_KEY, { on: true }).on);
+  useEffect(() => savePref(HIDE_MUTED_KEY, { on: hideMuted }), [hideMuted]);
+  // Typed name filter (game or DLC name): local and not saved between visits.
+  const [query, setQuery] = useState("");
   // Columns and the outside filter appear once any answer exists (compare all, one row or a game's cost).
   const hasResults = cmp.results.size > 0;
   const moneyText = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
@@ -106,14 +112,27 @@ export default function MissingDlcs() {
     () => (hasResults ? outsideSavings((items ?? []).map((m) => m.dlc), cmp.results) : new Map<number, number>()),
     [items, hasResults, cmp.results],
   );
-  const base = useMemo(() => {
-    const all = items ?? [];
+  // Same criterion as "only lows": the name search and the muted filter narrow the list the view is built from,
+  // so the totals, "Compare all" and the cost lines follow what is on screen.
+  const searched = useMemo(() => {
+    const all = searchMissing(items ?? [], query);
     return onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
-  }, [items, onlyLow, lows]);
-  const view = useMemo(
-    () => buildDlcView(base, filters, sort, hidden, lang, onlyOutside && hasResults ? outside : null),
-    [base, filters, sort, hidden, lang, onlyOutside, hasResults, outside],
+  }, [items, query, onlyLow, lows]);
+  // A DLC is muted by its own id or through its base game.
+  const base = useMemo(
+    () => splitMuted(searched, (m) => muted.isMuted(m.dlc.appid, m.gameAppid), hideMuted).kept,
+    [searched, hideMuted, muted.isMuted],
   );
+  const outsideOrNull = onlyOutside && hasResults ? outside : null;
+  const view = useMemo(
+    () => buildDlcView(base, filters, sort, hidden, lang, outsideOrNull),
+    [base, filters, sort, hidden, lang, outsideOrNull],
+  );
+  // How many DLCs the muted filter removes from what would show (the same view without it).
+  const mutedHidden = useMemo(() => {
+    if (!hideMuted) return 0;
+    return mutedHiddenCount(searched, base, (l) => (l === base ? view.shown : buildDlcView(l, filters, sort, hidden, lang, outsideOrNull).shown));
+  }, [hideMuted, base, searched, filters, sort, hidden, lang, outsideOrNull, view]);
   // "Compare all" works on the DLCs that pass the other filters, not only on those already known
   // to be cheaper outside Steam (that filter needs the results this run produces).
   const runView = useMemo(
@@ -165,6 +184,16 @@ export default function MissingDlcs() {
       if (missing.length > 0) cmp.fetchAll(missing);
     }
   }, [view, costOpen, cmp.results, cmp.anyLoading, cmp.progress]);
+  // Mutes (or unmutes) every DLC scanned for a game in one backend write, not only the ones the filters show.
+  const gameDlcs = (gameAppid: number) => {
+    const seen = new Map<number, string>();
+    for (const m of items ?? []) if (m.gameAppid === gameAppid) seen.set(m.dlc.appid, m.dlc.name.trim() || `DLC ${m.dlc.appid}`);
+    return [...seen].map(([appid, name]) => ({ appid, name }));
+  };
+  const allDlcsMuted = (gameAppid: number) => {
+    const d = gameDlcs(gameAppid);
+    return d.length > 0 && d.every((x) => muted.isMuted(x.appid, gameAppid));
+  };
   const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
 
   return (
@@ -189,6 +218,7 @@ export default function MissingDlcs() {
       {items && items.length > 0 && (
         <>
           <div className="controls">
+            <SearchBox value={query} onChange={setQuery} />
             <SortSelect value={sort} onChange={setSort} />
             <DiscountSelect value={filters.minDiscount} onChange={(n) => set({ minDiscount: n })} />
             <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
@@ -199,6 +229,7 @@ export default function MissingDlcs() {
             <label className="check"><input type="checkbox" checked={filters.hideComingSoon} onChange={(e) => set({ hideComingSoon: e.target.checked })} />{t("filter.hideComingSoon")}</label>
             <label className="check"><input type="checkbox" checked={filters.showApps} onChange={(e) => set({ showApps: e.target.checked })} />{t("filter.showApps")}</label>
             <label className="check"><input type="checkbox" checked={filters.showCovered} onChange={(e) => set({ showCovered: e.target.checked })} />{t("filter.showCovered")}</label>
+            <HideMutedToggle checked={hideMuted} onChange={setHideMuted} />
             <CompareAllButton cmp={cmp} onClick={compareAll} disabled={runIds.length === 0} />
           </div>
 
@@ -208,6 +239,7 @@ export default function MissingDlcs() {
               games: plural(t, view.groups.length, "count.gameOne", "count.games"),
             })}
             {view.filteredOut > 0 && <> · {plural(t, view.filteredOut, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+            {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} onShow={() => setHideMuted(false)} /></>}
             {view.hiddenCovered > 0 && <> ({plural(t, view.hiddenCovered, "dlc.hiddenCoveredOne", "dlc.hiddenCovered")})</>}
             {view.hiddenPresent > 0 && (
               <> · {t("dlc.hiddenGames", {
@@ -218,7 +250,7 @@ export default function MissingDlcs() {
               </>
             )}
           </p>
-          {view.shown === 0 && <p>{t("filter.noMatch")}</p>}
+          {view.shown === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           <LiveStatus block className="help" text={allDone && !cmp.progress ? t("compare.allDone") : ""} />
           {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={runIds} />}
@@ -242,6 +274,7 @@ export default function MissingDlcs() {
                   {isOpen(g) ? t("action.collapse") : t("action.expand")}
                 </button>
                 <button className="link" onClick={() => muted.toggle(g.appid, g.name)} aria-label={`${t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}: ${g.name}`}>{t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}</button>
+                <button className="link" onClick={() => muted.setMany(gameDlcs(g.appid), !allDlcsMuted(g.appid))} aria-label={`${t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}: ${g.name}`}>{t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}</button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>
               {bundleLines.has(g.appid) && (() => {
@@ -294,6 +327,7 @@ export default function MissingDlcs() {
                           <LowBadge mark={lowMark(d, lows.get(d.appid))} />
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
                           <ReleaseBadge d={d} />
+                          {muted.isMuted(d.appid, g.appid) && !muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
                           )}

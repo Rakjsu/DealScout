@@ -4,12 +4,13 @@ import { api, errorText, type AppDetails } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, savePref, sortItems, type SortKey } from "../lib/dlcView";
-import { DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { searchByName, splitMuted } from "../lib/listFilter";
 import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
@@ -28,6 +29,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const cmp = useCompare();
   const muted = useMuted();
   const [compared, setCompared] = useState(false);
+  // Typed name filter: local and not saved between visits.
+  const [query, setQuery] = useState("");
   const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   async function compareAll() {
     if (!items?.length) return;
@@ -39,7 +42,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [err, setErr] = useState("");
   const [savedAt, setSavedAt] = useState(0);
   const [view, setView] = useState(() => {
-    const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0, onlyLow: false, byOutside: false });
+    const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true });
     return { ...v, sort: isSortKey(v.sort) ? v.sort : ("discount" as SortKey) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
@@ -84,7 +87,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     return m;
   }, [items, compared, cmp.results]);
   const saving = (d: AppDetails) => savings.get(d.appid) ?? null;
-  const shown = useMemo(() => {
+  const filtered = useMemo(() => {
     const list = sortItems(
       (items ?? []).filter((d) =>
         (view.minDiscount === 0 || discountOf(d) >= view.minDiscount) &&
@@ -95,6 +98,12 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     // Biggest saving outside Steam first; items with none keep their order after them (stable sort).
     return [...list].sort((a, b) => (saving(b)?.amount ?? -1) - (saving(a)?.amount ?? -1));
   }, [items, view, lang, lows, compared, savings]);
+  const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
+  // Muted items leave last so "N hidden" counts only what would otherwise show.
+  const { kept: shown, hidden: mutedHidden } = useMemo(
+    () => splitMuted(viewed, (d) => muted.isMuted(d.appid, d.parent), view.hideMuted),
+    [viewed, view.hideMuted, muted.isMuted],
+  );
 
   return (
     <section>
@@ -117,14 +126,22 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
       {items && items.length > 0 && (
         <>
           <div className="controls">
+            <SearchBox value={query} onChange={setQuery} />
             <SortSelect value={view.sort} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
             {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
+            <HideMutedToggle checked={view.hideMuted} onChange={(hideMuted) => setView((v) => ({ ...v, hideMuted }))} />
             <CompareAllButton cmp={cmp} onClick={compareAll} />
           </div>
-          {items.length > shown.length && <p className="help">{plural(t, items.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</p>}
-          {shown.length === 0 && <p>{t("filter.noMatch")}</p>}
+          {(items.length > filtered.length || mutedHidden > 0) && (
+            <p className="help">
+              {items.length > filtered.length && plural(t, items.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}
+              {items.length > filtered.length && mutedHidden > 0 && " · "}
+              <MutedHiddenNote n={mutedHidden} />
+            </p>
+          )}
+          {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           {compared && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} />}
           {shown.length > 0 && (
             <table>

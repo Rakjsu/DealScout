@@ -216,6 +216,7 @@ pub fn run() {
             commands::clear_alert_log,
             commands::get_muted,
             commands::set_muted,
+            commands::set_muted_many,
             commands::set_tray_labels,
             commands::take_pending_open,
             diag::open_log_dir,

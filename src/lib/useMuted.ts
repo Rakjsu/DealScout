@@ -26,5 +26,14 @@ export function useMuted() {
       setError("");
     } catch (e) { setError(errorText(e, t)); }
   }, [list, t]);
-  return { list, isMuted, toggle, error };
+  /** Mutes or unmutes many items in one backend write (all the DLCs of a game). */
+  const setMany = useCallback(async (items: Muted[], on: boolean) => {
+    try {
+      setList(await api.setMutedMany(items, on));
+      setError("");
+    } catch (e) { setError(errorText(e, t)); }
+  }, [t]);
+  /** Muted by its own id (not only through its base game). */
+  const isOwnMuted = useCallback((appid: number) => ids.has(appid), [list]);
+  return { list, isMuted, isOwnMuted, toggle, setMany, error };
 }

@@ -23,3 +23,9 @@ describe("viewDeals", () => {
     expect(ids(viewDeals(deals, { ...f, onlyLow: true }, lows, "pt-BR"))).toEqual([1]);
   });
 });
+
+describe("DEFAULT_DEAL_FILTERS", () => {
+  it("hides muted items by default", () => {
+    expect(DEFAULT_DEAL_FILTERS.hideMuted).toBe(true);
+  });
+});

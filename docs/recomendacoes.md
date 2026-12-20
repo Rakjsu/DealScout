@@ -8,15 +8,14 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
-| 2º | **69** | Esconder itens silenciados das listas | Limpa a lista de 689 desejos e ~2.400 DLCs de uma vez; esforço pequeno. |
-| 3º | **70** | Caixa de busca por nome | Achar um jogo hoje é rolar ou ordenar; esforço pequeno. |
-| 4º | **71** | Comparação "mais barato fora da Steam" em Melhores ofertas | Responde "onde é mais barato" justamente na lista do que está em promoção hoje. |
-| 5º | **73** | Destaque de "grátis agora" (100% de desconto) | Conferir primeiro se o aviso já dispara; o ganho é o destaque. Esforço pequeno. |
-| 6º | **72** | Backup do banco e checagem de integridade | Silenciados, histórico de avisos e histórico de preço não dá para baixar de novo. |
-| 7º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
-| 8º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
-| 9º | **76** | Calendário de promoções da Steam | Ajuda na decisão "compro agora ou espero"; lista mantida à mão. |
-| 10º | **75** | Limpeza automática do cache | Ganho lento e baixo; fica por último. |
+| 2º | **69 + 70** | Testar no app: ocultar silenciados e busca por nome | Já está pronto; falta você conferir. |
+| 3º | **71** | Comparação "mais barato fora da Steam" em Melhores ofertas | Responde "onde é mais barato" justamente na lista do que está em promoção hoje. |
+| 4º | **73** | Destaque de "grátis agora" (100% de desconto) | Conferir primeiro se o aviso já dispara; o ganho é o destaque. Esforço pequeno. |
+| 5º | **72** | Backup do banco e checagem de integridade | Silenciados, histórico de avisos e histórico de preço não dá para baixar de novo. |
+| 6º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 7º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
+| 8º | **76** | Calendário de promoções da Steam | Ajuda na decisão "compro agora ou espero"; lista mantida à mão. |
+| 9º | **75** | Limpeza automática do cache | Ganho lento e baixo; fica por último. |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -28,6 +27,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 |---|---|---|---|
 | 29 | 🟡 | Checagem a cada 6 h, avisos de promoção e de menor preço da história, bandeja. Falta o seu teste. | Não perder oferta com o app escondido. |
 | 43 | 🟡 | Clicar na notificação traz o app para a frente, no item certo de "Ofertas encontradas", na própria lista (vários itens) ou na aba DLCs (fim do scan). Falta conferir no app instalado. | Vai direto para a oferta. |
+| 69 | 🟡 | Interruptor "Ocultar silenciados" (ligado por padrão) em Lista de desejos, Melhores ofertas e DLCs, com a linha "N ocultos (silenciados)" e o botão "Mostrar". Em DLCs, botão no cabeçalho do jogo para silenciar ou reativar todas as DLCs dele de uma vez. Falta conferir no app. | Listas sem o que você já descartou. |
+| 70 | 🟡 | Campo "Buscar jogo" nas três listas, sem diferenciar acento nem maiúscula; Esc limpa. Em DLCs casa pelo nome do jogo ou da DLC. Falta conferir no app. | Achar um jogo sem rolar milhares de linhas. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -36,8 +37,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 69 | ⬜ | Interruptor "ocultar silenciados" (ligado por padrão) na Lista de desejos, Melhores ofertas e DLCs, com a linha "N ocultos". Mais um atalho para silenciar todas as DLCs de um jogo. Hoje silenciar só tira o aviso: o item continua na tela com um selo (`Deals.tsx:124`, `Wishlist.tsx:143`, `MissingDlcs.tsx:233`; nenhum filtro das listas usa `isMuted`). | A lista de 689 desejos e ~2.400 DLCs deixa de ficar poluída (Rocksmith, por exemplo). | P |
-| 70 | ⬜ | Campo "buscar jogo" que filtra a tabela por nome, sem diferenciar acento ou maiúscula. É filtro no próprio app, sem chamada à Steam. Hoje não há filtro de texto em `Wishlist.tsx`, `Deals.tsx` nem `MissingDlcs.tsx`, e `dlcView.ts` ordena só por nome, desconto, economia ou preço. | Achar um jogo em milhares de linhas sem rolar. | P |
 | 73 | ⬜ | Item com 100% de desconto (e preço base maior que zero) ganha destaque na lista e aviso próprio. `watch.rs:121` e `watch.rs:142` só avaliam promoção e menor preço; já deve disparar como promoção comum, então **conferir antes** se isso já funciona e fazer só o destaque. | A melhor oferta possível não passa batida. | P |
 | 76 | ⬜ | Calendário de promoções da Steam embutido no app, editável à mão (ex.: "Promoção de Primavera, 18-25 mar"), mostrado em Melhores ofertas. As datas de 2027 ainda precisam ser conferidas nas fontes oficiais antes de entrar (outono e inverno ainda indefinidos). Sem raspagem: a lista é mantida à mão. | Ajuda na decisão "compro agora ou espero a promoção". | P |
 
@@ -63,6 +62,11 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 74 | ⬜ | O app avisa que há versão nova e se atualiza a partir do GitHub Releases. Não há plugin de updater no `Cargo.toml` nem no `tauri.conf.json`, e o README manda baixar dos Releases. Exige guardar uma chave de assinatura com cuidado; só compensa se for publicar versões com frequência. | O app fica meses na bandeja; cada correção deixa de pedir o instalador à mão. | M |
 
 ---
+
+## 🟡 Itens 69 e 70 — falta conferir no app
+- **69:** o interruptor "Ocultar silenciados" fica ao lado dos filtros e é lembrado entre aberturas. Ligado, os itens silenciados somem e aparece "N ocultos (silenciados)"; em DLCs, "Mostrar" desliga o interruptor para você reativar. Em DLCs, o cabeçalho de cada jogo tem "Silenciar todas as DLCs" (vira "Reativar todas as DLCs"), gravado de uma vez só. Totais, "Comparar todos" e custo para completar seguem o que está na tela em DLCs; na Lista de desejos o "Comparar todos" continua comparando tudo, como antes.
+- **70:** "Buscar jogo" filtra só no app (sem chamar a Steam), ignora acento, maiúscula e espaços extras; Esc ou "Limpar busca" limpa. A busca não conta como filtro no "N filtradas" e não é salva.
+- **Como testar:** silencie um jogo da Lista de desejos e veja ele sumir e o "1 oculto" aparecer; em DLCs, use "Silenciar todas as DLCs" num jogo (ex.: Rocksmith) e depois "Mostrar" para reativar; busque "pokemon" sem acento e um nome de DLC.
 
 ## 🟡 Item 43 — falta conferir no app
 - **O que faz:** clicar numa notificação do DealScout mostra a janela (mesmo escondida na bandeja) e leva ao lugar certo. Aviso de preço de um item só: aba "Ofertas encontradas", rolando até a linha mais nova daquele jogo e destacando por 3 s. Aviso de vários itens ou "Checar agora" da bandeja com achados: a aba "Ofertas encontradas". Fim do scan de DLCs: aba DLCs. O aviso de teste das Configurações só mostra a janela.

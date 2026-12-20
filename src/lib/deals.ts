@@ -12,9 +12,11 @@ export type DealSource = "all" | "wishlist" | "dlc";
 export const DEAL_SOURCES: DealSource[] = ["all", "wishlist", "dlc"];
 export type DealFilters = {
   sort: SortKey; source: DealSource; minDiscount: number; maxPrice: number; onlyLow: boolean; showMusic: boolean;
+  /** Take muted items out of the list (shown with a badge when off). */
+  hideMuted: boolean;
 };
 export const DEFAULT_DEAL_FILTERS: DealFilters = {
-  sort: "discount", source: "all", minDiscount: 0, maxPrice: 0, onlyLow: false, showMusic: false,
+  sort: "discount", source: "all", minDiscount: 0, maxPrice: 0, onlyLow: false, showMusic: false, hideMuted: true,
 };
 
 /** The deals that pass the filters, sorted. */

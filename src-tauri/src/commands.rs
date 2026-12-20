@@ -665,6 +665,19 @@ pub fn set_muted(
     Ok(list)
 }
 
+/// Mutes or unmutes many items at once (e.g. all the DLCs of a game), in one write.
+#[tauri::command]
+pub fn set_muted_many(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    items: Vec<watch::Muted>,
+    muted: bool,
+) -> AppResult<Vec<watch::Muted>> {
+    let list = watch::set_muted_many(&db, &items, muted)?;
+    let _ = app.emit("muted-changed", ());
+    Ok(list)
+}
+
 #[tauri::command]
 pub async fn check_now(
     app: tauri::AppHandle,

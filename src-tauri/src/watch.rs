@@ -617,6 +617,30 @@ pub fn set_muted(db: &Db, appid: u32, name: &str, muted: bool) -> AppResult<Vec<
     Ok(list)
 }
 
+/// Mutes or unmutes several items in one write (one setting update, so all or nothing).
+/// Muting renames entries already there; an invalid entry or a full list rejects the whole batch.
+pub fn set_muted_many(db: &Db, items: &[Muted], muted: bool) -> AppResult<Vec<Muted>> {
+    let mut list = muted_list(db)?;
+    for it in items {
+        let name: String = it.name.trim().chars().take(MAX_MUTED_NAME).collect();
+        if it.appid == 0 || (muted && name.is_empty()) {
+            return Err(AppError::InvalidInput);
+        }
+        list.retain(|m| m.appid != it.appid);
+        if muted {
+            list.push(Muted {
+                appid: it.appid,
+                name,
+            });
+        }
+    }
+    if list.len() > MAX_MUTED {
+        return Err(AppError::InvalidInput);
+    }
+    db.set_setting(MUTED_SETTING, &serde_json::to_string(&list)?)?;
+    Ok(list)
+}
+
 /// An item is muted when its own id or its base game's id is in the set.
 pub fn is_muted(muted: &HashSet<u32>, d: &AppDetails) -> bool {
     muted.contains(&d.appid) || d.parent.is_some_and(|p| muted.contains(&p))
@@ -1351,6 +1375,30 @@ mod tests {
         let loud = item_alerts(&d, &p, false, Some(AlertKind::Sale), Some((40, &gg)));
         assert_eq!(loud.len(), 2);
         assert!(item_alerts(&d, &p, true, Some(AlertKind::Sale), Some((40, &gg))).is_empty());
+    }
+
+    #[test]
+    fn muted_many_is_one_all_or_nothing_write() {
+        let db = Db::open_in_memory().unwrap();
+        let mk = |appid: u32, name: &str| Muted {
+            appid,
+            name: name.into(),
+        };
+        let l = set_muted_many(&db, &[mk(1, " A "), mk(2, "B"), mk(1, "A2")], true).unwrap();
+        assert_eq!(l, vec![mk(2, "B"), mk(1, "A2")]);
+        // An invalid entry rejects the batch and leaves the list as it was.
+        assert!(set_muted_many(&db, &[mk(3, "C"), mk(4, "  ")], true).is_err());
+        assert!(set_muted_many(&db, &[mk(0, "x")], true).is_err());
+        assert_eq!(muted_list(&db).unwrap(), l);
+        // Unmuting needs no name and ignores ids that are not there.
+        let l = set_muted_many(&db, &[mk(1, ""), mk(99, "")], false).unwrap();
+        assert_eq!(l, vec![mk(2, "B")]);
+        // A full list rejects the batch.
+        let many: Vec<Muted> = (1..=MAX_MUTED as u32 + 1)
+            .map(|i| mk(i + 1000, "n"))
+            .collect();
+        assert!(set_muted_many(&db, &many, true).is_err());
+        assert_eq!(muted_list(&db).unwrap(), l);
     }
 
     #[test]

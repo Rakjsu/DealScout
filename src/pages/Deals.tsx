@@ -4,13 +4,14 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { loadPref, parseAmount, savePref } from "../lib/dlcView";
-import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
 import { summaryErrorText } from "../lib/alerts";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { searchByName, splitMuted } from "../lib/listFilter";
 import { lowMark } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { bestDeals, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
@@ -26,6 +27,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   const [err, setErr] = useState("");
   const [hasLists, setHasLists] = useState(true);
   const [limit, setLimit] = useState(PAGE);
+  // Typed name filter: local and not saved between visits.
+  const [query, setQuery] = useState("");
   // True while a check runs, whoever started it (this button, the tray or the automatic one).
   const [checking, setChecking] = useState(false);
   const [f, setF] = useState<DealFilters>(() => {
@@ -64,7 +67,13 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     return () => { off.then((fn) => fn()); };
   }, []);
 
-  const shown = useMemo(() => viewDeals(deals ?? [], f, lows, lang), [deals, f, lows, lang]);
+  // Name search, then the usual filters; muted items leave last so "N hidden" counts only what would show.
+  const filtered = useMemo(() => viewDeals(deals ?? [], f, lows, lang), [deals, f, lows, lang]);
+  const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
+  const { kept: shown, hidden: mutedHidden } = useMemo(
+    () => splitMuted(viewed, (d) => muted.isMuted(d.appid, d.parent ?? d.gameAppid), f.hideMuted),
+    [viewed, f.hideMuted, muted.isMuted],
+  );
 
   if (deals && deals.length === 0 && hasLists) {
     return <section><p>{t("deals.noneOnSale")}</p><p>
@@ -95,6 +104,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
       {deals && (
         <>
           <div className="controls">
+            <SearchBox value={query} onChange={(q) => { setQuery(q); setLimit(PAGE); }} />
             <SortSelect value={f.sort} onChange={(sort) => set({ sort })} />
             <label className="inline">
               {t("deals.source")}
@@ -106,12 +116,14 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
             <AmountInput label={t("filter.maxPrice")} cents={f.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
             <label className="check"><input type="checkbox" checked={f.onlyLow} onChange={(e) => set({ onlyLow: e.target.checked })} />{t("low.filter")}</label>
             <label className="check"><input type="checkbox" checked={f.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
+            <HideMutedToggle checked={f.hideMuted} onChange={(hideMuted) => set({ hideMuted })} />
           </div>
           <p className="help">
             {plural(t, shown.length, "deals.countOne", "deals.count")}
-            {deals.length > shown.length && <> · {plural(t, deals.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+            {deals.length > filtered.length && <> · {plural(t, deals.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+            {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} /></>}
           </p>
-          {shown.length === 0 && <p>{t("filter.noMatch")}</p>}
+          {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           {shown.length > 0 && (
             <table>
               <thead><tr>
@@ -121,7 +133,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                 {shown.slice(0, limit).map((d) => (
                   <Fragment key={d.appid}>
                     <tr>
-                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
+                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
                       <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
                       <PriceCells d={d} />
                       <td className="actions">

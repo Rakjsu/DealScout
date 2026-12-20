@@ -61,3 +61,34 @@ export function AmountInput({ cents, onChange, parse, label }: {
     </label>
   );
 }
+
+/** Local name filter: labelled input, Esc or the button clears it. */
+export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <span className="inline">
+      <label className="inline">
+        {t("search.label")}
+        <input
+          type="text" className="search-input" value={value} autoComplete="off" spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape" && value !== "") { e.preventDefault(); onChange(""); } }}
+        />
+      </label>
+      {value !== "" && <button type="button" className="link" onClick={() => onChange("")}>{t("search.clear")}</button>}
+    </span>
+  );
+}
+
+/** The "Hide muted" switch. */
+export function HideMutedToggle({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  const { t } = useI18n();
+  return <label className="check"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{t("mute.hideToggle")}</label>;
+}
+
+/** "N hidden (muted)"; nothing when N is 0. */
+export function MutedHiddenNote({ n, onShow }: { n: number; onShow?: () => void }) {
+  const { t } = useI18n();
+  if (n <= 0) return null;
+  return <>{plural(t, n, "mute.hiddenOne", "mute.hidden")}{onShow && <>{" "}<button type="button" className="link" onClick={onShow}>{t("mute.showHidden")}</button></>}</>;
+}

@@ -124,6 +124,7 @@ input:hover, select:hover { border-color: #4d6080; }
 input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
 input[type="checkbox"] { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
 .price-input { width: 7em; }
+.search-input { width: 12em; }
 .controls {
   display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: flex-end;
   margin: var(--space-3) 0; padding: var(--space-3); background: var(--surface);
