@@ -7,7 +7,8 @@ import { DiscountSelect, SortSelect, isSortKey, plural } from "../lib/ViewContro
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { useCompare } from "../lib/useCompare";
-import { bestKeyshop, bestOfficial, type Money } from "../lib/compare";
+import { bestKeyshop, bestOfficial, lowMark, savingVsSteam, type Money } from "../lib/compare";
+import { LowBadge, useLows } from "../lib/useLows";
 import { formatPrice, formatWhen } from "../lib/format";
 import { Fragment } from "react";
 
@@ -30,7 +31,7 @@ export default function Wishlist() {
   const [err, setErr] = useState("");
   const [savedAt, setSavedAt] = useState(0);
   const [view, setView] = useState(() => {
-    const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0 });
+    const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0, onlyLow: false, byOutside: false });
     return { ...v, sort: isSortKey(v.sort) ? v.sort : ("discount" as SortKey) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
@@ -59,10 +60,26 @@ export default function Wishlist() {
     return () => { live = false; };
   }, []);
 
-  const shown = useMemo(
-    () => sortItems((items ?? []).filter((d) => view.minDiscount === 0 || discountOf(d) >= view.minDiscount), view.sort, lang),
-    [items, view, lang],
-  );
+  // Reloaded when a comparison ends: it may have cached new historical lows.
+  const lows = useLows(cmp.anyLoading);
+  // Computed once per new comparison answer, not on every render (the sort and the column use it).
+  const savings = useMemo(() => {
+    const m = new Map<number, ReturnType<typeof savingVsSteam>>();
+    if (compared) for (const d of items ?? []) m.set(d.appid, savingVsSteam(d, bestOfficial(cmp.results.get(d.appid)?.items[d.appid])));
+    return m;
+  }, [items, compared, cmp.results]);
+  const saving = (d: AppDetails) => savings.get(d.appid) ?? null;
+  const shown = useMemo(() => {
+    const list = sortItems(
+      (items ?? []).filter((d) =>
+        (view.minDiscount === 0 || discountOf(d) >= view.minDiscount) &&
+        (!view.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
+      view.sort, lang,
+    );
+    if (!(compared && view.byOutside)) return list;
+    // Biggest saving outside Steam first; items with none keep their order after them (stable sort).
+    return [...list].sort((a, b) => (saving(b)?.amount ?? -1) - (saving(a)?.amount ?? -1));
+  }, [items, view, lang, lows, compared, savings]);
 
   return (
     <section>
@@ -82,6 +99,8 @@ export default function Wishlist() {
           <div className="controls">
             <SortSelect value={view.sort} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
+            <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
+            {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
             <button onClick={compareAll} disabled={cmp.anyLoading}>{cmp.anyLoading ? t("compare.loading") : t("compare.all")}</button>
           </div>
           {items.length > shown.length && <p className="help">{plural(t, items.length - shown.length, "dlc.filteredOutOne", "dlc.filteredOut")}</p>}
@@ -106,25 +125,30 @@ export default function Wishlist() {
             <table>
               <thead><tr>
                 <th>{t("col.item")}</th><th>{t("col.price")}</th><th>{t("col.discount")}</th>
-                {compared && <><th>{t("compare.colOfficial")}</th><th>{t("compare.colKeyshop")}</th></>}
+                {compared && <><th>{t("compare.colOfficial")}</th><th>{t("compare.colSaving")}</th><th>{t("compare.colKeyshop")}</th></>}
                 <th />
               </tr></thead>
               <tbody>
                 {shown.map((d) => {
                   const c = cmp.result(d.appid)?.items[d.appid];
+                  const s = compared ? saving(d) : null;
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td>{d.name}</td>
+                        <td>{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /></td>
                         <PriceCells d={d} />
-                        {compared && <><td>{money(bestOfficial(c))}</td><td>{money(bestKeyshop(c))}</td></>}
+                        {compared && <>
+                          <td>{money(bestOfficial(c))}</td>
+                          <td className={s ? "saving" : undefined}>{s ? t("compare.saving", { amount: formatPrice(s.amount, d.price!.currency, lang), percent: s.percent }) : "—"}</td>
+                          <td>{money(bestKeyshop(c))}</td>
+                        </>}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
                           <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                         </td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 6 : 4} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 7 : 4} />
                       )}
                     </Fragment>
                   );

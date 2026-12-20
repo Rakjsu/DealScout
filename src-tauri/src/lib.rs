@@ -141,6 +141,7 @@ pub fn run() {
             commands::save_steam_key,
             commands::save_api_key,
             commands::compare_prices,
+            commands::history_lows,
             commands::get_wishlist,
             commands::scan_missing_dlcs,
             commands::is_scanning,

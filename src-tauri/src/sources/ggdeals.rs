@@ -34,6 +34,35 @@ pub struct GgPrices {
     pub historical_keyshops: Option<i64>,
 }
 
+/// Lowest official-store price ever, in cents of `currency`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryLow {
+    pub amount: i64,
+    pub currency: String,
+}
+
+/// Historical lows already cached for `region` (from Compare or the price check), with no network
+/// call. Any age is fine: a historical low only moves down, and the lists use it as a hint.
+pub fn cached_lows(db: &Db, region: &str) -> AppResult<HashMap<u32, HistoryLow>> {
+    let suffix = format!(":{region}");
+    Ok(db
+        .cache_scan("gg:")?
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let id: u32 = k.strip_prefix("gg:")?.strip_suffix(&suffix)?.parse().ok()?;
+            let p: GgPrices = serde_json::from_str(&v).ok()?;
+            Some((
+                id,
+                HistoryLow {
+                    amount: p.historical_retail?,
+                    currency: p.currency,
+                },
+            ))
+        })
+        .collect())
+}
+
 /// "9.99" / "12" / 9.99 -> cents. Strings are parsed digit by digit (no float rounding).
 fn cents(v: &Value) -> Option<i64> {
     let s = match v {
@@ -290,7 +319,19 @@ mod tests {
             .prices(&db, "unused", &[220, 5, 220], "br")
             .await
             .unwrap();
-        assert_eq!(out[&220], Some(p));
+        assert_eq!(out[&220], Some(p.clone()));
         assert_eq!(out[&5], None);
+        // Other regions, unknown ids and "not found" entries are left out of the lows.
+        db.cache_put("gg:221:us", &serde_json::to_string(&p).unwrap())
+            .unwrap();
+        let lows = cached_lows(&db, "br").unwrap();
+        assert_eq!(lows.len(), 1);
+        assert_eq!(
+            lows[&220],
+            HistoryLow {
+                amount: p.historical_retail.unwrap(),
+                currency: p.currency.clone()
+            }
+        );
     }
 }

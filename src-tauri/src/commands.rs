@@ -185,6 +185,14 @@ pub async fn compare_prices(
     })
 }
 
+/// Historical lows already known (no network): the lists mark items at or near their lowest price.
+#[tauri::command]
+pub fn history_lows(
+    db: State<'_, Db>,
+) -> AppResult<HashMap<u32, crate::sources::ggdeals::HistoryLow>> {
+    crate::sources::ggdeals::cached_lows(&db, &region(&db)?)
+}
+
 fn region(db: &Db) -> AppResult<String> {
     Ok(db.get_setting("region")?.unwrap_or_else(|| "us".into()))
 }

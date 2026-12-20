@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { AppDetails } from "./api";
 
 /** Amounts are in cents of `currency`. */
 export type Money = { amount: number; currency: string };
@@ -36,4 +37,33 @@ export function bestOfficial(c: Comparison | undefined): Money | null {
 export function bestKeyshop(c: Comparison | undefined): Money | null {
   if (!c?.gg || c.gg.currentKeyshops == null) return null;
   return { amount: c.gg.currentKeyshops, currency: c.gg.currency };
+}
+
+/** Lowest official-store price ever (GG.deals), as already cached: no network call. */
+export type HistoryLow = { amount: number; currency: string };
+export const historyLows = () => invoke<Record<string, HistoryLow>>("history_lows");
+
+/** "Near the low": up to this fraction above it. */
+export const NEAR_LOW = 0.1;
+export type LowMark = "low" | "near" | null;
+
+/**
+ * Whether a Steam price on sale is at (or near) its lowest ever. Items not on sale are never
+ * marked: a game never discounted has its full price as its "lowest", which is no deal.
+ */
+export function lowMark(d: AppDetails, low: HistoryLow | undefined): LowMark {
+  const p = d.price;
+  if (!p || !low || p.discountPercent <= 0 || p.currency !== low.currency || low.amount <= 0) return null;
+  if (p.final <= low.amount) return "low";
+  if (p.final <= low.amount * (1 + NEAR_LOW)) return "near";
+  return null;
+}
+
+/** How much cheaper the best official store is than Steam now (same currency only). */
+export function savingVsSteam(d: AppDetails, best: Money | null): { amount: number; percent: number } | null {
+  const p = d.price;
+  if (!p || !best || best.currency !== p.currency || p.final <= 0) return null;
+  const diff = p.final - best.amount;
+  if (diff <= 0) return null;
+  return { amount: diff, percent: Math.round((diff * 100) / p.final) };
 }

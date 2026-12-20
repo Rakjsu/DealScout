@@ -11,11 +11,14 @@ import { AmountInput, DiscountSelect, SortSelect, isSortKey, plural } from "../l
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { useCompare } from "../lib/useCompare";
+import { lowMark } from "../lib/compare";
+import { LowBadge, useLows } from "../lib/useLows";
 import { Fragment } from "react";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
 const HIDDEN_KEY = "dealscout_hidden_games";
+const ONLY_LOW_KEY = "dealscout_dlc_only_low";
 
 function initialSort(): SortKey {
   const s = loadPref(SORT_KEY, { sort: "discount" as SortKey }).sort;
@@ -44,6 +47,10 @@ export default function MissingDlcs() {
   useEffect(() => savePref(FILTERS_KEY, filters), [filters]);
   useEffect(() => savePref(SORT_KEY, { sort }), [sort]);
   useEffect(() => savePref(HIDDEN_KEY, { ids: [...hidden] }), [hidden]);
+  const [onlyLow, setOnlyLow] = useState(() => loadPref(ONLY_LOW_KEY, { on: false }).on);
+  useEffect(() => savePref(ONLY_LOW_KEY, { on: onlyLow }), [onlyLow]);
+  // Reloaded when a comparison ends: it may have cached new historical lows.
+  const lows = useLows(cmp.anyLoading);
 
   // The backend owns the outcome: load the last stored result (also after a remount).
   async function loadLast() {
@@ -76,7 +83,11 @@ export default function MissingDlcs() {
     }
   }
 
-  const view = useMemo(() => buildDlcView(items ?? [], filters, sort, hidden, lang), [items, filters, sort, hidden, lang]);
+  const view = useMemo(() => {
+    const all = items ?? [];
+    const base = onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
+    return buildDlcView(base, filters, sort, hidden, lang);
+  }, [items, filters, sort, hidden, lang, onlyLow, lows]);
   const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
   const isOpen = (g: GameGroup) => open.get(g.appid) ?? g.size <= COLLAPSE_OVER;
   const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
@@ -102,6 +113,7 @@ export default function MissingDlcs() {
             <SortSelect value={sort} onChange={setSort} />
             <DiscountSelect value={filters.minDiscount} onChange={(n) => set({ minDiscount: n })} />
             <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
+            <label className="check"><input type="checkbox" checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} />{t("low.filter")}</label>
             <label className="check"><input type="checkbox" checked={filters.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
             <label className="check"><input type="checkbox" checked={filters.showNoPrice} onChange={(e) => set({ showNoPrice: e.target.checked })} />{t("filter.showNoPrice")}</label>
             <label className="check"><input type="checkbox" checked={filters.showApps} onChange={(e) => set({ showApps: e.target.checked })} />{t("filter.showApps")}</label>
@@ -152,6 +164,7 @@ export default function MissingDlcs() {
                       <tr>
                         <td>
                           {d.name}
+                          <LowBadge mark={lowMark(d, lows.get(d.appid))} />
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>

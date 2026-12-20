@@ -28,6 +28,8 @@ button.link:hover { text-decoration: underline; }
 .group th:nth-child(4) { width: 14em; }
 td button { white-space: nowrap; }
 .badge { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: #2d4a35; color: #b9e6c4; font-size: 0.8em; white-space: normal; vertical-align: middle; }
+.badge.near { background: #2c3e50; color: #b8d4ee; }
+td.saving { color: #8fdc9f; font-weight: 600; }
 .badge.warn { background: #4a3a1d; color: #f2d49b; }
 td.actions button { margin: 2px 4px 2px 0; }
 tr.compare-row > td { background: #1a1d23; padding: 8px 12px; }

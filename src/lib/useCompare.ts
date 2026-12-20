@@ -36,6 +36,8 @@ export function useCompare() {
     isOpen: (id: number) => open.has(id),
     toggle,
     fetchAll: fetch,
+    /** Answers by item; a new Map only when one changes (safe as a memo dependency). */
+    results,
     result: (id: number) => results.get(id) ?? null,
     isLoading: (id: number) => loading.has(id),
     error: (id: number) => errors.get(id) ?? "",
