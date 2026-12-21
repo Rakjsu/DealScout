@@ -6,7 +6,8 @@ import { PriceCells } from "../lib/PriceCell";
 import { loadPref, parseAmount, savePref } from "../lib/dlcView";
 import { AlertModeSelect, OnlyLowBadge, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
-import { summaryErrorText } from "../lib/alerts";
+import { summaryErrorText, type CheckSummary } from "../lib/alerts";
+import { agoText, failedOutright, priceAge, unpricedItems, whenText } from "../lib/priceAge";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
@@ -23,6 +24,38 @@ const FILTERS_KEY = "dealscout_deals_filters";
 /** Rows drawn at once; the rest is one click away (thousands of rows make the tab slow). */
 const PAGE = 200;
 
+/**
+ * "Prices from 14:30 (2 h ago)" with the refresh button. It has its own one-minute clock, so the
+ * "ago" text moves on without re-rendering the list; past twice the check interval it says
+ * "outdated" in words (not only color).
+ */
+function PricesHeader({ last, intervalHours, checking, onRefresh }: {
+  last: CheckSummary | null; intervalHours: number; checking: boolean; onRefresh: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const age = priceAge(last, now, intervalHours);
+  const unpriced = unpricedItems(last);
+  return (
+    <div className="prices-header">
+      <p role="status">
+        <span>{age.kind === "never"
+          ? t("deals.age.never")
+          : t("deals.age", { when: whenText(age.at, now, lang), ago: agoText(age.at, now, t) })}</span>
+        {age.kind === "known" && age.stale && <> <span className="badge warn">{t("deals.stale")}</span></>}
+        {failedOutright(last) && <> · {t("deals.checkFailed")}</>}
+        {unpriced > 0 && <> · {plural(t, unpriced, "deals.unpricedOne", "deals.unpriced")}</>}
+        {" "}
+        <button onClick={onRefresh} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
+      </p>
+    </div>
+  );
+}
+
 /** Everything on sale now across the wishlist and the missing DLCs, in one list. */
 export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingDlcs") => void }) {
   const { t, lang } = useI18n();
@@ -34,6 +67,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   const [query, setQuery] = useState("");
   // True while a check runs, whoever started it (this button, the tray or the automatic one).
   const [checking, setChecking] = useState(false);
+  // The last check and the interval, for the age of the prices.
+  const [watchInfo, setWatchInfo] = useState<{ last: CheckSummary | null; intervalHours: number }>({ last: null, intervalHours: 6 });
   const [f, setF] = useState<DealFilters>(() => {
     const v = loadPref(FILTERS_KEY, DEFAULT_DEAL_FILTERS);
     return {
@@ -64,8 +99,15 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   );
 
   const load = () => bestDeals().then((r) => { setDeals(r.deals); setHasLists(r.hasLists); setErr(""); }).catch((e) => setErr(errorText(e, t)));
+  const syncRunning = () => api.getWatch().then((w) => {
+    setChecking(w.running);
+    setWatchInfo({ last: w.last, intervalHours: w.intervalHours });
+  }).catch(() => {});
   async function refreshPrices() {
+    // The button is disabled while a check runs; this also covers a double click before the render.
+    if (checking) return;
     setChecking(true); setErr("");
+    let keepChecking = false;
     try {
       const s = await api.checkNow(true);
       await load();
@@ -73,12 +115,15 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
       if (s.error) setErr(summaryErrorText(s, t));
       else if (s.failed > 0) setErr(t("deals.refreshPartial", { n: s.failed }));
     }
-    catch (e) { setErr(errorText(e, t)); }
-    finally { setChecking(false); }
+    catch (e) {
+      // Already running (started elsewhere and not seen yet): not an error, follow it instead.
+      if ((e as { code?: string } | null)?.code === "checkInProgress") { keepChecking = true; syncRunning(); }
+      else setErr(errorText(e, t));
+    }
+    finally { if (!keepChecking) setChecking(false); }
   }
   useEffect(() => {
     load();
-    const syncRunning = () => api.getWatch().then((w) => setChecking(w.running)).catch(() => {});
     syncRunning();
     // A price check (start and end) refreshes the prices this list uses.
     const off = listen("watch-updated", () => { load(); syncRunning(); });
@@ -94,9 +139,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   );
 
   if (deals && deals.length === 0 && hasLists) {
-    return <section><p>{t("deals.noneOnSale")}</p><p>
-        <button onClick={refreshPrices} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
-      </p>{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}</section>;
+    return <section><p>{t("deals.noneOnSale")}</p><PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}</section>;
   }
   if (deals && deals.length === 0) {
     return (
@@ -115,9 +158,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     <section>
       <p className="help">{t("deals.help")}</p>
       <SalesBanner />
-      <p>
-        <button onClick={refreshPrices} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
-      </p>
+      <PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {deals && (

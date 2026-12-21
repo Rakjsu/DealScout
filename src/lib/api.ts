@@ -82,7 +82,8 @@ export const api = {
     invoke<void>("save_watch", { intervalHours, notify, keepInTray, cheaperPct }),
   saveNotifySales: (on: boolean) => invoke<void>("save_notify_sales", { on }),
   checkNow: (fresh = false) => invoke<CheckSummary>("check_now", { fresh }),
-  setTrayLabels: (open: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, check, quit }),
+  setTrayLabels: (open: string, offers: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, offers, check, quit }),
+  setTrayTooltip: (text: string) => invoke<void>("set_tray_tooltip", { text }),
 };
 export const REGIONS = ["br", "us", "gb", "de", "fr", "es", "pt", "ar", "mx", "ca", "au", "jp"] as const;
 

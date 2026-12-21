@@ -26,6 +26,7 @@ use tauri_plugin_notification::NotificationExt;
 /// Tray menu items, kept so the UI can translate them (`set_tray_labels`).
 pub struct TrayMenu {
     pub open: MenuItem<tauri::Wry>,
+    pub offers: MenuItem<tauri::Wry>,
     pub check: MenuItem<tauri::Wry>,
     pub quit: MenuItem<tauri::Wry>,
 }
@@ -55,7 +56,11 @@ fn on_notification_click(
         .notification()
         .map(|n| serde_json::Value::Object(n.extra().clone().into_iter().collect()))
         .unwrap_or_default();
-    let target = notify_open::parse_open_target(&extra);
+    open_target(app, notify_open::parse_open_target(&extra));
+}
+
+/// Shows the window and tells the UI where to go (a notification click or the tray's "Best deals").
+fn open_target(app: &tauri::AppHandle, target: notify_open::OpenTarget) {
     if let Some(p) = app.try_state::<notify_open::PendingOpen>() {
         *p.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(target);
     }
@@ -63,18 +68,46 @@ fn on_notification_click(
     let _ = app.emit("notification-open", target);
 }
 
+/// Windows shows at most 127 UTF-16 units of a tray tooltip; longer text is cut with an ellipsis
+/// (never inside a character).
+pub fn clamp_tooltip(text: &str) -> String {
+    const MAX: usize = 120;
+    let text = text.trim();
+    if text.encode_utf16().count() <= MAX {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        units += c.len_utf16();
+        if units > MAX - 1 {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_string() + "…"
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     // English until the UI sends its translations a moment later.
     let open = MenuItem::with_id(app, "open", "Open DealScout", true, None::<&str>)?;
+    let offers = MenuItem::with_id(app, "offers", "Best deals", true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", "Check prices now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &check, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &offers, &check, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("DealScout")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main(app),
+            "offers" => open_target(
+                app,
+                notify_open::OpenTarget {
+                    tab: Some(notify_open::Tab::Deals),
+                    appid: None,
+                },
+            ),
             "check" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -110,7 +143,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TrayMenu { open, check, quit });
+    app.manage(TrayMenu {
+        open,
+        offers,
+        check,
+        quit,
+    });
     Ok(())
 }
 
@@ -249,6 +287,7 @@ pub fn run() {
             commands::set_muted,
             commands::set_muted_many,
             commands::set_tray_labels,
+            commands::set_tray_tooltip,
             commands::take_pending_open,
             backup::get_backup_status,
             backup::backup_now,
@@ -262,4 +301,27 @@ pub fn run() {
         ])
         .run(context)
         .expect("error while running DealScout");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_tooltip;
+
+    #[test]
+    fn short_tooltips_pass_through() {
+        assert_eq!(clamp_tooltip("  DealScout "), "DealScout");
+    }
+
+    #[test]
+    fn long_tooltips_fit_the_windows_limit() {
+        let long = "ação ".repeat(60);
+        let out = clamp_tooltip(&long);
+        assert!(out.encode_utf16().count() <= 120);
+        assert!(out.ends_with('…'));
+        // Astral characters (two UTF-16 units) are never split.
+        let emoji = "🎮".repeat(100);
+        let out = clamp_tooltip(&emoji);
+        assert!(out.encode_utf16().count() <= 120);
+        assert!(out.trim_end_matches('…').chars().all(|c| c == '🎮'));
+    }
 }

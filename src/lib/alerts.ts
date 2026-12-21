@@ -16,6 +16,10 @@ export type CheckSummary = {
   uncheckedLows?: number;
   /** Why nothing was checked: no SteamID saved, or an empty wishlist and no scan yet. */
   empty?: "noAccount" | "nothingToWatch" | null;
+  /** Priced, non-muted items on sale in this check, and how many of them are at their lowest price ever (absent in old saves). */
+  onSale?: number | null; atLow?: number | null;
+  /** When prices were last fetched (a failed attempt does not move it); absent in old saves. */
+  priceAt?: number | null;
 };
 export type WatchInfo = {
   intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; topPriorityAlways: number; running: boolean;

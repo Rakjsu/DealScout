@@ -623,6 +623,9 @@ mod tests {
                 empty: None,
                 more_errors: 1,
                 unchecked_lows: 0,
+                on_sale: None,
+                at_low: None,
+                price_at: None,
             }),
             last_scan: Some(ScanBrief {
                 at: 1_797_000_000,

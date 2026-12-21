@@ -126,6 +126,19 @@ pub struct CheckSummary {
     /// budget; the rotation reaches them in later checks).
     #[serde(default)]
     pub unchecked_lows: u32,
+    /// Priced, non-muted items with a discount in this check (the tray tooltip's "on sale"). None in
+    /// summaries saved before this field existed, so the tooltip says nothing instead of "0".
+    #[serde(default)]
+    pub on_sale: Option<u32>,
+    /// Of those, the ones at or below their lowest price ever. Only items whose history was looked up
+    /// in this check can be counted (GG.deals key and quota), so it is a lower bound.
+    #[serde(default)]
+    pub at_low: Option<u32>,
+    /// When prices were last fetched: this check's `at` if it priced anything, else carried over from
+    /// the previous summary (so a failed attempt does not look like fresh prices). None until a check
+    /// priced something.
+    #[serde(default)]
+    pub price_at: Option<i64>,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -1356,6 +1369,23 @@ async fn check(app: AppHandle, fresh: bool) -> CheckSummary {
     s
 }
 
+/// What one priced item adds to the summary counts: (on sale now, at or below its lowest price ever).
+/// The second needs the history looked up in this check, so an item without it never counts as low.
+pub fn sale_flags(discount: u32, final_: i64, history_low: Option<i64>) -> (bool, bool) {
+    let on_sale = discount > 0;
+    (on_sale, on_sale && history_low.is_some_and(|h| final_ <= h))
+}
+
+/// Sets `price_at`: this check's time when it priced something, else the previous one's (an old save
+/// without the field counts as `at` if it priced anything).
+pub fn carry_price_at(prev: Option<&CheckSummary>, s: &mut CheckSummary) {
+    s.price_at = if s.checked > 0 {
+        Some(s.at)
+    } else {
+        prev.and_then(|p| p.price_at.or((p.checked > 0).then_some(p.at)))
+    };
+}
+
 /// Keeps a failed source for the summary and logs it (the log is where a hidden app can be inspected).
 fn note_error(errors: &mut Vec<ErrorInfo>, e: AppError, source: Source) {
     let e = e.with_source(source);
@@ -1513,6 +1543,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let mut no_new_alerts = NewBudget::new(false, 0);
     let mut fresh = fresh;
     fresh.sort_by(|a, b| new_alert_order(a, b));
+    (s.on_sale, s.at_low) = (Some(0), Some(0));
     for d in fresh {
         let Some(p) = &d.price else { continue };
         s.checked += 1;
@@ -1522,6 +1553,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .filter(|g| g.currency == p.currency)
             .and_then(|g| g.historical_retail);
         let silent = is_muted(&muted, d);
+        if !silent {
+            let (on_sale, at_low) = sale_flags(p.discount_percent, p.final_, low);
+            *s.on_sale.get_or_insert(0) += u32::from(on_sale);
+            *s.at_low.get_or_insert(0) += u32::from(at_low);
+        }
         let budget = if seen.contains(&d.appid) && !prev.contains_key(&d.appid) {
             &mut no_new_alerts
         } else {
@@ -1621,7 +1657,7 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     // Its own task: a panic inside the check becomes a failed summary instead of ending the caller
     // (the 6 h loop, the tray click or the command). The stored baseline is only written near the
     // end of a good check, so a crash leaves it as it was.
-    let summary = match guard::catch_panic(check(app.clone(), fresh)).await {
+    let mut summary = match guard::catch_panic(check(app.clone(), fresh)).await {
         Ok(s) => s,
         Err(msg) => {
             log::error!("price check crashed: {msg}");
@@ -1630,6 +1666,7 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     };
     log_summary(&summary);
     let db = app.state::<Db>();
+    carry_price_at(last_summary(&db).ok().flatten().as_ref(), &mut summary);
     db.set_setting(LAST_SETTING, &serde_json::to_string(&summary)?)?;
     // The history is a convenience: failing to write it must not lose the summary or the alert.
     if let Err(e) = log_alerts(&db, summary.at, &summary.alerts) {
@@ -1674,7 +1711,11 @@ fn crashed_summary() -> CheckSummary {
 /// Stores `crashed_summary` so the screen shows the failure and the retry timer starts.
 fn record_crash(app: &AppHandle) {
     if let Some(db) = app.try_state::<Db>()
-        && let Ok(json) = serde_json::to_string(&crashed_summary())
+        && let Ok(json) = {
+            let mut s = crashed_summary();
+            carry_price_at(last_summary(&db).ok().flatten().as_ref(), &mut s);
+            serde_json::to_string(&s)
+        }
     {
         let _ = db.set_setting(LAST_SETTING, &json);
     }
@@ -2896,6 +2937,56 @@ mod tests {
         set_errors(&mut s, vec![one.clone(), one.clone(), one.clone()]);
         assert_eq!(s.error, Some(one));
         assert_eq!(s.more_errors, 2);
+    }
+
+    #[test]
+    fn counts_on_sale_and_lowest() {
+        assert_eq!(sale_flags(0, 1000, Some(1000)), (false, false));
+        assert_eq!(sale_flags(50, 1000, None), (true, false));
+        assert_eq!(sale_flags(50, 1000, Some(900)), (true, false));
+        assert_eq!(sale_flags(50, 1000, Some(1000)), (true, true));
+        assert_eq!(sale_flags(50, 800, Some(1000)), (true, true));
+    }
+
+    #[test]
+    fn price_time_survives_failed_attempts() {
+        let ok = CheckSummary {
+            at: 100,
+            checked: 5,
+            ..Default::default()
+        };
+        let mut a = CheckSummary {
+            at: 200,
+            ..Default::default()
+        };
+        carry_price_at(Some(&ok), &mut a);
+        assert_eq!(a.price_at, Some(100));
+        let mut b = CheckSummary {
+            at: 300,
+            ..Default::default()
+        };
+        carry_price_at(Some(&a), &mut b);
+        assert_eq!(b.price_at, Some(100));
+        let mut c = CheckSummary {
+            at: 400,
+            checked: 3,
+            ..Default::default()
+        };
+        carry_price_at(Some(&b), &mut c);
+        assert_eq!(c.price_at, Some(400));
+        let mut d = CheckSummary {
+            at: 500,
+            ..Default::default()
+        };
+        carry_price_at(None, &mut d);
+        assert_eq!(d.price_at, None);
+    }
+
+    #[test]
+    fn old_saved_summaries_have_no_counts() {
+        let old = r#"{"at":5,"checked":3,"failed":0,"alerts":[],"error":null}"#;
+        let s: CheckSummary = serde_json::from_str(old).unwrap();
+        assert_eq!((s.on_sale, s.at_low), (None, None));
     }
 
     #[test]

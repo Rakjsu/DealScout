@@ -14,6 +14,7 @@ import { errorText } from "./lib/api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { scanDoneNotification } from "./lib/scanNotice";
 import { alertsExtra, sanitizeOpenTarget } from "./lib/openTarget";
+import { trayTooltip } from "./lib/trayTooltip";
 import { useUpdater } from "./lib/useUpdater";
 import { useSaleReminders } from "./lib/useSaleReminders";
 import "./styles.css";
@@ -66,7 +67,18 @@ export default function App() {
 
   // Tray menu in the current language (the tray exists before the UI loads).
   useEffect(() => {
-    api.setTrayLabels(t("tray.open"), t("tray.check"), t("tray.quit")).catch(() => {});
+    api.setTrayLabels(t("tray.open"), t("tray.offers"), t("tray.check"), t("tray.quit")).catch(() => {});
+  }, [lang]);
+
+  // Tray tooltip with the last check's counts (item 83): built here in the UI language, since the
+  // hidden window still runs this code. Refreshed on start, on a language change and after each check.
+  useEffect(() => {
+    const refresh = () => api.getWatch()
+      .then((w) => api.setTrayTooltip(trayTooltip(w.last, t, lang, Date.now())))
+      .catch(() => {});
+    refresh();
+    const off = listen("watch-updated", refresh);
+    return () => { off.then((f) => f()); };
   }, [lang]);
 
   // The background check reports here; the text is built in the UI language.

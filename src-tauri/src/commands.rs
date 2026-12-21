@@ -755,6 +755,7 @@ pub fn take_pending_open(
 pub fn set_tray_labels(
     tray: State<'_, crate::TrayMenu>,
     open: String,
+    offers: String,
     check: String,
     quit: String,
 ) -> AppResult<()> {
@@ -767,8 +768,24 @@ pub fn set_tray_labels(
             .map_err(|e| AppError::coded(Code::Internal, None, e.to_string()))
     };
     set(&tray.open, &open)?;
+    set(&tray.offers, &offers)?;
     set(&tray.check, &check)?;
     set(&tray.quit, &quit)
+}
+
+/// The tray icon's tooltip (live counts), built by the UI in its language. No tray: nothing to do.
+#[tauri::command]
+pub fn set_tray_tooltip(app: tauri::AppHandle, text: String) -> AppResult<()> {
+    let text = crate::clamp_tooltip(&text);
+    if text.is_empty() {
+        return Err(AppError::InvalidInput);
+    }
+    match app.tray_by_id("main") {
+        Some(tray) => tray
+            .set_tooltip(Some(text))
+            .map_err(|e| AppError::coded(Code::Internal, None, e.to_string())),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]

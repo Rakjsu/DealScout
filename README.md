@@ -81,6 +81,8 @@ Once a day DealScout deletes cache entries (store data) not refreshed for 120 da
 
 The Best deals tab shows the running or next Steam seasonal sale and a calendar of Steam events. The dates are kept by hand in `src/lib/steamSales.ts` (source: Valve's list of upcoming events, linked in the file); nothing is fetched at run time, so the file needs an update when the calendar runs out.
 
+**Tray tip:** hover the tray icon to see the last check at a glance ("12 on sale · 3 at lowest price · checked: 14:30"; it also says when nothing was checked yet or the last check failed). The tray menu has "Best deals", which brings the window to the front on that tab. The counts leave out muted items, and "lowest price" only counts items whose price history was looked up in that check. At the top of Best deals, "Prices from 14:30 (2 h ago)" tells how old the prices are; past twice the check interval it is marked "outdated". Next to it, "Refresh prices" runs a check (disabled while one is already running, including the automatic one), and "N items without an updated price" appears when Steam did not return some of them.
+
 With "Warn when a seasonal Steam sale starts" on (the default, and only while notifications are on), DealScout also sends a notification the day before and when a seasonal sale starts, even with the window hidden in the tray. A start you missed (computer off) gets a single "on until..." notice, never a repeat, and ended sales are never announced. Clicking it opens Best deals.
 
 ## Third-party
