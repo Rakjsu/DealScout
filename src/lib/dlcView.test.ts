@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { AppDetails, MissingDlc } from "./api";
-import { buildDlcView, DEFAULT_FILTERS, loadPref, parseAmount, passes, savePref, sortItems, type Filters } from "./dlcView";
+import { buildDlcView, DEFAULT_FILTERS, loadPref, parseAmount, passes, passesLimits, sanitizeCents, savePref, sortItems, type Filters } from "./dlcView";
 
 const item = (appid: number, name: string, o: Partial<AppDetails> = {}): AppDetails => ({
   appid, name, kind: "dlc", isFree: false, dlc: [], price: null, headerImage: null, ...o,
@@ -33,6 +33,24 @@ describe("passes", () => {
     expect(passes(item(9, "Pricey", { price: price(1001, 1001, 0) }), f)).toBe(false);
     expect(passes(free, f)).toBe(true);
     expect(passes(noPrice, f)).toBe(false);
+  });
+});
+
+describe("passesLimits (shared by DLCs and the wishlist)", () => {
+  const soon = item(7, "Soon", { comingSoon: true });
+  it("has no limits by default", () => {
+    for (const d of [paid, free, noPrice, soon]) expect(passesLimits(d, { maxPrice: 0, hideComingSoon: false })).toBe(true);
+  });
+  it("max price: free passes, no price and over the limit do not", () => {
+    const f = { maxPrice: 1000, hideComingSoon: false };
+    expect([paid, free, noPrice, soon, item(8, "Pricey", { price: price(2000, 1001, 0) })].map((d) => passesLimits(d, f))).toEqual([true, true, false, false, false]);
+  });
+  it("hides coming soon only when asked", () => {
+    expect(passesLimits(soon, { maxPrice: 0, hideComingSoon: true })).toBe(false);
+    expect(passesLimits(paid, { maxPrice: 0, hideComingSoon: true })).toBe(true);
+  });
+  it("sanitizeCents turns invalid saved values into no limit", () => {
+    expect([sanitizeCents(1500), sanitizeCents(0), sanitizeCents(-5), sanitizeCents(NaN), sanitizeCents("12"), sanitizeCents(null), sanitizeCents(10.4)]).toEqual([1500, 0, 0, 0, 0, 0, 10]);
   });
 });
 

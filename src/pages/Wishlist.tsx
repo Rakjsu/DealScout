@@ -3,9 +3,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type AppDetails, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
-import { discountOf, loadPref, savePref } from "../lib/dlcView";
+import { discountOf, loadPref, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
 import { WISH_SORT_KEYS, entryMap, isWishSortKey, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
-import { AlertModeSelect, DiscountSelect, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, SearchBox, SortSelect, plural } from "../lib/ViewControls";
+import { AlertModeSelect, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
@@ -47,8 +47,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [err, setErr] = useState("");
   const [savedAt, setSavedAt] = useState(0);
   const [view, setView] = useState(() => {
-    const v = loadPref(VIEW_KEY, { sort: "discount" as WishSortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true });
-    return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey) };
+    const v = loadPref(VIEW_KEY, { sort: "discount" as WishSortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true, maxPrice: 0, hideComingSoon: false });
+    return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey), maxPrice: sanitizeCents(v.maxPrice) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
 
@@ -97,6 +97,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     const list = sortWishlist(
       (items ?? []).filter((d) =>
         (view.minDiscount === 0 || discountOf(d) >= view.minDiscount) &&
+        passesLimits(d, view) &&
         (!view.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
       entryById, view.sort, lang,
     );
@@ -135,6 +136,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             <SearchBox value={query} onChange={setQuery} />
             <SortSelect value={view.sort} keys={WISH_SORT_KEYS} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
+            <AmountInput label={t("filter.maxPrice")} cents={view.maxPrice} parse={parseAmount} onChange={(maxPrice) => setView((v) => ({ ...v, maxPrice }))} />
+            <label className="check"><input type="checkbox" checked={view.hideComingSoon} onChange={(e) => setView((v) => ({ ...v, hideComingSoon: e.target.checked }))} />{t("filter.hideComingSoon")}</label>
             <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
             {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
             <HideMutedToggle checked={view.hideMuted} onChange={(hideMuted) => setView((v) => ({ ...v, hideMuted }))} />

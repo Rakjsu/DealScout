@@ -12,15 +12,14 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 3º | **77 + 78** | Ver no app: aviso de menor preço de jogo recém-adicionado e a linha "N promoções sem checar o menor preço" | Já está pronto; aparece sozinho com o uso (melhor numa promoção grande). |
 | 4º | **85** | Ver o aviso "A Steam limitou as consultas; retomo às HH:MM" num caso real | Já está pronto; só aparece se a Steam limitar as consultas. |
 | 5º | **88 + 89** | Ver no app: "a R$ X do menor preço" num aviso de promoção, e o aviso de checagem parada (só num caso real: sem rede ou chave inválida por um tempo) | Já instalado: a v0.2.6 atualizou e abriu bem em 21/12/2026. Falta ver o 88 no próximo aviso de promoção de item com dado do GG.deals; o 89 só quando a checagem quebrar. |
-| 6º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 7º | **90** | Lista de desejos com preço máximo e esconder "em breve" | Esforço pequeno, sem chamada nova à Steam; mesma ergonomia que DLCs já têm. |
-| 8º | **91** | Busca e filtro por tipo em Ofertas encontradas | Esforço pequeno; a tela é o destino do clique no aviso e chega a 500 linhas. |
-| 9º | **92** | Regras de aviso separadas para DLCs e lista de desejos | As 2.443 DLCs dominam as notificações numa promoção grande; piso próprio resolve. |
-| 10º | **93** | Backup antes de instalar atualização e versão do esquema do banco | Releases em ritmo alto; um ponto de volta exato custa segundos. |
-| 11º | **94** | Aviso na virada da promoção sazonal: checagem imediata e "última chamada" | Esforço médio; é quando o dono mais ganha (início e fim das grandes promoções). Depende do calendário do 76 conferido. |
-| 12º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
-| 13º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
-| 14º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 6º | **90 + 91** | Ver no app: "Preço máximo" e "Esconder 'em breve'" na Lista de desejos; busca e "Tipo de aviso" em Ofertas encontradas | Já está pronto; aparece logo depois de atualizar. |
+| 7º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 8º | **92** | Regras de aviso separadas para DLCs e lista de desejos | As 2.443 DLCs dominam as notificações numa promoção grande; piso próprio resolve. |
+| 9º | **93** | Backup antes de instalar atualização e versão do esquema do banco | Releases em ritmo alto; um ponto de volta exato custa segundos. |
+| 10º | **94** | Aviso na virada da promoção sazonal: checagem imediata e "última chamada" | Esforço médio; é quando o dono mais ganha (início e fim das grandes promoções). Depende do calendário do 76 conferido. |
+| 11º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
+| 12º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
+| 13º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -40,6 +39,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 85 | 🟡 | Quando a Steam responde "muitas consultas" (429), o app lê o tempo pedido (Retry-After; 60 s se não vier, no máximo 15 min), pausa todas as chamadas à Steam e guarda essa pausa (vale mesmo reiniciando). A checagem e o scan param na hora, guardam o que já conseguiram e mostram "A Steam limitou as consultas; retomo às HH:MM"; a checagem automática volta logo depois da pausa (e espaça se o limite se repetir). Durante a pausa usa o cache, inclusive a lista de desejos antiga. O intervalo de 1,5 s entre chamadas continua. Só aparece se a Steam limitar. | Um limite da Steam no meio da checagem não vira uma enxurrada de falhas nem trava o app. |
 | 88 | 🟡 | O aviso de promoção comum (e a linha em Ofertas encontradas) mostra quanto o preço está acima do menor preço da história: "a R$ 5,00 do menor preço". Vem do GG.deals, só quando a moeda bate e o item foi consultado; sem o dado, o texto é o de antes. Campo `low_price` no aviso e coluna nova em `alert_log` (bancos antigos ganham a coluna sozinhos). | Um "-35%" sem contexto não diz se vale a pena; agora você vê na notificação se está perto do mínimo. |
 | 89 | 🟡 | Se a checagem para de funcionar (3 falhas seguidas espalhadas por pelo menos 30 min, ou 2 falhas com o último preço novo há mais de 24 h), sai uma notificação única "DealScout não consegue checar preços desde {quando}" que abre Configurações. Só avisa de novo depois de uma checagem boa. A pausa da Steam (85), lista vazia e cliques seguidos em "Verificar agora" não disparam. Estado na setting `stall_state`. | Com o app na bandeja você não fica dias achando que não há promoção quando a checagem quebrou. |
+| 90 | 🟡 | A Lista de desejos ganhou "Preço máximo" (um limite para a lista toda) e "Esconder 'em breve'", guardados com os outros filtros. Mesma regra das DLCs: grátis sempre passa; item sem preço não aparece quando há limite. O total (86) acompanha. | Responde "o que posso comprar agora por até R$ 30". |
+| 91 | 🟡 | Ofertas encontradas ganhou busca por nome, "Tipo de aviso" com a contagem de cada tipo e "Esconder silenciados" (desligado por padrão), e diz quantos avisos estão ocultos. Os filtros não ficam salvos. Clicar numa notificação limpa os filtros se eles esconderem a linha. | Achar "o menor preço da história" ou "o jogo X" sem rolar 500 linhas. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -63,8 +64,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 90 | ⬜ | Lista de desejos com "Preço máximo" (`AmountInput`) e "Esconder 'em breve'", guardados com os filtros dela. Hoje filtra só desconto mínimo e menor preço: `src/pages/Wishlist.tsx:90-100`; a lógica pronta está em `src/lib/dlcView.ts:56-58` e `src/pages/MissingDlcs.tsx:167,230`, com as chaves i18n `filter.maxPrice` e `filter.hideComingSoon`. Limites: moeda da região da conta (BRL); definir a regra para itens sem preço (esconder ou manter); estado salvo antigo precisa de padrão ao carregar (`loadPref`); sem chamada nova à Steam. | A pergunta mais comum sobre 689 desejos é "o que posso comprar agora por até R$ 30"; itens "em breve" sem preço ficam misturados no meio. | P |
-| 91 | ⬜ | Busca por nome e filtro por tipo de aviso (promoção, menor preço, grátis, mais barato fora, pacote, lançou) com contagem em Ofertas encontradas, e opcionalmente "Esconder silenciados". Hoje a tela mostra até 500 linhas só para rolar: `src/pages/Offers.tsx:22` (`rowKey`), `31-47` (rolagem), `62-109` (tabela sem busca), `84-87` (tipos); `src-tauri/src/watch.rs:981` (`LOG_KEEP`); `SearchBox` em `src/lib/ViewControls.tsx:279` e `HideMutedToggle` já existem. Limites: só mexe na exibição; a rolagem até a linha destacada pelo clique na notificação (`Offers.tsx:31-47`) deve limpar o filtro se ele esconder a linha; estado local, sem guardar; strings en + pt-BR. | Depois de uma promoção grande a lista tem centenas de avisos; você quer rever "o menor preço da história" ou "o jogo X" sem rolar 500 linhas. | P |
 
 ## E. Robustez e manutenção
 

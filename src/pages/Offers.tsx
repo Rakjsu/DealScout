@@ -1,5 +1,5 @@
-import { AlertModeSelect, OnlyLowBadge } from "../lib/ViewControls";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { AlertModeSelect, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, SearchBox, plural } from "../lib/ViewControls";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type LoggedAlert } from "../lib/api";
@@ -10,6 +10,13 @@ import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { DEFAULT_OFFER_FILTERS, OFFER_KINDS, filterOffers, isOfferKind, offerKindCounts, offersFiltered, offersHidden, type OfferFilters, type OfferKindFilter } from "../lib/offersFilter";
+import type { TranslationKey } from "../i18n/en";
+
+const KIND_LABEL: Record<Exclude<OfferKindFilter, "all">, TranslationKey> = {
+  sale: "offers.kindSale", low: "offers.kindLow", free: "offers.kindFree",
+  cheaper: "offers.kindCheaper", bundle: "offers.kindBundle", released: "offers.kindReleased",
+};
 
 /** Everything the background price check found, newest first, so a missed notification is not lost. */
 export default function Offers({ focus = null, onHandled }: { focus?: { appid: number; n: number } | null; onHandled?: () => void }) {
@@ -28,6 +35,12 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
     if (!cmp.result(a.appid) && !cmp.isLoading(a.appid)) cmp.fetchAll([a.appid]);
   }
 
+  // Display-only filters: local state, not saved. Nothing is hidden until the user asks.
+  const [filters, setFilters] = useState<OfferFilters>(DEFAULT_OFFER_FILTERS);
+  const shown = useMemo(() => (log ? filterOffers(log, filters, (id) => muted.isMuted(id)) : []), [log, filters, muted.isMuted]);
+  const hidden = useMemo(() => offersHidden(log ?? [], filters, (id) => muted.isMuted(id)), [log, filters, muted.isMuted]);
+  const counts = useMemo(() => offerKindCounts(log ?? [], filters, (id) => muted.isMuted(id)), [log, filters, muted.isMuted]);
+
   // A notification click names one item: scroll to its newest row and mark it for a moment.
   const [flash, setFlash] = useState<string | null>(null);
   const handled = useRef(0);
@@ -36,6 +49,12 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
     if (!focus || !log || handled.current === focus.n) return;
     const row = log.find((a) => a.appid === focus.appid);
     if (!row) return; // the list may still be loading; no match leaves the list as it is
+    // The filters hide this row: clear them and wait for the next render, where the row is in the
+    // DOM (setState is asynchronous), instead of scrolling to nothing and consuming the focus.
+    if (!shown.includes(row)) {
+      if (offersFiltered(filters)) setFilters(DEFAULT_OFFER_FILTERS);
+      return;
+    }
     handled.current = focus.n;
     onHandled?.(); // consumed: a later visit to this tab must not scroll and flash again
     const k = rowKey(row);
@@ -45,7 +64,7 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
       ?.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlash(null), 3000);
-  }, [focus, log]);
+  }, [focus, log, shown]);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const load = () => api.getAlertLog().then((l) => { setLog(l); setErr(""); }).catch((e) => setErr(errorText(e, t)));
@@ -70,15 +89,33 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
       {log && log.length > 0 && (
         <>
           <div className="controls">
+            <SearchBox value={filters.query} onChange={(query) => setFilters((f) => ({ ...f, query }))} />
+            <label className="inline">
+              {t("offers.filterKind")}
+              <select value={filters.kind} onChange={(e) => setFilters((f) => ({ ...f, kind: isOfferKind(e.target.value) ? e.target.value : "all" }))}>
+                <option value="all">{t("offers.kindOption", { label: t("offers.kindAll"), n: counts.all })}</option>
+                {OFFER_KINDS.map((k) => <option key={k} value={k}>{t("offers.kindOption", { label: t(KIND_LABEL[k]), n: counts[k] })}</option>)}
+              </select>
+            </label>
+            <HideMutedToggle checked={filters.hideMuted} onChange={(hideMuted) => setFilters((f) => ({ ...f, hideMuted }))} />
             <button className="link" onClick={clear}>{t("offers.clear")}</button>
           </div>
+          {(hidden.filtered > 0 || hidden.muted > 0) && (
+            <p className="help">
+              {hidden.filtered > 0 && plural(t, hidden.filtered, "dlc.filteredOutOne", "dlc.filteredOut")}
+              {hidden.filtered > 0 && hidden.muted > 0 && " · "}
+              <MutedHiddenNote n={hidden.muted} onShow={() => setFilters((f) => ({ ...f, hideMuted: false }))} />
+            </p>
+          )}
+          {shown.length === 0 && <p>{filters.query.trim() !== "" ? t("search.noMatch", { q: filters.query.trim() }) : t("filter.noMatch")}</p>}
+          {shown.length > 0 && (
           <table>
             <thead><tr>
               <th>{t("offers.colWhen")}</th><th>{t("col.item")}</th><th>{t("offers.colAlert")}</th>
               <th className="num">{t("col.discount")}</th><th className="num">{t("offers.colPrice")}</th><th />
             </tr></thead>
             <tbody>
-              {log.map((a) => (
+              {shown.map((a) => (
                 <Fragment key={rowKey(a)}>
                   <tr id={"offer-" + rowKey(a).replace(/[^A-Za-z0-9_-]/g, "_")} className={flash === rowKey(a) ? "row-flash" : undefined}>
                     <td>{formatWhen(a.at, lang)}</td>
@@ -100,6 +137,7 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
               ))}
             </tbody>
           </table>
+          )}
           {log.some((a) => a.kind === "cheaper") && (
             <p className="help">{t("compare.dataFrom")} <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button></p>
           )}

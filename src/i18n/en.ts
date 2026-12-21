@@ -473,5 +473,8 @@ export const en = {
   "update.banner": "DealScout {version} is available.",
   "update.notes": "What's new: {notes}",
   "update.banner.settings": "Details",
+  "offers.filterKind": "Alert type",
+  "offers.kindAll": "All",
+  "offers.kindOption": "{label} ({n})",
 } as const;
 export type TranslationKey = keyof typeof en;

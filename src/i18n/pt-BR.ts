@@ -474,4 +474,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "update.banner": "O DealScout {version} está disponível.",
   "update.notes": "Novidades: {notes}",
   "update.banner.settings": "Detalhes",
+  "offers.filterKind": "Tipo de aviso",
+  "offers.kindAll": "Todos",
+  "offers.kindOption": "{label} ({n})",
 };

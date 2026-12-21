@@ -48,15 +48,28 @@ export function isNoPrice(d: AppDetails): boolean {
   return !d.isFree && !d.price && !isComingSoon(d);
 }
 
+/**
+ * The "max price" and "hide coming soon" rules shared by every list that offers them (DLCs, wishlist).
+ * Free items always pass the price limit; an item with no price never does when a limit is set.
+ */
+export function passesLimits(d: AppDetails, f: Pick<Filters, "maxPrice" | "hideComingSoon">): boolean {
+  if (f.hideComingSoon && isComingSoon(d)) return false;
+  if (f.maxPrice > 0 && !d.isFree && (!d.price || d.price.final > f.maxPrice)) return false;
+  return true;
+}
+
+/** A saved price limit in cents: anything but a positive whole number (stale or edited value) means no limit. */
+export function sanitizeCents(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+}
+
 /** True when the item passes the filters. */
 export function passes(d: AppDetails, f: Filters): boolean {
   if (!f.showMusic && d.kind === "music") return false;
   if (!f.showApps && isExtraApp(d)) return false;
   if (!f.showNoPrice && isNoPrice(d)) return false;
-  if (f.hideComingSoon && isComingSoon(d)) return false;
   if (f.minDiscount > 0 && discountOf(d) < f.minDiscount) return false;
-  if (f.maxPrice > 0 && !d.isFree && (!d.price || d.price.final > f.maxPrice)) return false;
-  return true;
+  return passesLimits(d, f);
 }
 
 function byName(a: AppDetails, b: AppDetails, locale: string): number {
