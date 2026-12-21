@@ -15,6 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { scanDoneNotification } from "./lib/scanNotice";
 import { alertsExtra, sanitizeOpenTarget } from "./lib/openTarget";
 import { useUpdater } from "./lib/useUpdater";
+import { useSaleReminders } from "./lib/useSaleReminders";
 import "./styles.css";
 
 type Tab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
@@ -28,6 +29,9 @@ export default function App() {
   const [firstSetup, setFirstSetup] = useState(false);
   // A notification click on one item: Offers scrolls to it. `n` makes a repeated click count again.
   const [focus, setFocus] = useState<{ appid: number; n: number } | null>(null);
+
+  // Seasonal-sale reminders (item 80): a timer in this (possibly hidden) window.
+  useSaleReminders(t, lang);
 
   // Self-update (item 74): checks by itself, installs only on the user's click.
   const updater = useUpdater({ title: (v) => t("update.notify.title", { version: v }), body: () => t("update.notify.body") });

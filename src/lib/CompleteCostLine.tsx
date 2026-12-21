@@ -4,6 +4,7 @@ import { comparedItems, completeCost, MAX_COMPARE_IDS } from "./completeCost";
 import type { CompareResult } from "./compare";
 import { formatPrice } from "./format";
 import { useI18n } from "../i18n";
+import { useExtraCost } from "./extraCost";
 import { sourceErrorText } from "./errors";
 
 /** Under a game's header: what it costs to complete the DLCs shown, from one comparison call. */
@@ -11,10 +12,11 @@ export function CompleteCostLine({ items, results, loading, error, onRefresh }: 
   items: AppDetails[]; results: Map<number, CompareResult>; loading: boolean; error: string; onRefresh: () => void;
 }) {
   const { t, lang } = useI18n();
+  const extra = useExtraCost();
   const compared = comparedItems(items);
   if (loading) return <p className="help">{t("cost.loading")}</p>;
   if (error) return <p className="error" role="alert">{error} <button className="link" onClick={onRefresh}>{t("action.retry")}</button></p>;
-  const r = completeCost(compared, results);
+  const r = completeCost(compared, results, extra);
   const money = (n: number) => formatPrice(n, r.currency ?? "", lang);
   const answers = compared.map((d) => results.get(d.appid)).filter((x): x is CompareResult => !!x);
   const anyKey = answers.some((a) => a.hasGgdealsKey || a.hasItadKey);

@@ -1,7 +1,8 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "../i18n";
 import { LiveStatus } from "./LiveStatus";
-import { bestKeyshop, bestOfficial, savingVsSteam, type Comparison } from "./compare";
+import { bestKeyshop, bestOfficial, savingVsSteam, type Comparison, type Money } from "./compare";
+import { useExtraCost } from "./extraCost";
 import { formatPrice } from "./format";
 import type { AppDetails } from "./api";
 import { sourceErrorText } from "./errors";
@@ -51,14 +52,22 @@ export function CompareNotices({ cmp, ids }: { cmp: Cmp; ids: number[] }) {
 }
 
 /** The three outside-Steam cells of a row (best official price, saving vs Steam, best keyshop). */
+/** `saving` must come from bestOfficial(c, extra), i.e. already on the effective price. */
 export function CompareCells({ d, c, saving }: { d: AppDetails; c: Comparison | undefined; saving: ReturnType<typeof savingVsSteam> }) {
   const { t, lang } = useI18n();
-  const money = (m: { amount: number; currency: string } | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
+  const extra = useExtraCost();
+  const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
+  // With an extra cost set, the store price is shown with what it really costs (the saving already counts it).
+  const withCost = (raw: Money | null, eff: Money | null) => {
+    if (!raw || !eff || extra <= 0) return money(raw);
+    const title = t("compare.extraTitle", { pct: extra });
+    return <span title={title}>{money(raw)} <span className="help">{t("compare.extraEffective", { amount: money(eff) })}</span></span>;
+  };
   return (
     <>
-      <td className="num">{money(bestOfficial(c))}</td>
+      <td className="num">{withCost(bestOfficial(c), bestOfficial(c, extra))}</td>
       <td className={saving ? "num saving" : "num"}>{saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "—"}</td>
-      <td className="num">{money(bestKeyshop(c))}</td>
+      <td className="num">{withCost(bestKeyshop(c), bestKeyshop(c, extra))}</td>
     </>
   );
 }

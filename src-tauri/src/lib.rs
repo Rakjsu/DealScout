@@ -219,6 +219,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
+            commands::save_notify_sales,
+            commands::get_extra_cost,
+            commands::save_extra_cost,
             commands::save_api_key,
             commands::delete_api_key,
             commands::compare_prices,

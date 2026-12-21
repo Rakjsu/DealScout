@@ -11,6 +11,7 @@ import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 import { searchByName, splitMuted } from "../lib/listFilter";
+import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, savingVsSteam } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatWhen } from "../lib/format";
@@ -27,6 +28,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [items, setItems] = useState<AppDetails[] | null>(null);
   const [failed, setFailed] = useState(0);
   const cmp = useCompare();
+  const extra = useExtraCost();
   const muted = useMuted();
   const [compared, setCompared] = useState(false);
   // Typed name filter: local and not saved between visits.
@@ -82,9 +84,9 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   // Computed once per new comparison answer, not on every render (the sort and the column use it).
   const savings = useMemo(() => {
     const m = new Map<number, ReturnType<typeof savingVsSteam>>();
-    if (compared) for (const d of items ?? []) m.set(d.appid, savingVsSteam(d, bestOfficial(cmp.results.get(d.appid)?.items[d.appid])));
+    if (compared) for (const d of items ?? []) m.set(d.appid, savingVsSteam(d, bestOfficial(cmp.results.get(d.appid)?.items[d.appid], extra)));
     return m;
-  }, [items, compared, cmp.results]);
+  }, [items, compared, cmp.results, extra]);
   const saving = (d: AppDetails) => savings.get(d.appid) ?? null;
   const filtered = useMemo(() => {
     const list = sortItems(

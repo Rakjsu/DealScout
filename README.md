@@ -5,6 +5,7 @@ A Windows desktop app that keeps an eye on the games you want on Steam.
 - **Wishlist:** your Steam wishlist with current prices, discounts and the lowest price ever recorded.
 - **Missing DLCs:** scans the games you own and lists their DLCs you do not have yet (season passes you already own the contents of are marked as covered).
 - **Best deals now:** everything on sale from both lists in one place, with "Compare all", the best price outside Steam, and a "cheaper outside Steam" filter.
+- **Real cost outside Steam:** Settings has an optional "extra cost when paying outside Steam" (0 to 20%, off by default; around 4% is typical for a Brazilian card in a foreign currency, but it changes by law and by bank). It is added to the price of every store other than Steam in the comparison columns, the saving, the "cheaper outside Steam" filter and sort, the cost of completing a game's DLCs and the "cheaper than Steam" alert. Steam prices are never changed, and only prices in the same currency are compared.
 - **Compare:** prices in other official stores and key shops for any item, through [GG.deals](https://gg.deals/) (and [IsThereAnyDeal](https://isthereanydeal.com/) when you have a key; without a key you can opt in to the temporary Augmented Steam source, see below).
 - **Price alerts:** a background check (every few hours, also from the tray) notifies you when something goes on sale, its discount grows, or it reaches its lowest price ever (also when a game you just added is already at its lowest, up to 10 such alerts per check, never on the very first check). With more than 500 sales at once, the lowest-price lookups rotate between checks so every sale is reached, and Settings shows how many were skipped in the last round. A paid item that drops to 100% off gets its own "Free now" notification (and a badge in the lists) instead of the plain sale one. Clicking a notification brings the app to the front on the matching offer (on Windows this works while the notification is on screen, not after it moves to the Action Center).
 - English and Brazilian Portuguese.
@@ -77,6 +78,8 @@ To restore by hand: quit DealScout (also from the tray), delete `dealscout.db-wa
 Once a day DealScout deletes cache entries (store data) not refreshed for 120 days, longer than any of its own expiry times. Muted items, alert history, price history, alert baselines and settings are never touched, nor is the data the app shows offline (last prices, lists and Augmented Steam data are kept). **Clean old cache now** in Settings does it on demand and shows the database size; it never runs during a backup.
 
 The Best deals tab shows the running or next Steam seasonal sale and a calendar of Steam events. The dates are kept by hand in `src/lib/steamSales.ts` (source: Valve's list of upcoming events, linked in the file); nothing is fetched at run time, so the file needs an update when the calendar runs out.
+
+With "Warn when a seasonal Steam sale starts" on (the default, and only while notifications are on), DealScout also sends a notification the day before and when a seasonal sale starts, even with the window hidden in the tray. A start you missed (computer off) gets a single "on until..." notice, never a repeat, and ended sales are never announced. Clicking it opens Best deals.
 
 ## Third-party
 

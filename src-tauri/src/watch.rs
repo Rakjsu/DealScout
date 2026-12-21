@@ -27,8 +27,12 @@ pub const LANG_SETTING: &str = "steam_lang";
 const INTERVAL_SETTING: &str = "check_hours";
 const NOTIFY_SETTING: &str = "notify";
 pub const TRAY_SETTING: &str = "keep_in_tray";
+/// Seasonal-sale reminders (item 80): on unless the user turned it off. Decided by the front.
+pub const SALES_NOTIFY_SETTING: &str = "notify_sales";
 const LAST_SETTING: &str = "last_check";
 const CHEAPER_SETTING: &str = "cheaper_pct";
+/// Setting holding the extra cost (percent) of buying outside Steam, e.g. IOF on a foreign card.
+const EXTRA_COST_SETTING: &str = "extra_cost_pct";
 pub const DEFAULT_HOURS: u32 = 6;
 pub const HOURS: [u32; 4] = [3, 6, 12, 24];
 /// Prices younger than this are reused (a page just loaded them).
@@ -313,12 +317,23 @@ const CHEAPER_REALERT: u32 = 10;
 pub const CHEAPER_CHOICES: [u32; 5] = [0, 10, 20, 30, 50];
 pub const DEFAULT_CHEAPER: u32 = 20;
 
-/// How much cheaper (whole percent, floored) the cheapest official store is than Steam. None when
-/// it cannot be told: no GG.deals data, no known offer, another currency or no Steam price.
-/// Some(0) when Steam itself is the cheapest.
-pub fn cheaper_percent(steam: &Price, gg: Option<&GgPrices>) -> Option<u32> {
+/// Largest accepted extra cost of buying outside Steam, in percent (steps of 0.5).
+pub const EXTRA_COST_MAX: f64 = 20.0;
+
+/// The price actually paid outside Steam: `amount` (cents) plus the extra cost `extra_pct` percent,
+/// rounded to the cent. The ONE place that does this sum on the Rust side (the front has its twin
+/// `outsidePrice` in compare.ts, same rounding). Steam prices never go through it.
+pub fn outside_price(amount: i64, extra_pct: f64) -> i64 {
+    let permille = (extra_pct * 10.0).round() as i64;
+    (amount * (1000 + permille) + 500).div_euclid(1000)
+}
+
+/// How much cheaper (whole percent, floored) the cheapest official store is than Steam, counting
+/// the extra cost of paying outside Steam. None when it cannot be told: no GG.deals data, no known
+/// offer, another currency or no Steam price. Some(0) when Steam itself is the cheapest.
+pub fn cheaper_percent(steam: &Price, gg: Option<&GgPrices>, extra_pct: f64) -> Option<u32> {
     let gg = gg.filter(|g| g.currency == steam.currency)?;
-    let retail = gg.current_retail?;
+    let retail = outside_price(gg.current_retail?, extra_pct);
     if steam.final_ <= 0 {
         return None;
     }
@@ -339,11 +354,12 @@ pub fn judge_cheaper(
     steam: &Price,
     gg: Option<&GgPrices>,
     threshold: u32,
+    extra_pct: f64,
 ) -> (Option<u32>, Option<u32>) {
     if threshold == 0 {
         return (None, prev);
     }
-    let Some(now) = cheaper_percent(steam, gg) else {
+    let Some(now) = cheaper_percent(steam, gg, extra_pct) else {
         return (None, prev);
     };
     // The real percent is stored even below the threshold, so changing the setting later compares
@@ -879,6 +895,7 @@ pub fn item_alerts(
     silent: bool,
     kind: Option<AlertKind>,
     cheaper: Option<(u32, &GgPrices)>,
+    extra_pct: f64,
 ) -> Vec<Alert> {
     let mut out = Vec::new();
     if silent {
@@ -905,7 +922,7 @@ pub fn item_alerts(
             name: d.name.clone(),
             kind: AlertKind::Cheaper,
             discount: pct,
-            price: retail,
+            price: outside_price(retail, extra_pct),
             currency: g.currency.clone(),
             steam_price: Some(p.final_),
             url: Some(g.url.clone()).filter(|u| !u.is_empty()),
@@ -1088,6 +1105,9 @@ pub fn flag(db: &Db, key: &str) -> bool {
 pub fn notify_enabled(db: &Db) -> bool {
     flag(db, NOTIFY_SETTING)
 }
+pub fn save_sales_notify(db: &Db, on: bool) -> AppResult<()> {
+    db.set_setting(SALES_NOTIFY_SETTING, if on { "1" } else { "0" })
+}
 /// The "cheaper outside Steam" threshold in percent (0 = off).
 pub fn cheaper_pct(db: &Db) -> u32 {
     db.get_setting(CHEAPER_SETTING)
@@ -1096,6 +1116,24 @@ pub fn cheaper_pct(db: &Db) -> u32 {
         .and_then(|h| h.parse().ok())
         .filter(|h| CHEAPER_CHOICES.contains(h))
         .unwrap_or(DEFAULT_CHEAPER)
+}
+/// Extra cost of buying outside Steam in percent (0 = off, the default). Invalid stored values count as 0.
+pub fn extra_cost_pct(db: &Db) -> f64 {
+    db.get_setting(EXTRA_COST_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| valid_extra_cost(*v))
+        .unwrap_or(0.0)
+}
+fn valid_extra_cost(v: f64) -> bool {
+    (0.0..=EXTRA_COST_MAX).contains(&v) && (v * 2.0).fract() == 0.0
+}
+pub fn save_extra_cost(db: &Db, pct: f64) -> AppResult<()> {
+    if !valid_extra_cost(pct) {
+        return Err(AppError::InvalidInput);
+    }
+    db.set_setting(EXTRA_COST_SETTING, &pct.to_string())
 }
 pub fn save_settings(
     db: &Db,
@@ -1257,6 +1295,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         s.unchecked_lows = 0;
     }
     let threshold = cheaper_pct(db);
+    let extra_cost = extra_cost_pct(db);
     let mut extra_lookups: Vec<u32> = Vec::new();
     if threshold > 0 && gg_key.is_some() {
         // Wishlist items with a Steam price are also compared with other official stores; the
@@ -1340,12 +1379,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         if silent {
             next = silence_state(next, p.discount_percent);
         } else if wishlist.contains(&d.appid) {
-            let (cheaper, state) = judge_cheaper(next.cheaper, p, gg, threshold);
+            let (cheaper, state) = judge_cheaper(next.cheaper, p, gg, threshold, extra_cost);
             next.cheaper = state;
             cheaper_alert = cheaper.zip(gg);
         }
         s.alerts
-            .extend(item_alerts(d, p, silent, alert, cheaper_alert));
+            .extend(item_alerts(d, p, silent, alert, cheaper_alert, extra_cost));
         states.push((d.appid, next));
     }
     if new_budget.dropped > 0 {
@@ -1615,7 +1654,7 @@ mod tests {
         // Not on sale: low_notified is left alone.
         assert!(!silence_state(prev, 0).low_notified);
         // After unmuting, a big gap only records a baseline.
-        let (alert, state) = judge_cheaper(None, &price(0, 5000), None, 20);
+        let (alert, state) = judge_cheaper(None, &price(0, 5000), None, 20, 0.0);
         assert_eq!((alert, state), (None, None));
     }
 
@@ -1632,9 +1671,9 @@ mod tests {
             historical_retail: None,
             historical_keyshops: None,
         };
-        let loud = item_alerts(&d, &p, false, Some(AlertKind::Sale), Some((40, &gg)));
+        let loud = item_alerts(&d, &p, false, Some(AlertKind::Sale), Some((40, &gg)), 0.0);
         assert_eq!(loud.len(), 2);
-        assert!(item_alerts(&d, &p, true, Some(AlertKind::Sale), Some((40, &gg))).is_empty());
+        assert!(item_alerts(&d, &p, true, Some(AlertKind::Sale), Some((40, &gg)), 0.0).is_empty());
     }
 
     #[test]
@@ -1741,18 +1780,18 @@ mod tests {
         );
         assert_eq!(free_alert(None, &d, &free), None);
         assert_eq!(free_alert(sale, &d, &price(50, 5000)), sale);
-        let alerts = item_alerts(&d, &free, false, free_alert(sale, &d, &free), None);
+        let alerts = item_alerts(&d, &free, false, free_alert(sale, &d, &free), None, 0.0);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].kind, AlertKind::Free);
         assert_eq!((alerts[0].discount, alerts[0].price), (100, 0));
-        assert!(item_alerts(&d, &free, true, free_alert(sale, &d, &free), None).is_empty());
+        assert!(item_alerts(&d, &free, true, free_alert(sale, &d, &free), None, 0.0).is_empty());
     }
 
     #[test]
     fn free_alerts_round_trip_through_the_log() {
         let db = Db::open_in_memory().unwrap();
         let d = details(1, None);
-        let a = item_alerts(&d, &price(100, 0), false, Some(AlertKind::Free), None);
+        let a = item_alerts(&d, &price(100, 0), false, Some(AlertKind::Free), None, 0.0);
         log_alerts(&db, 100, &a).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert.kind, AlertKind::Free);
     }
@@ -2124,6 +2163,7 @@ mod tests {
             &price(0, 10000),
             Some(&gg("BRL", Some(retail))),
             threshold,
+            0.0,
         )
     }
 
@@ -2131,29 +2171,96 @@ mod tests {
     fn cheaper_percent_is_floored_and_needs_same_currency() {
         let steam = price(0, 10000);
         assert_eq!(
-            cheaper_percent(&steam, Some(&gg("BRL", Some(7001)))),
+            cheaper_percent(&steam, Some(&gg("BRL", Some(7001))), 0.0),
             Some(29)
         );
         assert_eq!(
-            cheaper_percent(&steam, Some(&gg("BRL", Some(7000)))),
+            cheaper_percent(&steam, Some(&gg("BRL", Some(7000))), 0.0),
             Some(30)
         );
-        assert_eq!(cheaper_percent(&steam, Some(&gg("USD", Some(100)))), None);
-        assert_eq!(cheaper_percent(&steam, Some(&gg("BRL", None))), None);
-        assert_eq!(cheaper_percent(&steam, None), None);
         assert_eq!(
-            cheaper_percent(&price(0, 0), Some(&gg("BRL", Some(0)))),
+            cheaper_percent(&steam, Some(&gg("USD", Some(100))), 0.0),
+            None
+        );
+        assert_eq!(cheaper_percent(&steam, Some(&gg("BRL", None)), 0.0), None);
+        assert_eq!(cheaper_percent(&steam, None, 0.0), None);
+        assert_eq!(
+            cheaper_percent(&price(0, 0), Some(&gg("BRL", Some(0))), 0.0),
             None
         );
         // Steam itself is the cheapest (or tied): not cheaper.
         assert_eq!(
-            cheaper_percent(&steam, Some(&gg("BRL", Some(10000)))),
+            cheaper_percent(&steam, Some(&gg("BRL", Some(10000))), 0.0),
             Some(0)
         );
         assert_eq!(
-            cheaper_percent(&steam, Some(&gg("BRL", Some(12000)))),
+            cheaper_percent(&steam, Some(&gg("BRL", Some(12000))), 0.0),
             Some(0)
         );
+    }
+
+    #[test]
+    fn outside_price_adds_the_extra_cost_rounded_to_the_cent() {
+        assert_eq!(outside_price(10000, 0.0), 10000);
+        assert_eq!(outside_price(10000, 4.0), 10400);
+        assert_eq!(outside_price(10000, 4.5), 10450);
+        assert_eq!(outside_price(999, 0.5), 1004); // 1003.995
+        assert_eq!(outside_price(0, 20.0), 0);
+    }
+
+    #[test]
+    fn extra_cost_makes_outside_stores_less_cheap() {
+        let steam = price(0, 10000);
+        let g = gg("BRL", Some(9700));
+        assert_eq!(cheaper_percent(&steam, Some(&g), 0.0), Some(3));
+        // 97.00 + 4% = 100.88: no longer cheaper than Steam.
+        assert_eq!(cheaper_percent(&steam, Some(&g), 4.0), Some(0));
+        let g = gg("BRL", Some(7000));
+        assert_eq!(cheaper_percent(&steam, Some(&g), 4.0), Some(27));
+        // The alert threshold works on the effective gap.
+        assert_eq!(
+            judge_cheaper(Some(0), &steam, Some(&g), 30, 4.0),
+            (None, Some(27))
+        );
+        assert_eq!(
+            judge_cheaper(Some(0), &steam, Some(&g), 30, 0.0),
+            (Some(30), Some(30))
+        );
+    }
+
+    #[test]
+    fn cheaper_alert_carries_the_effective_price() {
+        let d = details(11, Some(10));
+        let p = price(0, 10000);
+        let g = gg("BRL", Some(7000));
+        let a = item_alerts(&d, &p, false, None, Some((27, &g)), 4.0);
+        assert_eq!(a[0].price, 7280);
+        assert_eq!(a[0].steam_price, Some(10000));
+    }
+
+    #[test]
+    fn sales_notify_is_on_by_default_and_can_be_turned_off() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(flag(&db, SALES_NOTIFY_SETTING));
+        save_sales_notify(&db, false).unwrap();
+        assert!(!flag(&db, SALES_NOTIFY_SETTING));
+        save_sales_notify(&db, true).unwrap();
+        assert!(flag(&db, SALES_NOTIFY_SETTING));
+    }
+
+    #[test]
+    fn extra_cost_setting_is_validated_and_defaults_to_off() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(extra_cost_pct(&db), 0.0);
+        save_extra_cost(&db, 4.5).unwrap();
+        assert_eq!(extra_cost_pct(&db), 4.5);
+        assert!(save_extra_cost(&db, 20.5).is_err());
+        assert!(save_extra_cost(&db, -1.0).is_err());
+        assert!(save_extra_cost(&db, 3.3).is_err());
+        assert!(save_extra_cost(&db, f64::NAN).is_err());
+        assert_eq!(extra_cost_pct(&db), 4.5);
+        db.set_setting("extra_cost_pct", "99").unwrap();
+        assert_eq!(extra_cost_pct(&db), 0.0);
     }
 
     #[test]
@@ -2229,16 +2336,19 @@ mod tests {
     #[test]
     fn cheaper_keeps_state_without_usable_data_and_is_off_at_zero() {
         let steam = price(0, 10000);
-        assert_eq!(judge_cheaper(Some(30), &steam, None, 20), (None, Some(30)));
-        assert_eq!(judge_cheaper(None, &steam, None, 20), (None, None));
+        assert_eq!(
+            judge_cheaper(Some(30), &steam, None, 20, 0.0),
+            (None, Some(30))
+        );
+        assert_eq!(judge_cheaper(None, &steam, None, 20, 0.0), (None, None));
         let none = gg("BRL", None);
         assert_eq!(
-            judge_cheaper(Some(30), &steam, Some(&none), 20),
+            judge_cheaper(Some(30), &steam, Some(&none), 20, 0.0),
             (None, Some(30))
         );
         let usd = gg("USD", Some(10));
         assert_eq!(
-            judge_cheaper(Some(0), &steam, Some(&usd), 20),
+            judge_cheaper(Some(0), &steam, Some(&usd), 20, 0.0),
             (None, Some(0))
         );
         assert_eq!(cheaper_now(Some(0), 1000, 0), (None, Some(0)));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestKeyshop, bestOfficial, fetchedAtOf, lowDetail, lowMark, outsideSavings, savingVsSteam, type CompareResult, type Comparison, type Deal } from "./compare";
+import { bestKeyshop, bestOfficial, fetchedAtOf, lowDetail, lowMark, outsidePrice, outsideSavings, savingVsSteam, withExtra, type CompareResult, type Comparison, type Deal } from "./compare";
 import type { AppDetails } from "./api";
 
 const deal = (shop: string, amount: number, currency = "BRL"): Deal => ({
@@ -15,6 +15,12 @@ describe("compare", () => {
     const c: Comparison = { gg: gg(900, 500), itad: { deals: [deal("GOG", 700), deal("Nuuvem", 800)], historyLow: null } };
     expect(bestOfficial(c)).toEqual({ amount: 700, currency: "BRL" });
     expect(bestKeyshop(c)).toEqual({ amount: 500, currency: "BRL" });
+  });
+  it("ignores Steam's own ITAD offer and never adds the extra cost to it", () => {
+    const steam = { ...deal("Steam", 10000), shopId: 61 };
+    const c: Comparison = { gg: null, itad: { deals: [steam, deal("GOG", 10200)], historyLow: null } };
+    expect(bestOfficial(c, 4)).toEqual({ amount: 10608, currency: "BRL" });
+    expect(bestOfficial({ gg: null, itad: { deals: [steam], historyLow: null } }, 4)).toBeNull();
   });
   it("never compares amounts in different currencies", () => {
     const c: Comparison = { gg: gg(900, null, "BRL"), itad: { deals: [deal("Steam", 5, "USD")], historyLow: null } };
@@ -99,3 +105,49 @@ describe("lowDetail", () => {
   });
 });
 
+
+describe("extra cost outside Steam (item 79)", () => {
+  const app = (appid: number, final: number): AppDetails => ({
+    appid, name: "x", kind: "dlc", isFree: false, dlc: [], headerImage: null,
+    price: { currency: "BRL", initial: final, final, discountPercent: 0 },
+  });
+  const res = (appid: number, c: Comparison): CompareResult => ({
+    items: { [appid]: c }, hasGgdealsKey: true, hasItadKey: false, ggdealsError: null, itadError: null,
+  });
+  it("outsidePrice rounds to the cent like the Rust twin", () => {
+    expect(outsidePrice(10000, 0)).toBe(10000);
+    expect(outsidePrice(10000, 4)).toBe(10400);
+    expect(outsidePrice(10000, 4.5)).toBe(10450);
+    expect(outsidePrice(999, 0.5)).toBe(1004);
+    expect(outsidePrice(0, 20)).toBe(0);
+  });
+  it("withExtra leaves null and 0% alone", () => {
+    expect(withExtra(null, 4)).toBeNull();
+    const m = { amount: 500, currency: "BRL" };
+    expect(withExtra(m, 0)).toBe(m);
+    expect(withExtra(m, 10)).toEqual({ amount: 550, currency: "BRL" });
+  });
+  it("bestOfficial and bestKeyshop apply it; 0 changes nothing", () => {
+    const c: Comparison = { gg: gg(900, 500), itad: { deals: [deal("GOG", 700)], historyLow: null } };
+    expect(bestOfficial(c, 0)).toEqual(bestOfficial(c));
+    expect(bestOfficial(c, 4)).toEqual({ amount: 728, currency: "BRL" });
+    expect(bestKeyshop(c, 4)).toEqual({ amount: 520, currency: "BRL" });
+  });
+  it("the saving is computed on the effective price", () => {
+    const c: Comparison = { gg: gg(9700, null), itad: null };
+    const d = app(1, 10000);
+    expect(savingVsSteam(d, bestOfficial(c, 0))).toEqual({ amount: 300, percent: 3 });
+    expect(savingVsSteam(d, bestOfficial(c, 4))).toBeNull(); // 100.88 > 100.00
+    const c2: Comparison = { gg: gg(7000, null), itad: null };
+    expect(savingVsSteam(d, bestOfficial(c2, 4))).toEqual({ amount: 2720, percent: 27 });
+  });
+  it("outsideSavings drops items the extra cost makes pricier than Steam", () => {
+    const results = new Map<number, CompareResult>([
+      [1, res(1, { gg: gg(9700, null), itad: null })],
+      [2, res(2, { gg: gg(7000, null), itad: null })],
+    ]);
+    const items = [app(1, 10000), app(2, 10000)];
+    expect([...outsideSavings(items, results)]).toEqual([[1, 300], [2, 3000]]);
+    expect([...outsideSavings(items, results, 4)]).toEqual([[2, 2720]]);
+  });
+});

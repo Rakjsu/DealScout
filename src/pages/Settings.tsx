@@ -14,6 +14,8 @@ import { plural } from "../lib/ViewControls";
 import { useMuted } from "../lib/useMuted";
 import type { UpdaterState } from "../lib/useUpdater";
 import { languages, useI18n, type LangCode } from "../i18n";
+import { useExtraCost, setExtraCost } from "../lib/extraCost";
+import { EXTRA_COST_MAX, EXTRA_COST_STEP } from "../lib/compare";
 
 /** onSaved(first): first is true when this save set the SteamID for the first time. */
 export default function Settings({ onSaved, updater }: { onSaved?: (first: boolean) => void; updater: UpdaterState }) {
@@ -64,6 +66,29 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
       await api.saveWatch(w.intervalHours, w.notify, w.keepInTray, w.cheaperPct);
       await loadWatch();
     } catch (e) { setErr(errorText(e, t)); }
+  }
+
+  async function saveWatchSales(on: boolean) {
+    setErr(""); setMsg("");
+    try { await api.saveNotifySales(on); await loadWatch(); } catch (e) { setErr(errorText(e, t)); }
+  }
+
+  // Extra cost outside Steam (item 79): typed freely, saved on blur/Enter; a bad value goes back to the saved one.
+  const savedExtra = useExtraCost();
+  const [extraText, setExtraText] = useState(String(savedExtra));
+  const [extraBad, setExtraBad] = useState(false);
+  useEffect(() => { setExtraText(String(savedExtra)); setExtraBad(false); }, [savedExtra]);
+  async function commitExtra() {
+    const n = Number(extraText.replace(",", "."));
+    if (extraText.trim() === "" || !Number.isFinite(n) || n < 0 || n > EXTRA_COST_MAX || Math.abs(n * 2 - Math.round(n * 2)) > 1e-9) {
+      setExtraText(String(savedExtra));
+      setExtraBad(true);
+      return;
+    }
+    setExtraBad(false);
+    if (n === savedExtra) { setExtraText(String(n)); return; }
+    setErr(""); setMsg("");
+    try { await setExtraCost(n); } catch (e) { setErr(errorText(e, t)); setExtraText(String(savedExtra)); }
   }
 
   async function checkNow() {
@@ -276,6 +301,20 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
             </select>
           </label>
           <p className="help">{has.ggdeals ? t("watch.cheaperHelp") : t("watch.cheaperHelpNoKey")}</p>
+          <label>
+            {t("watch.extraCost")}
+            <input type="number" min={0} max={EXTRA_COST_MAX} step={EXTRA_COST_STEP} value={extraText}
+              aria-invalid={extraBad} aria-describedby={extraBad ? "extra-cost-err" : undefined}
+              onChange={(e) => { setExtraText(e.target.value); setExtraBad(false); }} onBlur={commitExtra}
+              onKeyDown={(e) => { if (e.key === "Enter") commitExtra(); }} />
+          </label>
+          {extraBad && <p id="extra-cost-err" className="error" role="alert">{t("watch.extraCostInvalid", { max: EXTRA_COST_MAX })}</p>}
+          <p className="help">{t("watch.extraCostHelp")}</p>
+          <label className="check">
+            <input type="checkbox" checked={watch.notifySales} onChange={(e) => saveWatchSales(e.target.checked)} />
+            {t("watch.notifySales")}
+          </label>
+          <p className="help">{t("watch.notifySalesHelp")}</p>
           <p className="help">{t("watch.bundleHelp")}</p>
           <p className="help">
             {watch.running ? t("watch.running") : watch.last

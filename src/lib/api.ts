@@ -72,6 +72,7 @@ export const api = {
   getWatch: () => invoke<WatchInfo>("get_watch"),
   saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean, cheaperPct: number) =>
     invoke<void>("save_watch", { intervalHours, notify, keepInTray, cheaperPct }),
+  saveNotifySales: (on: boolean) => invoke<void>("save_notify_sales", { on }),
   checkNow: (fresh = false) => invoke<CheckSummary>("check_now", { fresh }),
   setTrayLabels: (open: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, check, quit }),
 };

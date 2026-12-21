@@ -76,3 +76,23 @@ describe("completeCost and unreleased items", () => {
     expect([r.counted, r.steamTotal, r.noPrice]).toEqual([1, 1000, 2]);
   });
 });
+
+describe("completeCost with an extra cost outside Steam", () => {
+  const app = (appid: number, final: number): AppDetails => ({
+    appid, name: "x", kind: "dlc", isFree: false, dlc: [], headerImage: null,
+    price: { currency: "BRL", initial: final, final, discountPercent: 0 },
+  });
+  const cmp = (appid: number, retail: number, keys: number | null = null): Map<number, CompareResult> => new Map([[appid, {
+    items: { [appid]: { gg: { title: "", url: "", currency: "BRL", currentRetail: retail, currentKeyshops: keys, historicalRetail: null, historicalKeyshops: null }, itad: null } },
+    hasGgdealsKey: true, hasItadKey: false, ggdealsError: null, itadError: null,
+  }]]);
+  it("counts the store at its effective price", () => {
+    const r0 = completeCost([app(1, 10000)], cmp(1, 9700));
+    expect(r0.bestTotal).toBe(9700);
+    const r4 = completeCost([app(1, 10000)], cmp(1, 9700), 4);
+    expect(r4.bestTotal).toBe(10000);
+    expect(r4.cheaperElsewhere).toBe(0);
+    const k = completeCost([app(1, 10000)], cmp(1, 9700, 8000), 4);
+    expect(k.keyshopTotal).toBe(8320);
+  });
+});

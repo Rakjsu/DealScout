@@ -38,7 +38,7 @@ export function comparedItems<T>(items: T[]): T[] {
  * cheapest (official stores only), and, separately, with key resellers. Amounts of different
  * currencies are never mixed.
  */
-export function completeCost(items: AppDetails[], results: Map<number, CompareResult>): CompleteCost {
+export function completeCost(items: AppDetails[], results: Map<number, CompareResult>, extraPct = 0): CompleteCost {
   const out: CompleteCost = {
     currency: null, counted: 0, steamTotal: 0, bestTotal: 0, saving: 0,
     cheaperElsewhere: 0, keyshopTotal: null, noPrice: 0, skipped: 0, noData: 0, notCompared: 0,
@@ -50,8 +50,8 @@ export function completeCost(items: AppDetails[], results: Map<number, CompareRe
     if (d.price.currency !== out.currency) { out.skipped++; continue; }
     const steam = d.price.final;
     const c = results.get(d.appid)?.items[String(d.appid)];
-    const official = bestOfficial(c);
-    const key = bestKeyshop(c);
+    const official = bestOfficial(c, extraPct);
+    const key = bestKeyshop(c, extraPct);
     const offAmount = official && official.currency === out.currency ? official.amount : null;
     const keyAmount = key && key.currency === out.currency ? key.amount : null;
     if (!results.has(d.appid)) out.notCompared++;

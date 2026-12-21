@@ -601,6 +601,8 @@ pub struct WatchInfo {
     interval_hours: u32,
     notify: bool,
     keep_in_tray: bool,
+    /// Remind when a seasonal Steam sale starts (the front decides and sends it).
+    notify_sales: bool,
     /// "Cheaper outside Steam" threshold in percent (0 = off).
     cheaper_pct: u32,
     running: bool,
@@ -617,6 +619,7 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         interval_hours: hours,
         notify: watch::notify_enabled(&db),
         keep_in_tray: watch::flag(&db, watch::TRAY_SETTING),
+        notify_sales: watch::flag(&db, watch::SALES_NOTIFY_SETTING),
         cheaper_pct: watch::cheaper_pct(&db),
         running: w.is_running(),
         next_due: watch::next_due(last.as_ref(), hours),
@@ -633,6 +636,22 @@ pub fn save_watch(
     cheaper_pct: u32,
 ) -> AppResult<()> {
     watch::save_settings(&db, interval_hours, notify, keep_in_tray, cheaper_pct)
+}
+
+#[tauri::command]
+pub fn save_notify_sales(db: State<'_, Db>, on: bool) -> AppResult<()> {
+    watch::save_sales_notify(&db, on)
+}
+
+/// Extra cost of buying outside Steam, in percent (0 = off).
+#[tauri::command]
+pub fn get_extra_cost(db: State<'_, Db>) -> f64 {
+    watch::extra_cost_pct(&db)
+}
+
+#[tauri::command]
+pub fn save_extra_cost(db: State<'_, Db>, pct: f64) -> AppResult<()> {
+    watch::save_extra_cost(&db, pct)
 }
 
 #[tauri::command]

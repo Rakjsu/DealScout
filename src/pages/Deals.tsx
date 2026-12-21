@@ -12,6 +12,7 @@ import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
 import { searchByName, splitMuted } from "../lib/listFilter";
+import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
 import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { LowBadge, useLows } from "../lib/useLows";
@@ -44,6 +45,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   useEffect(() => savePref(FILTERS_KEY, f), [f]);
   const set = (p: Partial<DealFilters>) => { setF((x) => ({ ...x, ...p })); setLimit(PAGE); };
   const cmp = useCompare();
+  const extra = useExtraCost();
   const muted = useMuted();
   const lows = useLows(cmp.anyLoading);
   // Outside-Steam columns and filters appear only after "Compare all": a single row's result must not
@@ -57,8 +59,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   }
   // Saving outside Steam per item, from the same results the columns use.
   const outside = useMemo(
-    () => (compared ? outsideSavings(deals ?? [], cmp.results) : null),
-    [deals, compared, cmp.results],
+    () => (compared ? outsideSavings(deals ?? [], cmp.results, extra) : null),
+    [deals, compared, cmp.results, extra],
   );
 
   const load = () => bestDeals().then((r) => { setDeals(r.deals); setHasLists(r.hasLists); setErr(""); }).catch((e) => setErr(errorText(e, t)));
@@ -155,7 +157,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
               <tbody>
                 {shown.slice(0, limit).map((d) => {
                   const c = cmp.result(d.appid)?.items[d.appid];
-                  const s = compared ? savingVsSteam(d, bestOfficial(c)) : null;
+                  const s = compared ? savingVsSteam(d, bestOfficial(c, extra)) : null;
                   return (
                   <Fragment key={d.appid}>
                     <tr>

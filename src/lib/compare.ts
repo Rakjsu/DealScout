@@ -46,15 +46,40 @@ export function fetchedAtOf(c: Comparison | undefined): number | null {
   return t.length ? Math.min(...t) : null;
 }
 
-/** Cheapest official-store price from both sources (same currency only: never mixes currencies). */
-export function bestOfficial(c: Comparison | undefined): Money | null {
+/** Largest extra cost (percent) of buying outside Steam the setting accepts; step 0.5. */
+export const EXTRA_COST_MAX = 20;
+export const EXTRA_COST_STEP = 0.5;
+
+/**
+ * What an amount (cents) really costs outside Steam: plus the user's extra cost in percent (IOF,
+ * card exchange margin), rounded to the cent. The ONE place doing this sum in the front (the Rust
+ * twin is `outside_price` in watch.rs, same rounding). Steam prices never go through it.
+ */
+export function outsidePrice(amount: number, extraPct: number): number {
+  return Math.floor((amount * (1000 + Math.round(extraPct * 10)) + 500) / 1000);
+}
+
+/** `m` with the extra cost applied (null stays null); extraPct 0 returns it unchanged. */
+export function withExtra(m: Money | null, extraPct: number): Money | null {
+  return m && extraPct > 0 ? { amount: outsidePrice(m.amount, extraPct), currency: m.currency } : m;
+}
+
+/** IsThereAnyDeal's shop id for Steam. */
+export const ITAD_STEAM_SHOP_ID = 61;
+
+/**
+ * Cheapest official-store price from both sources (same currency only: never mixes currencies),
+ * with the extra cost of paying outside Steam applied (`extraPct`, default 0 = the store price).
+ */
+export function bestOfficial(c: Comparison | undefined, extraPct = 0): Money | null {
   if (!c) return null;
   const all: Money[] = [];
   if (c.gg && c.gg.currentRetail != null) all.push({ amount: c.gg.currentRetail, currency: c.gg.currency });
-  for (const d of c.itad?.deals ?? []) all.push(d.price);
+  // Steam's own offer (ITAD lists it too) is not "outside": it never gets the extra cost nor wins this column.
+  for (const d of c.itad?.deals ?? []) if (d.shopId !== ITAD_STEAM_SHOP_ID) all.push(d.price);
   if (all.length === 0) return null;
   const cur = all[0].currency;
-  return all.filter((m) => m.currency === cur).reduce((a, b) => (b.amount < a.amount ? b : a));
+  return withExtra(all.filter((m) => m.currency === cur).reduce((a, b) => (b.amount < a.amount ? b : a)), extraPct);
 }
 
 // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
@@ -64,10 +89,10 @@ export function lowDetail(i: ItadPrices | null | undefined): { low: Money; shop:
   return { low: i.historyLow, shop: i.historyLowShop ?? null, at: i.historyLowAt ?? null };
 }
 
-/** Cheapest key-reseller price (GG.deals only). */
-export function bestKeyshop(c: Comparison | undefined): Money | null {
+/** Cheapest key-reseller price (GG.deals only), with the extra cost applied like bestOfficial. */
+export function bestKeyshop(c: Comparison | undefined, extraPct = 0): Money | null {
   if (!c?.gg || c.gg.currentKeyshops == null) return null;
-  return { amount: c.gg.currentKeyshops, currency: c.gg.currency };
+  return withExtra({ amount: c.gg.currentKeyshops, currency: c.gg.currency }, extraPct);
 }
 
 /** Lowest official-store price ever (GG.deals), as already cached: no network call. */
@@ -90,7 +115,7 @@ export function lowMark(d: AppDetails, low: HistoryLow | undefined): LowMark {
   return null;
 }
 
-/** How much cheaper the best official store is than Steam now (same currency only). */
+/** How much cheaper the best official store is than Steam now (same currency only). `best` already carries the extra cost (bestOfficial with extraPct). */
 export function savingVsSteam(d: AppDetails, best: Money | null): { amount: number; percent: number } | null {
   const p = d.price;
   if (!p || !best || best.currency !== p.currency || p.final <= 0) return null;
@@ -103,10 +128,10 @@ export function savingVsSteam(d: AppDetails, best: Money | null): { amount: numb
  * Saving (cents) of the best official store over Steam, by item, for the items whose comparison
  * is known and beats Steam. Items not compared, or with no cheaper store, are left out.
  */
-export function outsideSavings(items: Iterable<AppDetails>, results: ReadonlyMap<number, CompareResult>): Map<number, number> {
+export function outsideSavings(items: Iterable<AppDetails>, results: ReadonlyMap<number, CompareResult>, extraPct = 0): Map<number, number> {
   const out = new Map<number, number>();
   for (const d of items) {
-    const s = savingVsSteam(d, bestOfficial(results.get(d.appid)?.items[d.appid]));
+    const s = savingVsSteam(d, bestOfficial(results.get(d.appid)?.items[d.appid], extraPct));
     if (s) out.set(d.appid, s.amount);
   }
   return out;
