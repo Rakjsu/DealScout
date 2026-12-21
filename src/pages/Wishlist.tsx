@@ -19,6 +19,7 @@ import { formatWhen } from "../lib/format";
 import { LiveStatus } from "../lib/LiveStatus";
 import { Fragment } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { CompleteCostLine } from "../lib/CompleteCostLine";
 import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
 
 const VIEW_KEY = "dealscout_wishlist_view";
@@ -148,6 +149,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
           )}
           {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           {compared && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} />}
+          {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} />}
           {shown.length > 0 && (
             <table>
               <thead><tr>

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { LiveStatus } from "../lib/LiveStatus";
-import { api, errorText, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
+import { api, errorText, type AlertMode, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { formatPrice, formatWhen } from "../lib/format";
+import { withoutMuted } from "../lib/selection";
 import {
   buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
@@ -166,7 +167,9 @@ export default function MissingDlcs() {
   const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
   // Games whose cost to complete was asked for.
   const [costOpen, setCostOpen] = useState<Set<number>>(new Set());
-  const costIds = (g: GameGroup) => g.items.slice(0, MAX_COMPARE_IDS).map((d) => d.appid);
+  // Muted DLCs are neither fetched nor counted in the cost line.
+  const costItems = (g: GameGroup) => withoutMuted(g.items, (id) => muted.isMuted(id, g.appid));
+  const costIds = (g: GameGroup) => costItems(g).slice(0, MAX_COMPARE_IDS).map((d) => d.appid);
   function askCost(g: GameGroup, refresh: boolean) {
     setCostOpen((s) => new Set(s).add(g.appid));
     const ids = costIds(g);
@@ -196,6 +199,28 @@ export default function MissingDlcs() {
     return d.length > 0 && d.every((x) => muted.isMuted(x.appid, gameAppid));
   };
   const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
+  // Keyboard focus after a DLC leaves the list because it was muted: the next row's menu, else the
+  // previous one, else its game's header, else the first control (a native select per row, no per-row state).
+  const [focusReq, setFocusReq] = useState<{ dlc: number | null; game: number; n: number } | null>(null);
+  const [announce, setAnnounce] = useState("");
+  async function changeDlcMode(g: GameGroup, d: MissingDlc["dlc"], m: AlertMode) {
+    const i = g.items.findIndex((x) => x.appid === d.appid);
+    const near = g.items[i + 1] ?? g.items[i - 1] ?? null;
+    const ok = await muted.setMode(d.appid, d.name, m);
+    if (ok && m === "muted" && hideMuted) {
+      // Cleared first so announcing the same DLC again is a change the live region speaks.
+      setAnnounce("");
+      setTimeout(() => setAnnounce(t("mute.dlcSilenced", { name: d.name })), 60);
+      setFocusReq((r) => ({ dlc: near?.appid ?? null, game: g.appid, n: (r?.n ?? 0) + 1 }));
+    }
+  }
+  useEffect(() => {
+    if (!focusReq) return;
+    const q = (sel: string) => document.querySelector<HTMLElement>(sel);
+    const el = (focusReq.dlc != null ? q(`[data-dlc-mode="${focusReq.dlc}"] select`) : null)
+      ?? q(`[data-group-head="${focusReq.game}"]`) ?? q(".controls input, .controls select");
+    el?.focus();
+  }, [focusReq]);
 
   return (
     <section>
@@ -251,6 +276,7 @@ export default function MissingDlcs() {
               </>
             )}
           </p>
+          <LiveStatus silent text={announce} phase="dlc-muted" />
           {view.shown === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           <LiveStatus block className="help" text={allDone && !cmp.progress ? t("compare.allDone") : ""} />
           {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
@@ -260,7 +286,7 @@ export default function MissingDlcs() {
             <div key={g.appid} className="group">
               <div className="group-head">
                 <Cover appid={g.appid} />
-                <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
+                <button className="link" data-group-head={g.appid} onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
                   <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
                 </button>
                 {muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
@@ -271,11 +297,11 @@ export default function MissingDlcs() {
                   {g.bestDiscount > 0 && <> · {t("group.bestDiscount", { discount: g.bestDiscount })}</>}
                 </span>
                 <span className="spacer" />
-                <button className="link" onClick={() => askCost(g, false)} disabled={g.items.length === 0 || costIds(g).some((id) => cmp.isLoading(id))}>{t("cost.button")}</button>
+                <button className="link" onClick={() => askCost(g, false)} disabled={costItems(g).length === 0 || costIds(g).some((id) => cmp.isLoading(id))}>{t("cost.button")}</button>
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
                   {isOpen(g) ? t("action.collapse") : t("action.expand")}
                 </button>
-                <AlertModeSelect mode={muted.modeOf(g.appid)} name={g.name} onChange={(m) => muted.setMode(g.appid, g.name, m)} />
+                <AlertModeSelect mode={muted.modeOf(g.appid)} name={g.name} hides={hideMuted} onChange={(m) => muted.setMode(g.appid, g.name, m)} />
                 <button className="link" onClick={() => muted.setMany(gameDlcs(g.appid), !allDlcsMuted(g.appid))} aria-label={`${t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}: ${g.name}`}>{t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}</button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>
@@ -306,7 +332,7 @@ export default function MissingDlcs() {
               })()}
               {costOpen.has(g.appid) && (
                 <CompleteCostLine
-                  items={g.items} results={cmp.results}
+                  items={costItems(g)} results={cmp.results}
                   loading={costIds(g).some((id) => cmp.isLoading(id))}
                   error={costIds(g).map((id) => cmp.error(id)).find((e) => e) ?? ""}
                   onRefresh={() => askCost(g, true)}
@@ -330,6 +356,7 @@ export default function MissingDlcs() {
                           {d.regionLocked && <span className="badge">{t("dlc.regionLocked")}</span>}
                           <ReleaseBadge d={d} />
                           {muted.isMuted(d.appid, g.appid) && !muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
+                          <OnlyLowBadge show={muted.modeOf(d.appid, g.appid) === "onlyLow" && muted.modeOf(g.appid) !== "onlyLow"} />
                           {g.coveredBy.has(d.appid) && (
                             <span className="badge">{t("dlc.covered", { names: g.coveredBy.get(d.appid)!.join(", ") })}</span>
                           )}
@@ -360,6 +387,7 @@ export default function MissingDlcs() {
                         })()}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
+                          <span data-dlc-mode={d.appid}><AlertModeSelect mode={muted.modeOf(d.appid, g.appid)} name={d.name} hides={hideMuted} inherited={muted.modeOf(g.appid) !== "any" && muted.modeOf(d.appid, g.appid) === muted.modeOf(g.appid)} locked={muted.modeOf(g.appid) === "muted"} onChange={(m) => changeDlcMode(g, d, m)} /></span>
                           <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                         </td>
                       </tr>

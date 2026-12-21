@@ -23,16 +23,16 @@ export function SortSelect<K extends SortKey | WishSortKey = SortKey>({ value, o
 
 /**
  * How one item alerts, in one compact select: global rules, only the lowest price ever, or muted
- * (the mute list). `mode` is the item's own mode; `name` labels it for screen readers.
+ * (the mute list). `hides`: muting takes the row out of the list (the "hide muted" filter is on), so the option says so. `mode` is the item's own mode; `name` labels it for screen readers.
  */
-export function AlertModeSelect({ mode, name, onChange }: { mode: AlertMode; name: string; onChange: (m: AlertMode) => void }) {
+export function AlertModeSelect({ mode, name, onChange, hides = false, inherited = false, locked = false }: { mode: AlertMode; name: string; onChange: (m: AlertMode) => void; hides?: boolean; inherited?: boolean; locked?: boolean }) {
   const { t } = useI18n();
   return (
     <select className="alert-mode" value={mode} onChange={(e) => onChange(e.target.value as AlertMode)}
-      aria-label={`${t("alertMode.label")}: ${name}`} title={t("alertMode.help")}>
+      aria-label={`${t("alertMode.label")}: ${name}`} disabled={locked} title={inherited ? t("alertMode.inherited") : t("alertMode.help")}>
       <option value="any">{t("alertMode.any")}</option>
       <option value="onlyLow">{t("alertMode.onlyLow")}</option>
-      <option value="muted">{t("alertMode.muted")}</option>
+      <option value="muted">{t(hides ? "alertMode.mutedHide" : "alertMode.muted")}</option>
     </select>
   );
 }

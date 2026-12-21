@@ -44,14 +44,15 @@ export function useMuted() {
     if (onlyLow.includes(appid) || (parent != null && onlyLow.includes(parent))) return "onlyLow";
     return "any";
   }, [list, onlyLow]);
-  /** Sets how one item alerts; reloads both lists through the "muted-changed" event. */
+  /** Sets how one item alerts; reloads both lists through the "muted-changed" event. True when the change worked. */
   const setMode = useCallback(async (appid: number, name: string, mode: AlertMode) => {
     try {
       await api.setAlertMode(appid, name, mode);
       setList(await api.getMuted());
       setOnlyLow(await api.getOnlyLow());
       setError("");
-    } catch (e) { setError(errorText(e, t)); }
+      return true;
+    } catch (e) { setError(errorText(e, t)); return false; }
   }, [t]);
   /** Muted by its own id (not only through its base game). */
   const isOwnMuted = useCallback((appid: number) => ids.has(appid), [list]);

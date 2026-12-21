@@ -16,6 +16,8 @@ import { searchByName, splitMuted } from "../lib/listFilter";
 import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
 import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
+import { CompleteCostLine } from "../lib/CompleteCostLine";
+import { addAll, selectedOf, toggleId } from "../lib/selection";
 import { LowBadge, useLows } from "../lib/useLows";
 import { SalesBanner } from "../lib/SalesBanner";
 import { bestDeals, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
@@ -86,6 +88,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   // Outside-Steam columns and filters appear only after "Compare all": a single row's result must not
   // filter the whole list by data that only exists for that row.
   const [compared, setCompared] = useState(false);
+  // Ticked rows: kept in memory only (not saved between sessions).
+  const [sel, setSel] = useState<ReadonlySet<number>>(new Set());
   async function compareAll() {
     if (!deals?.length) return;
     setCompared(true);
@@ -138,6 +142,9 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     [viewed, f.hideMuted, muted.isMuted],
   );
 
+  // Only ticked rows that are still in view count (a filter or the search may hide some).
+  const selected = useMemo(() => selectedOf(shown, sel), [shown, sel]);
+
   if (deals && deals.length === 0 && hasLists) {
     return <section><p>{t("deals.noneOnSale")}</p><PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}</section>;
   }
@@ -187,11 +194,20 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
             {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} /></>}
           </p>
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={deals.map((d) => d.appid)} />}
+          {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} />}
+          {shown.length > 0 && (
+            <p className="help">
+              <button className="link" onClick={() => setSel((s) => addAll(s, shown.map((d) => d.appid)))}>{t("select.all")}</button>
+              {sel.size > 0 && <>{" · "}<button className="link" onClick={() => setSel(new Set())}>{t("select.clear")}</button></>}
+              {" · "}<span role="status" aria-live="polite">{plural(t, selected.length, "select.countOne", "select.count")}</span>
+            </p>
+          )}
+          {selected.length > 0 && <CompleteCostLine scope="selection" items={selected} results={cmp.results} compared={compared} />}
           {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
           {shown.length > 0 && (
             <table>
               <thead><tr>
-                <th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
+                <th><span className="sr-only">{t("select.col")}</span></th><th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
                 {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
                 <th />
               </tr></thead>
@@ -202,6 +218,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                   return (
                   <Fragment key={d.appid}>
                     <tr>
+                      <td><input type="checkbox" checked={sel.has(d.appid)} onChange={() => setSel((s) => toggleId(s, d.appid))} aria-label={`${t("select.row")}: ${d.name}`} /></td>
                       <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent ?? d.gameAppid) === "onlyLow"} /></span></div></td>
                       <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
                       <PriceCells d={d} />
@@ -213,7 +230,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                       </td>
                     </tr>
                     {cmp.isOpen(d.appid) && (
-                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} onRefresh={() => cmp.refresh(d.appid)} />
+                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 9 : 6} onRefresh={() => cmp.refresh(d.appid)} />
                     )}
                   </Fragment>
                   );
