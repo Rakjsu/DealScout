@@ -10,14 +10,13 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
 | 2º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
 | 3º | **77 + 78** | Ver no app: aviso de menor preço de jogo recém-adicionado e a linha "N promoções sem checar o menor preço" | Já está pronto; aparece sozinho com o uso (melhor numa promoção grande). |
-| 4º | **79 + 80** | Ver no app: custo extra fora da Steam em Configurações e o aviso de promoção sazonal | Já está pronto; o 79 vale quando você ligar o percentual, o 80 aparece na próxima promoção sazonal (ou já, se uma estiver em andamento). |
-| 5º | **81** | Piso de desconto para avisar | Mantém a confiança nos avisos com 689 desejos e 2.400 DLCs. |
-| 6º | **82** | Prioridade e data de adição da lista de desejos | Aproveita o que a Steam já devolve; melhor depois do piso (81). |
-| 7º | **83** | Bandeja com contagem viva e "Ver ofertas" | Muito barato; confirma que a checagem está rodando. |
-| 8º | **84** | Idade dos preços e botão "Atualizar" em Melhores ofertas | Pequeno; evita decidir compra com dado velho. |
-| 9º | **85** | Respeitar 429/Retry-After da Steam | Robustez; só rende quando o limite acontece. |
-| 10º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 11º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 4º | **81** | Piso de desconto para avisar | Mantém a confiança nos avisos com 689 desejos e 2.400 DLCs. |
+| 5º | **82** | Prioridade e data de adição da lista de desejos | Aproveita o que a Steam já devolve; melhor depois do piso (81). |
+| 6º | **83** | Bandeja com contagem viva e "Ver ofertas" | Muito barato; confirma que a checagem está rodando. |
+| 7º | **84** | Idade dos preços e botão "Atualizar" em Melhores ofertas | Pequeno; evita decidir compra com dado velho. |
+| 8º | **85** | Respeitar 429/Retry-After da Steam | Robustez; só rende quando o limite acontece. |
+| 9º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 10º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -34,8 +33,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 75 | 🟡 | Uma vez por dia apaga do cache entradas com mais de 120 dias (acima do maior prazo de validade, 90 dias), sem tocar no que o app usa sem internet, e libera o espaço. Card "Cache" em Configurações com o tamanho do banco, a última limpeza e "Limpar cache antigo agora". Falta conferir no app. | O banco não cresce sem fim. |
 | 77 | 🟡 | Depois da primeira checagem, jogo ou DLC que aparece pela primeira vez já em promoção e no menor preço da história gera o aviso (ou "Grátis agora"), no máximo 10 por checagem, os melhores primeiro. A primeira checagem e a troca de moeda continuam sem aviso. Falta um caso real. | O aviso mais valioso deixa de ser engolido quando você acabou de adicionar o jogo. |
 | 78 | 🟡 | Com mais de 500 itens em promoção, metade das consultas de menor preço vai para os maiores descontos e a outra metade roda entre os que estão há mais tempo sem consulta, até cobrir todos. Configurações mostra "N promoções sem checar o menor preço" quando sobra algum. Falta ver numa promoção grande. | Nas liquidações grandes nenhuma promoção fica sem checar o menor preço. |
-| 79 | 🟡 | Configurações ganhou "Custo extra ao pagar fora da Steam" (0 a 20%, padrão 0 = desligado; ~4% para cartão brasileiro). Ligado, o preço das outras lojas sobe por esse percentual em tudo que compara com a Steam: aviso "mais barato fora", economia, filtro e ordenação, "Comparar todos" (mostra "≈ preço com custo extra") e custo de completar as DLCs. A Steam nunca recebe o acréscimo. | O "mais barato fora da Steam" passa a considerar o IOF/câmbio que você realmente paga. |
-| 80 | 🟡 | Aviso do Windows quando uma promoção sazonal da Steam começa (e na véspera), mesmo com o app na bandeja. Se o PC estava desligado no início, avisa uma vez "em andamento até {data}". Nunca repete; clique abre Melhores ofertas. Interruptor "Avisar promoções sazonais da Steam" (ligado) em Configurações. | Você não perde o começo de uma promoção grande. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -83,7 +80,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 - **O que falta:** hoje nenhum item seu está "em breve" (0 de 4.392), então o selo e o aviso ainda não foram vistos num caso real.
 
 ## Já feito
-Itens 1 a 28, 32, 37, 38, 41, 44 a 72 e 74 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). O 74 (atualização automática) entrou na v0.2.0 e foi confirmado de ponta a ponta em 20/12/2026: o app 0.2.0 achou a v0.2.1, baixou, instalou e reabriu sozinho (como lançar: `docs/release.md`). Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
+Itens 1 a 28, 32, 37, 38, 41, 44 a 72, 74, 79 e 80 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). O 74 (atualização automática) entrou na v0.2.0 e foi confirmado de ponta a ponta em 20/12/2026: o app 0.2.0 achou a v0.2.1, baixou, instalou e reabriu sozinho (como lançar: `docs/release.md`). O 79 (custo extra fora da Steam) e o 80 (aviso de promoção sazonal) vieram na v0.2.2, conferidos no app em 20/12/2026. Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
 
 ## Números de referência (sua conta, 19/12/2026)
 611 jogos · 363 com DLC · 4.462 DLCs · 2.021 possuídas · 2.443 faltando · lista de desejos com 689 itens · primeiro scan de uns 76 min.
