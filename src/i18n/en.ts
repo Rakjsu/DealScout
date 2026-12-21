@@ -99,6 +99,7 @@ export const en = {
   "error.badResponse": "{source} answered in an unexpected format.",
   "error.refused": "{source} refused the request. Check the region and key in Settings.",
   "error.steamBlocked": "Steam did not return the full list (it may be limiting requests). Try again later.",
+  "error.steamRateLimited": "Steam limited the requests; resuming at {time}.",
   "error.ownershipTimeout": "Checking which DLCs you own took too long. Make sure Steam is open and try again.",
   "error.ownershipFailed": "Could not check which DLCs you own. Make sure Steam is open and try again.",
   "error.keychain": "Could not use the system keychain to read or save the key.",

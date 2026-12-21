@@ -27,6 +27,11 @@ describe("trayTooltip", () => {
     expect(trayTooltip(sum({ checked: 0, error: err }), pt, "pt-BR", NOW)).toBe("DealScout — a última checagem falhou (14:30)");
     expect(trayTooltip(sum({ error: err }), pt, "pt-BR", NOW)).toMatch(/· com falhas$/);
   });
+  it("copes with a summary whose error is a Steam pause", () => {
+    const err = { code: "steamRateLimited", params: { source: "steam", until: at + 600 } };
+    expect(trayTooltip(sum({ checked: 0, failed: 9, error: err }), pt, "pt-BR", NOW)).toBe("DealScout — a última checagem falhou (14:30)");
+    expect(trayTooltip(sum({ error: err }), pt, "pt-BR", NOW)).toMatch(/· com falhas$/);
+  });
   it("leaves the counts out for a summary saved without them", () => {
     expect(trayTooltip(sum({ onSale: undefined, atLow: undefined }), pt, "pt-BR", NOW)).toBe("DealScout — checagem: 14:30");
     expect(trayTooltip(sum({ onSale: 0, atLow: 0 }), pt, "pt-BR", NOW)).toContain("0 em promoção · 0 no menor preço");

@@ -1,7 +1,8 @@
 use crate::{
     db::Db,
-    error::{AppError, AppResult, Code, Source, http_status_error},
+    error::{AppError, AppResult, Code, Source},
     ratelimit::RateLimiter,
+    sources::pause::{self, SteamPause},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -715,6 +716,8 @@ pub struct Steam {
     store_limit: RateLimiter,
     /// Consecutive failed appdetails calls (see `appdetails_page`).
     fail_streak: AtomicU32,
+    /// "Steam asked us to stop until T" (429): checked before every request (item 85).
+    pause: SteamPause,
 }
 
 impl Steam {
@@ -727,22 +730,55 @@ impl Steam {
                 .expect("http client"),
             store_limit: RateLimiter::new(crate::ratelimit::STEAM_STORE_GAP),
             fail_streak: AtomicU32::new(0),
+            pause: SteamPause::default(),
+        }
+    }
+
+    /// The rate-limit pause (the app wires saving and loading it at startup).
+    pub fn pause(&self) -> &SteamPause {
+        &self.pause
+    }
+
+    /// When Steam calls resume, while a 429 pause is on.
+    pub fn paused_until(&self) -> Option<i64> {
+        self.pause.active(pause::now_secs())
+    }
+
+    /// How many 429s Steam has answered so far (see `SteamPause::hits`).
+    pub fn pause_hits(&self) -> u32 {
+        self.pause.hits()
+    }
+
+    /// Err(`SteamRateLimited`) while the pause is on: callers that loop use it to stop early.
+    pub fn ensure_not_paused(&self) -> AppResult<()> {
+        match self.paused_until() {
+            Some(until) => Err(AppError::SteamRateLimited { until }),
+            None => Ok(()),
+        }
+    }
+
+    /// The store limiter's wait (>= 1.5 s between calls), skipped while paused: the call after it
+    /// fails at once without touching the network, so a paused round does not crawl.
+    async fn store_wait(&self) {
+        if self.paused_until().is_none() {
+            self.store_limit.wait().await;
+        }
+    }
+
+    /// The pause before a retry; no point waiting when Steam asked for a long stop.
+    async fn retry_wait(&self) {
+        if self.paused_until().is_none() {
+            tokio::time::sleep(RETRY_DELAY).await;
         }
     }
 
     /// Checks a Web API key with one uncached call (the owned-games call the scan makes).
     pub async fn test_key(&self, key: &str, steamid: &str) -> AppResult<()> {
-        let r = self
+        let rb = self
             .http
             .get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/")
-            .query(&[("key", key), ("steamid", steamid)])
-            .send()
-            .await
-            .map_err(|e| AppError::from(e).with_source(Source::Steam))?;
-        match r.status().as_u16() {
-            s if !(200..300).contains(&s) => Err(http_status_error(s, Source::Steam)),
-            _ => Ok(()),
-        }
+            .query(&[("key", key), ("steamid", steamid)]);
+        self.send(rb, true).await.map(|_| ())
     }
 
     pub async fn owned_games(
@@ -787,12 +823,23 @@ impl Steam {
         if let Some(c) = cache_get_unless(db, &ck, wishlist_age(fresh))? {
             return parse_wishlist(&c);
         }
-        let body = self
+        let body = match self
             .get_query(
                 "https://api.steampowered.com/IWishlistService/GetWishlist/v1/",
                 &[("steamid", steamid.to_string())],
             )
-            .await?;
+            .await
+        {
+            Ok(b) => b,
+            // Paused by a 429: the last wishlist we saw, however old, beats none at all.
+            Err(e @ AppError::SteamRateLimited { .. }) => {
+                return match db.cache_get_aged(&ck)? {
+                    Some((old, _)) => parse_wishlist(&old),
+                    None => Err(e),
+                };
+            }
+            Err(e) => return Err(e),
+        };
         let entries = parse_wishlist(&body)?;
         if !entries.is_empty() {
             db.cache_put(&ck, &body)?;
@@ -910,11 +957,11 @@ impl Steam {
             ("filters", "basic,price_overview".to_string()),
         ];
         let url = "https://store.steampowered.com/api/appdetails";
-        self.store_limit.wait().await;
+        self.store_wait().await;
         let mut res = self.get_query(url, &query).await;
-        if res.is_err() && self.fail_streak.load(Ordering::Relaxed) < FAIL_STREAK {
-            tokio::time::sleep(RETRY_DELAY).await;
-            self.store_limit.wait().await;
+        if retriable(&res) && self.fail_streak.load(Ordering::Relaxed) < FAIL_STREAK {
+            self.retry_wait().await;
+            self.store_wait().await;
             res = self.get_query(url, &query).await;
         }
         match res {
@@ -922,6 +969,8 @@ impl Steam {
                 self.fail_streak.store(0, Ordering::Relaxed);
                 parse_appdetails(&body, appid)
             }
+            // A 429 has its own path (the pause); it does not count as an outage.
+            Err(e @ AppError::SteamRateLimited { .. }) => Err(e),
             Err(e) => {
                 self.fail_streak.fetch_add(1, Ordering::Relaxed);
                 Err(e)
@@ -947,9 +996,9 @@ impl Steam {
             let mut got = None;
             for attempt in 0..2 {
                 if attempt > 0 {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                 }
-                self.store_limit.wait().await;
+                self.store_wait().await;
                 let r = self
                     .get_query(
                         "https://api.steampowered.com/IStoreBrowseService/GetDLCForAppsSolr/v1/",
@@ -1005,9 +1054,9 @@ impl Steam {
             ));
             for attempt in 0..2 {
                 if attempt > 0 {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                 }
-                self.store_limit.wait().await;
+                self.store_wait().await;
                 res = self
                     .get_en(&url, &query)
                     .await
@@ -1113,7 +1162,7 @@ impl Steam {
             let prices = match self.fetch_prices(&ids, cc).await {
                 Ok(p) => Ok(p),
                 Err(_) => {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                     self.fetch_prices(&ids, cc).await
                 }
             };
@@ -1141,7 +1190,7 @@ impl Steam {
             let fetched = match self.fetch_batch(chunk, cc, lang).await {
                 Ok(list) => Ok(list),
                 Err(_) => {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                     self.fetch_batch(chunk, cc, lang).await
                 }
             };
@@ -1198,7 +1247,7 @@ impl Steam {
             let found = match self.fetch_descriptions(chunk).await {
                 Ok(f) => Ok(f),
                 Err(_) => {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                     self.fetch_descriptions(chunk).await
                 }
             };
@@ -1255,7 +1304,7 @@ impl Steam {
             let found = match self.fetch_app_bundles(chunk, &cc).await {
                 Ok(f) => Ok(f),
                 Err(_) => {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                     self.fetch_app_bundles(chunk, &cc).await
                 }
             };
@@ -1310,7 +1359,7 @@ impl Steam {
             let found = match self.fetch_bundles(chunk, &cc).await {
                 Ok(f) => Ok(f),
                 Err(_) => {
-                    tokio::time::sleep(RETRY_DELAY).await;
+                    self.retry_wait().await;
                     self.fetch_bundles(chunk, &cc).await
                 }
             };
@@ -1340,7 +1389,7 @@ impl Steam {
             "context": { "language": "english", "country_code": cc.to_uppercase() },
             "data_request": { "include_all_purchase_options": true },
         });
-        self.store_limit.wait().await;
+        self.store_wait().await;
         parse_app_bundles(
             &self
                 .get_query(
@@ -1361,7 +1410,7 @@ impl Steam {
                 "include_basic_info": true,
             },
         });
-        self.store_limit.wait().await;
+        self.store_wait().await;
         parse_bundles(
             &self
                 .get_query(
@@ -1378,7 +1427,7 @@ impl Steam {
             "context": { "language": "english", "country_code": "US" },
             "data_request": { "include_full_description": true },
         });
-        self.store_limit.wait().await;
+        self.store_wait().await;
         parse_descriptions(
             &self
                 .get_query(
@@ -1395,7 +1444,7 @@ impl Steam {
             "context": { "language": lang, "country_code": cc.to_uppercase() },
             "data_request": { "include_basic_info": true, "include_release": true },
         });
-        self.store_limit.wait().await;
+        self.store_wait().await;
         let items = parse_store_items(
             &self
                 .get_query(
@@ -1410,7 +1459,7 @@ impl Steam {
 
     async fn fetch_prices(&self, ids: &[u32], cc: &str) -> AppResult<HashMap<u32, Price>> {
         let appids = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        self.store_limit.wait().await;
+        self.store_wait().await;
         parse_prices(
             &self
                 .get_query(
@@ -1427,35 +1476,55 @@ impl Steam {
 
     /// Like `get_query`, asking for English (the DLC page ignores `l`).
     async fn get_en(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
-        let r = self
+        let rb = self
             .http
             .get(url)
             .header("Accept-Language", "en")
-            .query(query)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| AppError::from_reqwest(e, false).with_source(Source::Steam))?;
-        r.text()
-            .await
-            .map_err(|e| AppError::from_reqwest(e, false).with_source(Source::Steam))
+            .query(query);
+        self.send(rb, false).await
     }
 
     async fn get_query(&self, url: &str, query: &[(&str, String)]) -> AppResult<String> {
         // Only the Web API calls carry a key; on the store pages a 403 is not a bad key.
         let keyed = query.iter().any(|(k, _)| *k == "key");
-        let r = self
-            .http
-            .get(url)
-            .query(query)
+        self.send(self.http.get(url).query(query), keyed).await
+    }
+
+    /// The one place every Steam request goes through. While a 429 pause is on it fails without
+    /// touching the network. A 429 starts the pause from `Retry-After` (see `pause`); so does a 403
+    /// that carries `Retry-After` on a keyless call (Steam throttles like that, and a keyless 403
+    /// is never a bad key; a plain 403 is not treated as a limit).
+    async fn send(&self, rb: reqwest::RequestBuilder, keyed: bool) -> AppResult<String> {
+        self.ensure_not_paused()?;
+        let r = rb
             .send()
             .await
-            .and_then(|r| r.error_for_status())
+            .map_err(|e| AppError::from_reqwest(e, keyed).with_source(Source::Steam))?;
+        let status = r.status();
+        let retry_after = r
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|h| h.to_str().ok());
+        if status.as_u16() == 429 || (status.as_u16() == 403 && !keyed && retry_after.is_some()) {
+            let until = self.pause.start(retry_after, pause::now_secs());
+            log::warn!(
+                "Steam asked to slow down (HTTP {}): calls paused until {until} (unix)",
+                status.as_u16()
+            );
+            return Err(AppError::SteamRateLimited { until });
+        }
+        let r = r
+            .error_for_status()
             .map_err(|e| AppError::from_reqwest(e, keyed).with_source(Source::Steam))?;
         r.text()
             .await
             .map_err(|e| AppError::from_reqwest(e, keyed).with_source(Source::Steam))
     }
+}
+
+/// A failure worth a second try: not a success, and not a 429 pause (retrying would only fail).
+fn retriable<T>(res: &AppResult<T>) -> bool {
+    matches!(res, Err(e) if !matches!(e, AppError::SteamRateLimited { .. }))
 }
 
 #[cfg(test)]
@@ -2163,6 +2232,221 @@ mod tests {
             .unwrap();
         assert_eq!(d.len(), 1);
         assert_eq!(d[&22085], b);
+    }
+
+    // ---- item 85: 429 / Retry-After pause ----
+
+    /// A local server answering every request with `reply`; also counts the requests it got.
+    async fn mock(reply: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let hits = std::sync::Arc::new(AtomicU32::new(0));
+        let h = hits.clone();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                h.fetch_add(1, Ordering::Relaxed);
+                let mut buf = vec![0u8; 8192];
+                let _ = c.read(&mut buf).await;
+                let _ = c.write_all(reply.as_bytes()).await;
+                let _ = c.shutdown().await;
+            }
+        });
+        (url, hits)
+    }
+
+    async fn limited_until(reply: &'static str) -> (i64, i64) {
+        let (url, _) = mock(reply).await;
+        let s = Steam::new();
+        let before = pause::now_secs();
+        match s.get_query(&url, &[]).await {
+            Err(AppError::SteamRateLimited { until }) => {
+                (until - before, s.paused_until().unwrap() - before)
+            }
+            other => panic!("expected a rate limit, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_429_with_seconds_pauses_for_that_long() {
+        let (d, active) = limited_until(
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        assert!((120..=121).contains(&d) && (120..=121).contains(&active));
+    }
+
+    #[tokio::test]
+    async fn a_429_with_an_http_date_pauses_until_that_time() {
+        // A date 300 s ahead, built from the clock.
+        let t = pause::now_secs() + 300;
+        let (days, rem) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+        // Civil date from days (inverse of days_from_civil).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        let mon = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ][(m - 1) as usize];
+        let reply: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: Mon, {d:02} {mon} {y} {:02}:{:02}:{:02} GMT\r\nContent-Length: 0\r\n\r\n",
+                rem / 3600, rem % 3600 / 60, rem % 60
+            )
+            .into_boxed_str(),
+        );
+        let (secs, _) = limited_until(reply).await;
+        assert!((298..=301).contains(&secs), "{secs}");
+    }
+
+    #[tokio::test]
+    async fn a_429_without_retry_after_pauses_a_minute_and_a_huge_one_is_capped() {
+        let (d, _) =
+            limited_until("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n").await;
+        assert!((60..=61).contains(&d));
+        let (d, _) = limited_until(
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 86400\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        assert!((900..=901).contains(&d));
+    }
+
+    #[tokio::test]
+    async fn the_pause_blocks_the_next_call_without_touching_the_network() {
+        let (url, hits) =
+            mock("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        let s = Steam::new();
+        assert!(s.get_query(&url, &[]).await.is_err());
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        for _ in 0..3 {
+            assert!(matches!(
+                s.get_query(&url, &[]).await,
+                Err(AppError::SteamRateLimited { .. })
+            ));
+            assert!(matches!(
+                s.get_en(&url, &[]).await,
+                Err(AppError::SteamRateLimited { .. })
+            ));
+        }
+        assert!(s.test_key("k", "1").await.is_err());
+        assert_eq!(hits.load(Ordering::Relaxed), 1, "no request while paused");
+        // The high-level calls stop too (uncached) and answer with the typed error.
+        let db = Db::open_in_memory().unwrap();
+        let e = s.wishlist_entries(&db, "7", true).await.unwrap_err();
+        assert!(matches!(e, AppError::SteamRateLimited { .. }));
+        assert!(s.ensure_not_paused().is_err());
+    }
+
+    #[tokio::test]
+    async fn an_expired_pause_lets_calls_through_again() {
+        let (url, hits) = mock("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+        let s = Steam::new();
+        s.pause().start(Some("60"), pause::now_secs() - 3600);
+        assert_eq!(s.paused_until(), None);
+        assert_eq!(s.get_query(&url, &[]).await.unwrap(), "ok");
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_plain_403_is_not_a_rate_limit_but_one_with_retry_after_is() {
+        let (url, _) = mock("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await;
+        let s = Steam::new();
+        assert!(matches!(
+            s.get_query(&url, &[]).await,
+            Err(AppError::Coded { .. })
+        ));
+        assert_eq!(s.paused_until(), None);
+        let (url, _) =
+            mock("HTTP/1.1 403 Forbidden\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n").await;
+        assert!(matches!(
+            s.get_query(&url, &[]).await,
+            Err(AppError::SteamRateLimited { .. })
+        ));
+        // A keyed 403 is a refused key, whatever the headers say.
+        let s = Steam::new();
+        assert!(matches!(
+            s.get_query(&url, &[("key", "x".into())]).await,
+            Err(AppError::Coded { .. })
+        ));
+        assert_eq!(s.paused_until(), None);
+    }
+
+    #[tokio::test]
+    async fn a_paused_batch_fails_at_once_and_keeps_cached_prices() {
+        let db = Db::open_in_memory().unwrap();
+        let s = Steam::new();
+        s.pause().start(Some("300"), pause::now_secs());
+        let t = std::time::Instant::now();
+        let out = s
+            .items_details(&db, &[10, 11, 12], "br", "english", 0, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.failed.len(), 3);
+        assert!(
+            t.elapsed() < Duration::from_secs(3),
+            "no 5 s retry wait while paused"
+        );
+    }
+
+    #[test]
+    fn the_typed_error_carries_the_resume_time_to_the_ui() {
+        let i = AppError::SteamRateLimited { until: 1234 }.info();
+        assert_eq!(i.code, "steamRateLimited");
+        assert_eq!(i.params.until, Some(1234));
+        assert_eq!(i.params.source.as_deref(), Some("steam"));
+        let json = serde_json::to_value(AppError::SteamRateLimited { until: 1234 }).unwrap();
+        assert_eq!(json["params"]["until"], 1234);
+    }
+
+    #[tokio::test]
+    async fn store_wait_keeps_the_gap_after_a_pause_ends_and_skips_it_during_one() {
+        let s = Steam::new();
+        // A 1 s pause that has run out: calls are spaced again.
+        s.pause().start(Some("1"), pause::now_secs() - 3600);
+        assert_eq!(s.paused_until(), None);
+        s.store_wait().await;
+        let t = std::time::Instant::now();
+        s.store_wait().await;
+        assert!(
+            t.elapsed() >= Duration::from_millis(1450),
+            "gap between store calls: {:?}",
+            t.elapsed()
+        );
+        // During a pause the wait is skipped (the call fails at once without the network).
+        s.pause().start(Some("300"), pause::now_secs());
+        let t = std::time::Instant::now();
+        s.store_wait().await;
+        s.store_wait().await;
+        assert!(t.elapsed() < Duration::from_millis(500));
+    }
+
+    #[tokio::test]
+    async fn a_stale_wishlist_is_used_while_paused() {
+        let db = Db::open_in_memory().unwrap();
+        let s = Steam::new();
+        let body = r#"{"response":{"items":[{"appid":10,"priority":1,"date_added":5}]}}"#;
+        db.cache_put("wishlist:7", body).unwrap();
+        db.lock_conn()
+            .execute("UPDATE cache SET stored_at = stored_at - 10000000", [])
+            .unwrap();
+        s.pause().start(Some("300"), pause::now_secs());
+        let w = s.wishlist_entries(&db, "7", false).await.unwrap();
+        assert_eq!(w.len(), 1);
+        // No cache at all: the typed error.
+        let e = s.wishlist_entries(&db, "8", false).await.unwrap_err();
+        assert!(matches!(e, AppError::SteamRateLimited { .. }));
+    }
+
+    #[test]
+    fn store_gap_floor_is_kept() {
+        assert!(crate::ratelimit::STEAM_STORE_GAP >= Duration::from_millis(1500));
     }
 
     #[test]

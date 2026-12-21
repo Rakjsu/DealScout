@@ -52,6 +52,10 @@ fn price_age(fresh: bool) -> i64 {
 const MAX_LOW_LOOKUPS: usize = 500;
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
 const RETRY_AFTER_FAILURE: i64 = 30 * 60;
+/// `ErrorInfo.code` of a Steam rate-limit pause (see `AppError::SteamRateLimited`).
+const RATE_LIMITED: &str = "steamRateLimited";
+/// Seconds after the end of a Steam pause when the rescheduled check runs.
+const RESUME_MARGIN: i64 = 5;
 const BUSY_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The loop wakes at least this often, so a changed interval takes effect.
 const MAX_SLEEP: i64 = 15 * 60;
@@ -139,6 +143,9 @@ pub struct CheckSummary {
     /// priced something.
     #[serde(default)]
     pub price_at: Option<i64>,
+    /// Consecutive checks that ended on a Steam pause (429); drives the back-off in `next_due`.
+    #[serde(default)]
+    pub throttled_in_a_row: u32,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -1335,6 +1342,19 @@ pub fn next_due(last: Option<&CheckSummary>, hours: u32) -> i64 {
     match last {
         None => 0,
         // Anything failed: retry soon (prices fetched in the last hour are reused, so it's cheap).
+        // Steam asked to stop: calling before it ends would only use the cache, so wait for it.
+        Some(s) if s.error.as_ref().is_some_and(|e| e.code == RATE_LIMITED) => {
+            let resume = s.error.as_ref().and_then(|e| e.params.until).unwrap_or(0);
+            let cap = s.at + i64::from(hours) * 3600;
+            // From the second pause in a row, do not probe Steam again before the usual retry
+            // delay: a block with no `Retry-After` would otherwise be tried every minute.
+            let floor = if s.throttled_in_a_row >= 2 {
+                s.at + RETRY_AFTER_FAILURE.min(i64::from(hours) * 3600)
+            } else {
+                s.at + 1
+            };
+            (resume + RESUME_MARGIN).max(floor).clamp(s.at + 1, cap)
+        }
         Some(s) if s.error.is_some() => s.at + RETRY_AFTER_FAILURE.min(i64::from(hours) * 3600),
         Some(s) => s.at + i64::from(hours) * 3600,
     }
@@ -1441,6 +1461,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         .items_details(db, &ids, &cc, &lang, price_age(fresh), |_, _| {})
         .await?;
     s.failed = found.failed.len() as u32;
+    // Steam said to stop (429): the batches it cost are in `failed` (they keep their last price,
+    // item 68). One clear error says why and when it resumes, instead of "N items not checked".
+    errors.extend(throttle_error(s.failed, steam.paused_until()));
     // A failed batch keeps its last known price: never judge an item on it.
     let failed: HashSet<u32> = found.failed.iter().copied().collect();
     let fresh: Vec<&AppDetails> = found
@@ -1597,16 +1620,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         Ok(a) => s.alerts.extend(a),
         Err(e) => note_error(&mut errors, e, Source::Steam),
     }
-    if s.failed > 0 {
-        errors.push(
-            AppError::coded(
-                Code::Network,
-                Some(Source::Steam),
-                format!("{} items not checked", s.failed),
-            )
-            .info(),
-        );
-    }
+    finish_errors(&mut errors, s.failed);
     // Free now first, then lowest-ever, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
     let rank = |k: AlertKind| match k {
@@ -1632,6 +1646,31 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     }
     set_errors(s, errors);
     Ok(())
+}
+
+/// The error for batches lost to a Steam pause: only when something failed and the pause is on.
+fn throttle_error(failed: u32, paused_until: Option<i64>) -> Option<ErrorInfo> {
+    match paused_until {
+        Some(until) if failed > 0 => Some(AppError::SteamRateLimited { until }.info()),
+        _ => None,
+    }
+}
+
+/// The pause error may come from several steps: keep one, first (it is the one that explains).
+/// Without it, failed items get the generic "N items not checked".
+fn finish_errors(errors: &mut Vec<ErrorInfo>, failed: u32) {
+    errors.sort_by_key(|e| e.code != RATE_LIMITED);
+    errors.dedup_by(|a, b| a.code == RATE_LIMITED && b.code == RATE_LIMITED);
+    if failed > 0 && !errors.iter().any(|e| e.code == RATE_LIMITED) {
+        errors.push(
+            AppError::coded(
+                Code::Network,
+                Some(Source::Steam),
+                format!("{failed} items not checked"),
+            )
+            .info(),
+        );
+    }
 }
 
 /// Keeps the first failure as `error` and counts the others, so a second failing source is not hidden.
@@ -1666,7 +1705,17 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     };
     log_summary(&summary);
     let db = app.state::<Db>();
-    carry_price_at(last_summary(&db).ok().flatten().as_ref(), &mut summary);
+    let prev_summary = last_summary(&db).ok().flatten();
+    carry_price_at(prev_summary.as_ref(), &mut summary);
+    summary.throttled_in_a_row = if summary
+        .error
+        .as_ref()
+        .is_some_and(|e| e.code == RATE_LIMITED)
+    {
+        prev_summary.map_or(0, |p| p.throttled_in_a_row) + 1
+    } else {
+        0
+    };
     db.set_setting(LAST_SETTING, &serde_json::to_string(&summary)?)?;
     // The history is a convenience: failing to write it must not lose the summary or the alert.
     if let Err(e) = log_alerts(&db, summary.at, &summary.alerts) {
@@ -3011,6 +3060,95 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_due(Some(&partial), 6), 1000 + RETRY_AFTER_FAILURE);
+    }
+
+    #[test]
+    fn a_steam_pause_reschedules_the_check_for_when_it_ends() {
+        let paused = CheckSummary {
+            at: 1000,
+            error: Some(AppError::SteamRateLimited { until: 1600 }.info()),
+            ..Default::default()
+        };
+        assert_eq!(next_due(Some(&paused), 6), 1600 + RESUME_MARGIN);
+        // Never later than the normal interval, never before the check itself.
+        let far = CheckSummary {
+            at: 1000,
+            error: Some(AppError::SteamRateLimited { until: 10_000_000 }.info()),
+            ..Default::default()
+        };
+        assert_eq!(next_due(Some(&far), 6), 1000 + 6 * 3600);
+        let past = CheckSummary {
+            at: 1000,
+            error: Some(AppError::SteamRateLimited { until: 5 }.info()),
+            ..Default::default()
+        };
+        assert_eq!(next_due(Some(&past), 6), 1001);
+    }
+
+    #[test]
+    fn repeated_pauses_back_off_to_the_retry_delay() {
+        let mk = |n| CheckSummary {
+            at: 1000,
+            throttled_in_a_row: n,
+            error: Some(AppError::SteamRateLimited { until: 1060 }.info()),
+            ..Default::default()
+        };
+        assert_eq!(next_due(Some(&mk(1)), 6), 1060 + RESUME_MARGIN);
+        assert_eq!(next_due(Some(&mk(2)), 6), 1000 + RETRY_AFTER_FAILURE);
+        assert_eq!(next_due(Some(&mk(5)), 6), 1000 + RETRY_AFTER_FAILURE);
+        // A long pause still wins over the floor.
+        let long = CheckSummary {
+            error: Some(AppError::SteamRateLimited { until: 1000 + 3000 }.info()),
+            ..mk(3)
+        };
+        assert_eq!(next_due(Some(&long), 6), 4005);
+    }
+
+    #[test]
+    fn a_pause_labels_the_lost_batches_with_one_typed_error() {
+        // Failed batches while the pause is on: the typed error, not "N items not checked".
+        let mut errors: Vec<ErrorInfo> = throttle_error(4, Some(1600)).into_iter().collect();
+        // Another step hit the same pause, after an unrelated failure.
+        errors.insert(
+            0,
+            AppError::coded(Code::Network, Some(Source::Itad), "x").info(),
+        );
+        errors.push(AppError::SteamRateLimited { until: 1600 }.info());
+        finish_errors(&mut errors, 4);
+        let s = CheckSummary {
+            error: None,
+            ..Default::default()
+        };
+        let mut s = s;
+        set_errors(&mut s, errors);
+        let e = s.error.unwrap();
+        assert_eq!(e.code, RATE_LIMITED);
+        assert_eq!(e.params.until, Some(1600));
+        assert_eq!(s.more_errors, 1, "pause error once + the other source");
+        // No pause when nothing failed, or when the pause began without losing anything.
+        assert!(throttle_error(0, Some(1600)).is_none());
+        assert!(throttle_error(3, None).is_none());
+        // Failures without a pause keep the generic error.
+        let mut plain = Vec::new();
+        finish_errors(&mut plain, 3);
+        assert_eq!(plain.len(), 1);
+        assert_ne!(plain[0].code, RATE_LIMITED);
+        let mut none = Vec::new();
+        finish_errors(&mut none, 0);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_pause_error_survives_the_stored_summary() {
+        let s = CheckSummary {
+            at: 1000,
+            failed: 3,
+            error: Some(AppError::SteamRateLimited { until: 1600 }.info()),
+            ..Default::default()
+        };
+        let back: CheckSummary = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.error.unwrap().params.until, Some(1600));
     }
 
     // ---- item 81/82: discount floor, per-item mode, top of the wishlist ----

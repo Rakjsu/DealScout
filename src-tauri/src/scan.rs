@@ -1,7 +1,7 @@
 use crate::{
     coverage::{self, Sibling},
     db::Db,
-    error::AppResult,
+    error::{AppError, AppResult},
     ownership,
     sources::steam::{
         AppDetails, OwnedGame, Steam, SteamBundle, page_extras, validate_extras, wants_dlc_page,
@@ -472,6 +472,9 @@ pub async fn run(
     // A few calls for the whole library: shows which games got a DLC their cached list lacks.
     let appids: Vec<u32> = games.iter().map(|g| g.appid).collect();
     let index = steam.dlc_index(&appids, cc).await;
+    // Steam asked to stop (429): the scan ends with that error, and what was read is cached, so
+    // the next one resumes from it. A paused Steam still answers from the cache.
+    let hits0 = steam.pause_hits();
     let mut failed_games = 0;
     let mut dlc_by_game = Vec::new();
     for (i, g) in games.into_iter().enumerate() {
@@ -479,6 +482,7 @@ pub async fn run(
         match steam.game_dlcs(db, g.appid, cc, lang, known).await {
             Ok(Some(dlc)) if !dlc.is_empty() => dlc_by_game.push((g, dlc)),
             Ok(_) => {}
+            Err(e @ AppError::SteamRateLimited { .. }) => return Err(e),
             Err(e) => {
                 failed_games += 1;
                 log::warn!("game {} skipped: {e}", g.appid);
@@ -490,7 +494,8 @@ pub async fn run(
             total,
         });
     }
-    add_page_dlcs(steam, db, cc, lang, &mut dlc_by_game, &on_progress).await;
+    add_page_dlcs(steam, db, cc, lang, &mut dlc_by_game, &on_progress).await?;
+    stop_if_throttled(steam, hits0)?;
     let all: Vec<u32> = dlc_by_game
         .iter()
         .flat_map(|(_, ids)| ids.clone())
@@ -514,6 +519,10 @@ pub async fn run(
             },
         )
         .await?;
+    // Batches lost to the pause: stop (the rest is cached) instead of showing a shorter list.
+    if !fetched.failed.is_empty() {
+        steam.ensure_not_paused()?;
+    }
     let mut details = fetched.items;
     let mut failed: HashSet<u32> = fetched.failed.into_iter().collect();
     // Not returned by the regional store and not a failed call: try the US store for its name.
@@ -526,6 +535,9 @@ pub async fn run(
         let us = steam
             .items_details(db, &locked, "us", lang, WEEK, |_, _| {})
             .await?;
+        if !us.failed.is_empty() {
+            steam.ensure_not_paused()?;
+        }
         failed.extend(us.failed);
         details.extend(region_locked(us.items));
     }
@@ -551,6 +563,8 @@ pub async fn run(
         // Safe direction: nothing is hidden. Logged so a missing verdict is diagnosable.
         Err(e) => log::warn!("pass coverage skipped: {e}"),
     }
+    // A 429 in the best-effort phases must not end as a clean scan with silently fewer verdicts.
+    stop_if_throttled(steam, hits0)?;
     // Best effort too: without it the screen just shows no bundles.
     let bundles = match game_bundles(steam, db, cc, &out, &owned, &on_progress).await {
         Ok(b) => b,
@@ -559,6 +573,7 @@ pub async fn run(
             Vec::new()
         }
     };
+    stop_if_throttled(steam, hits0)?;
     Ok(ScanResult {
         items: out,
         failed_games,
@@ -566,6 +581,14 @@ pub async fn run(
         scanned_at: 0,
         bundles,
     })
+}
+
+/// Ends the scan with the typed error when Steam answered a 429 since `hits0` (the scan's start).
+fn stop_if_throttled(steam: &Steam, hits0: u32) -> AppResult<()> {
+    if steam.pause_hits() > hits0 {
+        steam.ensure_not_paused()?;
+    }
+    Ok(())
 }
 
 /// Consecutive DLC page failures after which the phase gives up.
@@ -582,7 +605,7 @@ async fn add_page_dlcs(
     lang: &str,
     dlc_by_game: &mut [(OwnedGame, Vec<u32>)],
     on_progress: &impl Fn(Progress),
-) {
+) -> AppResult<()> {
     let picked: Vec<usize> = (0..dlc_by_game.len())
         .filter(|&i| wants_dlc_page(dlc_by_game[i].1.len()))
         .collect();
@@ -599,6 +622,7 @@ async fn add_page_dlcs(
                     extras.push((i, e));
                 }
             }
+            Err(e @ AppError::SteamRateLimited { .. }) => return Err(e),
             Err(e) => {
                 log::warn!("dlc page of {} skipped: {e}", g.appid);
                 fails += 1;
@@ -617,7 +641,7 @@ async fn add_page_dlcs(
         }
     }
     if extras.is_empty() {
-        return;
+        return Ok(());
     }
     let ids: Vec<u32> = extras.iter().flat_map(|(_, e)| e.clone()).collect();
     let details = match steam
@@ -627,7 +651,7 @@ async fn add_page_dlcs(
         Ok(f) => f.items,
         Err(e) => {
             log::warn!("dlc page validation skipped: {e}");
-            return;
+            return Ok(());
         }
     };
     let mut dropped_total = 0;
@@ -637,6 +661,7 @@ async fn add_page_dlcs(
         dlc_by_game[i].1.extend(kept);
     }
     log::info!("dlc page: {dropped_total} ids dropped (not DLC of that game or not listed)");
+    Ok(())
 }
 
 /// Coverage verdicts and pass contents, both keyed by (game, pass).

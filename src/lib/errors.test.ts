@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { translate } from "../i18n";
 import { errorText } from "./api";
-import { ERROR_CODES, errorInfoText, isRateLimit, sourceErrorText } from "./errors";
+import { ERROR_CODES, clockText, errorInfoText, isRateLimit, sourceErrorText } from "./errors";
 import { checkResultText, summaryErrorText } from "./alerts";
 
 const en = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("en", k, p);
@@ -77,3 +77,23 @@ it("names Augmented Steam as a source", () => {
   expect(sourceErrorText({ code: "rateLimited", params: { source: "augmented" } }, "itad", en)).toContain("Augmented Steam");
 });
 
+
+describe("Steam rate-limit pause (item 85)", () => {
+  const until = Math.floor(new Date(2026, 11, 20, 9, 5).getTime() / 1000);
+  const info = { code: "steamRateLimited", params: { source: "steam", until } };
+  it("formats the local clock with two digits", () => {
+    expect(clockText(until)).toBe("09:05");
+  });
+  it("says when Steam calls resume, in both languages", () => {
+    expect(errorInfoText(info, pt)).toBe("A Steam limitou as consultas; retomo às 09:05.");
+    expect(errorInfoText(info, en)).toBe("Steam limited the requests; resuming at 09:05.");
+  });
+  it("reaches the user from a thrown backend error and from the check summary", () => {
+    expect(errorText({ kind: "steamRateLimited", code: "steamRateLimited", params: info.params }, pt)).toContain("09:05");
+    const s = { at: 1, checked: 0, failed: 5, alerts: [], error: info, moreErrors: 0 };
+    expect(summaryErrorText(s, pt)).toContain("retomo às 09:05");
+  });
+  it("does not break without the time", () => {
+    expect(errorInfoText({ code: "steamRateLimited" }, en)).toContain("--:--");
+  });
+});

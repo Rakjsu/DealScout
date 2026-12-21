@@ -2,4 +2,5 @@
 pub mod augmented;
 pub mod ggdeals;
 pub mod itad;
+pub mod pause;
 pub mod steam;

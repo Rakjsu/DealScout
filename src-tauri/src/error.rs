@@ -149,6 +149,9 @@ pub struct ErrorParams {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
+    /// `steamRateLimited` only: when Steam calls resume (unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 /// Reads the structured form, or a plain string saved by an older version (kept as the message).
@@ -187,7 +190,7 @@ impl From<InfoRepr> for ErrorInfo {
 }
 impl ErrorParams {
     fn is_empty(&self) -> bool {
-        self.source.is_none() && self.status.is_none()
+        self.source.is_none() && self.status.is_none() && self.until.is_none()
     }
 }
 
@@ -211,6 +214,10 @@ pub enum AppError {
     CheckInProgress,
     #[error("scan cancelled")]
     Cancelled,
+    /// Steam answered 429 (or the pause it started is still on): no call to Steam is made until
+    /// `until` (unix seconds). Shown as "Steam limited the requests; resuming at HH:MM".
+    #[error("Steam: rate limited until {until} (unix)")]
+    SteamRateLimited { until: i64 },
     /// A failure with a stable code; `detail` is English, for logs only.
     #[error("{}", coded_text(*service, *code, detail))]
     Coded {
@@ -280,6 +287,7 @@ impl AppError {
             AppError::InvalidInput => "invalidInput",
             AppError::CheckInProgress => "checkInProgress",
             AppError::Cancelled => "cancelled",
+            AppError::SteamRateLimited { .. } => "steamRateLimited",
             AppError::Coded { code, .. } => code.kind(),
         }
     }
@@ -294,6 +302,10 @@ impl AppError {
     /// Structured form for payload fields and for the serialized error.
     pub fn info(&self) -> ErrorInfo {
         let mut params = ErrorParams::default();
+        if let AppError::SteamRateLimited { until } = self {
+            params.source = Some(Source::Steam.id().to_string());
+            params.until = Some(*until);
+        }
         if let AppError::Coded { code, service, .. } = self {
             params.source = service.map(|s| s.id().to_string());
             if let Code::Status(s) = code {

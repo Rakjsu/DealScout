@@ -3,7 +3,7 @@ import type { TranslationKey } from "../i18n/en";
 type T = (k: TranslationKey, p?: Record<string, string | number>) => string;
 
 /** Structured error from the backend (see error.rs): a stable code, optional params, and an English message for logs. */
-export type ErrorInfo = { code: string; params?: { source?: string; status?: number }; message?: string };
+export type ErrorInfo = { code: string; params?: { source?: string; status?: number; until?: number }; message?: string };
 
 /** Code (from the backend `code`) to the i18n key of its sentence. Params: source, status. */
 const CODE_KEYS: Record<string, TranslationKey> = {
@@ -25,6 +25,7 @@ const CODE_KEYS: Record<string, TranslationKey> = {
   badResponse: "error.badResponse",
   refused: "error.refused",
   steamBlocked: "error.steamBlocked",
+  steamRateLimited: "error.steamRateLimited",
   ownershipTimeout: "error.ownershipTimeout",
   ownershipFailed: "error.ownershipFailed",
   keychain: "error.keychain",
@@ -42,6 +43,12 @@ const SOURCE_KEYS: Record<string, TranslationKey> = {
 /** Every code the backend can send (the tests check each has a sentence in both languages). */
 export const ERROR_CODES = Object.keys(CODE_KEYS);
 
+/** Local "HH:MM" of a unix time in seconds (24 h, so it reads the same in both languages). */
+export function clockText(unix: number): string {
+  const d = new Date(unix * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 /** Translated sentence for a backend error. Unknown codes get the generic sentence with the technical detail as a short suffix. */
 export function errorInfoText(info: ErrorInfo, t: T): string {
   const key = CODE_KEYS[info.code];
@@ -50,6 +57,7 @@ export function errorInfoText(info: ErrorInfo, t: T): string {
   return t(key, {
     source: t(src && SOURCE_KEYS[src] ? SOURCE_KEYS[src] : "source.generic"),
     status: info.params?.status ?? 0,
+    time: info.params?.until ? clockText(info.params.until) : "--:--",
   });
 }
 

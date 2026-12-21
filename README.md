@@ -60,6 +60,7 @@ Pushing a tag such as `v0.2.0` makes GitHub Actions build the installer and atta
 ## Data sources and limits
 
 - Steam Store and Web APIs: wishlist, library, prices (at most one store call every 1.5 s, to respect Steam's rate limit).
+- **Steam's limit is respected:** if Steam answers "too many requests" (HTTP 429), DealScout reads the wait it asks for (`Retry-After`, at most 15 minutes, one minute when none is given) and makes no Steam call until then, even after a restart. The price check keeps what it already got and says "Steam limited the requests; resuming at 14:30"; the automatic check is rescheduled for just after that time, and a DLC scan stops at that point (what it read is kept, so the next scan continues from it). Nothing to do: it resumes by itself.
 - Prices outside Steam: data provided by [GG.deals](https://gg.deals/); optional [IsThereAnyDeal](https://isthereanydeal.com/).
 - Augmented Steam (temporary, off by default, unofficial): an opt-in setting that, while you have no IsThereAnyDeal key, asks `api.augmentedsteam.com` for per-store prices and the all-time low. The data is IsThereAnyDeal's, served by the Augmented Steam extension's server; it may stop working at any time and will be removed once an IsThereAnyDeal key is in use. Never used when you have an IsThereAnyDeal key.
 

@@ -214,7 +214,21 @@ pub fn run() {
             // The daily backup runs in the background, so the window is not delayed.
             let for_backup = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || backup::auto_blocking(&for_backup));
-            app.manage(sources::steam::Steam::new());
+            let steam = sources::steam::Steam::new();
+            // A Steam rate-limit pause outlives a restart (item 85): read it now, save each new one.
+            steam
+                .pause()
+                .load(&app.state::<db::Db>(), sources::pause::now_secs());
+            let for_pause = app.handle().clone();
+            steam.pause().set_persist(move |until| {
+                if let Err(e) = for_pause
+                    .state::<db::Db>()
+                    .set_setting(sources::pause::SETTING, &until.to_string())
+                {
+                    log::warn!("could not save the Steam pause: {e}");
+                }
+            });
+            app.manage(steam);
             app.manage(sources::ggdeals::GgDeals::new());
             app.manage(sources::itad::Itad::new());
             // Augmented Steam (temporary, remove when the ITAD key exists — item 66)

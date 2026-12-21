@@ -10,10 +10,9 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
 | 2º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
 | 3º | **77 + 78** | Ver no app: aviso de menor preço de jogo recém-adicionado e a linha "N promoções sem checar o menor preço" | Já está pronto; aparece sozinho com o uso (melhor numa promoção grande). |
-| 4º | **83 + 84** | Ver no app: dica e "Ver ofertas" na bandeja, idade dos preços e "Atualizar preços" em Melhores ofertas | Já está pronto; aparece logo depois de atualizar. |
-| 5º | **85** | Respeitar 429/Retry-After da Steam | Robustez; só rende quando o limite acontece. |
-| 6º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 7º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 4º | **83 + 84 + 85** | Ver no app: dica e "Ver ofertas" na bandeja, idade dos preços e "Atualizar preços" em Melhores ofertas; o 85 só aparece se a Steam limitar | Já está pronto; 83 e 84 aparecem logo depois de atualizar. |
+| 5º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 6º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -32,6 +31,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 78 | 🟡 | Com mais de 500 itens em promoção, metade das consultas de menor preço vai para os maiores descontos e a outra metade roda entre os que estão há mais tempo sem consulta, até cobrir todos. Configurações mostra "N promoções sem checar o menor preço" quando sobra algum. Falta ver numa promoção grande. | Nas liquidações grandes nenhuma promoção fica sem checar o menor preço. |
 | 83 | 🟡 | A dica do ícone da bandeja mostra "DealScout — N em promoção · M no menor preço · checagem: HH:MM" (ou "ainda não checou" / "a última checagem falhou"), no idioma do app, atualizada a cada checagem. O menu da bandeja ganhou "Ver ofertas", que abre Melhores ofertas. | Passar o mouse já responde "tem algo bom hoje?" e confirma que a checagem está rodando. |
 | 84 | 🟡 | Melhores ofertas mostra "Preços de HH:MM (há N h)" e o selo "desatualizado" quando passa do dobro do intervalo de checagem; uma checagem que falhou por completo não conta como preço novo. Botão "Atualizar preços" ao lado (desabilitado enquanto qualquer checagem roda) e "N itens não atualizados na última checagem" quando houver. | Você decide a compra sabendo de quando são os preços. |
+| 85 | 🟡 | Quando a Steam responde "muitas consultas" (429), o app lê o tempo pedido (Retry-After; 60 s se não vier, no máximo 15 min), pausa todas as chamadas à Steam e guarda essa pausa (vale mesmo reiniciando). A checagem e o scan param na hora, guardam o que já conseguiram e mostram "A Steam limitou as consultas; retomo às HH:MM"; a checagem automática volta logo depois da pausa (e espaça se o limite se repetir). Durante a pausa usa o cache, inclusive a lista de desejos antiga. O intervalo de 1,5 s entre chamadas continua. Só aparece se a Steam limitar. | Um limite da Steam no meio da checagem não vira uma enxurrada de falhas nem trava o app. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -47,7 +47,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 85 | ⬜ | Ao receber 429 (ou 403 de limite) ler `Retry-After`, pausar todas as chamadas à Steam por esse tempo (teto ~15 min) guardando no banco; checagem e scan terminam com "Steam limitou; retomo às HH:MM" e retomam do cache. Hoje `get_query` usa `error_for_status` e perde o `Retry-After` (`src-tauri/src/sources/steam.rs` ~1410-1424), com `RETRY_DELAY` fixo e `FAIL_STREAK` só em memória (~187 e 863-891); só `augmented.rs` trata `Retry-After`. Nunca menos de 1,5 s entre chamadas; teto para não travar a checagem; teste com mock de 429 como o de `augmented.rs`. | Um 429 no meio não deixa uma oferta boa sem checar naquela rodada (IP compartilhado/VPN limita mais cedo). | M |
 
 ## D. Lista de desejos e telas
 

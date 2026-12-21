@@ -100,6 +100,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "error.badResponse": "{source} respondeu em um formato inesperado.",
   "error.refused": "{source} recusou o pedido. Confira a região e a chave em Configurações.",
   "error.steamBlocked": "A Steam não devolveu a lista completa (pode estar limitando as requisições). Tente mais tarde.",
+  "error.steamRateLimited": "A Steam limitou as consultas; retomo às {time}.",
   "error.ownershipTimeout": "A conferência dos DLCs que você possui demorou demais. Deixe a Steam aberta e tente de novo.",
   "error.ownershipFailed": "Não foi possível conferir quais DLCs você possui. Deixe a Steam aberta e tente de novo.",
   "error.keychain": "Não foi possível usar o chaveiro do sistema para ler ou salvar a chave.",
