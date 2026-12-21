@@ -14,7 +14,7 @@ describe("sanitizeOpenTarget", () => {
     expect(sanitizeOpenTarget({ tab: "offers", appid: 4294967295 })).toEqual({ tab: "offers", appid: 4294967295 });
   });
   it.each([
-    ["settings"], ["Offers"], [""], [3], [null], [undefined], [["offers"]],
+    ["Settings"], ["Offers"], [""], [3], [null], [undefined], [["offers"]],
   ])("rejects the tab %j", (tab) => {
     expect(sanitizeOpenTarget({ tab, appid: 220 })).toEqual(none);
   });

@@ -1,6 +1,15 @@
 # Builds the Windows installer when a version tag (v0.1.0, v0.2.0, ...) is pushed and attaches it
 # to a draft GitHub release, to be reviewed and published by hand. Windows only: the Steam
 # library the app ships (steam_api64.dll) is the Windows one.
+#
+# Self-update (item 74): the build is signed with the updater key (secrets TAURI_SIGNING_PRIVATE_KEY
+# and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, see docs/release.md) and latest.json is uploaded next to
+# the installer. The app reads releases/latest/download/latest.json, and GitHub's "latest" ignores
+# drafts: installed apps only see the new version AFTER you publish the draft.
+# Notes: releaseBody is built from the commit subjects since the previous tag and ends up in
+# latest.json ("What's new" in the app); editing the draft afterwards does NOT change them.
+# createUpdaterArtifacts lives in tauri.conf.release.json (used only here via --config), so a local
+# `npx tauri build` keeps working without the private key.
 name: release
 on:
   push:
@@ -12,17 +21,56 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Tag must match the app version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          tauri=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pkg=$(node -p "require('./package.json').version")
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+          echo "tag=$tag tauri.conf=$tauri package.json=$pkg Cargo.toml=$cargo"
+          if [ "$tag" != "$tauri" ] || [ "$tag" != "$pkg" ] || [ "$tag" != "$cargo" ]; then
+            echo "::error::Version mismatch: bump tauri.conf.json, package.json and Cargo.toml to $tag, or fix the tag."
+            exit 1
+          fi
+      - name: Updater public key must be set
+        shell: bash
+        run: |
+          pubkey=$(node -p "(require('./src-tauri/tauri.conf.json').plugins?.updater?.pubkey ?? '').trim()")
+          if [ -z "$pubkey" ] || [ "$pubkey" = "REPLACE_WITH_DEALSCOUT_UPDATER_PUBKEY" ]; then
+            echo "::error::plugins.updater.pubkey in src-tauri/tauri.conf.json is still the placeholder. Put the real PUBLIC key there (docs/release.md, step 2) before tagging."
+            exit 1
+          fi
+      - name: Release notes from commits
+        id: notes
+        shell: bash
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$prev" ]; then range="$prev..$GITHUB_REF_NAME"; else range="$GITHUB_REF_NAME"; fi
+          body=$(git log --no-merges --pretty='- %s' "$range" | head -n 15)
+          [ -n "$body" ] || body="Windows installer."
+          {
+            echo "body<<NOTES_EOF"
+            echo "$body"
+            echo "NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm test
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: DealScout ${{ github.ref_name }}
-          releaseBody: Windows installer (DealScout_x.y.z_x64-setup.exe).
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
+          args: --config src-tauri/tauri.conf.release.json
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true

@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::sync::Mutex;
 
-/// Tabs a notification may open. Settings is left out on purpose: nothing needs to jump there.
+/// Tabs a notification may open (Settings: the "update available" one, item 74).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Tab {
     #[serde(rename = "deals")]
@@ -17,6 +17,8 @@ pub enum Tab {
     MissingDlcs,
     #[serde(rename = "offers")]
     Offers,
+    #[serde(rename = "settings")]
+    Settings,
 }
 
 /// Where to go after the click. An empty target just shows the window.
@@ -42,6 +44,7 @@ pub fn parse_open_target(extra: &Value) -> OpenTarget {
         Some("wishlist") => Some(Tab::Wishlist),
         Some("missingDlcs") => Some(Tab::MissingDlcs),
         Some("offers") => Some(Tab::Offers),
+        Some("settings") => Some(Tab::Settings),
         _ => None,
     };
     if tab.is_none() {
@@ -67,6 +70,7 @@ mod tests {
             ("wishlist", Tab::Wishlist),
             ("missingDlcs", Tab::MissingDlcs),
             ("offers", Tab::Offers),
+            ("settings", Tab::Settings),
         ] {
             let t = parse_open_target(&json!({ "tab": name }));
             assert_eq!(
@@ -96,7 +100,7 @@ mod tests {
     #[test]
     fn rejects_unknown_tabs() {
         for tab in [
-            json!("settings"),
+            json!("Settings"),
             json!("Offers"),
             json!(""),
             json!(3),

@@ -1,9 +1,9 @@
 import type { Alert } from "./alerts";
 
-export type OpenTab = "deals" | "wishlist" | "missingDlcs" | "offers";
+export type OpenTab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
 export type OpenTarget = { tab: OpenTab | null; appid: number | null };
 
-const TABS: readonly string[] = ["deals", "wishlist", "missingDlcs", "offers"];
+const TABS: readonly string[] = ["deals", "wishlist", "missingDlcs", "offers", "settings"];
 const MAX_APPID = 4294967295;
 
 /** The `extra` a notification carries; the Rust side validates it again when the click comes back. */

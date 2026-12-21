@@ -13,6 +13,7 @@ mod ratelimit;
 mod scan;
 mod secrets;
 mod sources;
+mod updater;
 mod watch;
 
 use tauri::{
@@ -118,6 +119,8 @@ pub fn run() {
     diag::install_panic_hook();
     let context = tauri::generate_context!();
     migrate::from_old_identifier(&context.config().identifier);
+    let updater_on =
+        updater::is_configured(updater::configured_pubkey(context.config()).as_deref());
     let builder = tauri::Builder::default();
     // Closing hides to the tray, so launching again must bring that window back, not start a
     // second copy (two price checks, two trays, twice the Steam rate limit). Registered first.
@@ -131,6 +134,15 @@ pub fn run() {
             .args([AUTOSTART_ARG])
             .build(),
     );
+    // Updates need a real signing key; with the placeholder the plugin is not registered at all.
+    #[cfg(desktop)]
+    let builder = if updater_on {
+        builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init())
+    } else {
+        builder
+    };
     builder
         .plugin(diag::plugin())
         .plugin(tauri_plugin_opener::init())
@@ -148,7 +160,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             // Integrity check before the database is used (and before the migrations): a corrupted
@@ -172,6 +184,10 @@ pub fn run() {
             app.manage(scan::ScanState::default());
             app.manage(watch::WatchState::default());
             app.manage(notify_open::PendingOpen::default());
+            app.manage(updater::UpdaterEnabled(updater_on));
+            if !updater_on {
+                log::info!("updates off: no updater public key in tauri.conf.json");
+            }
             // Registered at startup: the plugin only reports clicks when a handler exists at the
             // moment a notification is sent. Windows reports them only while the toast is on
             // screen, not after it moved to the Action Center.
@@ -234,6 +250,7 @@ pub fn run() {
             backup::dismiss_backup_notice,
             cleanup::get_cache_status,
             cleanup::clean_cache_now,
+            updater::updater_enabled,
             diag::open_log_dir,
             diag::get_diagnostics
         ])

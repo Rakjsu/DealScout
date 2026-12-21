@@ -11,10 +11,11 @@ import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from 
 import { sourceErrorText } from "../lib/errors";
 import { copyText } from "../lib/clipboard";
 import { useMuted } from "../lib/useMuted";
+import type { UpdaterState } from "../lib/useUpdater";
 import { languages, useI18n, type LangCode } from "../i18n";
 
 /** onSaved(first): first is true when this save set the SteamID for the first time. */
-export default function Settings({ onSaved }: { onSaved?: (first: boolean) => void }) {
+export default function Settings({ onSaved, updater }: { onSaved?: (first: boolean) => void; updater: UpdaterState }) {
   const { t, lang, setLang } = useI18n();
   const [steamId, setSteamId] = useState("");
   const [region, setRegion] = useState<string>("us");
@@ -330,6 +331,34 @@ export default function Settings({ onSaved }: { onSaved?: (first: boolean) => vo
       <button onClick={cleanCache} disabled={cacheBusy} aria-busy={cacheBusy}>{cacheBusy ? t("cache.busy") : t("cache.now")}</button>
       <LiveStatus block className="ok" text={cacheMsg} />
       {cacheErr && <p className="error" role="alert">{cacheErr}</p>}
+      </div>
+      <div className="card">
+      <h3>{t("update.title")}</h3>
+      <p className="help">{t("update.help")}</p>
+      {updater.version && <p>{t("update.current", { version: updater.version })}</p>}
+      {updater.enabled === false ? (
+        <p className="help">{t("update.off")}</p>
+      ) : (
+        <>
+          {updater.available && (
+            <>
+              {updater.available.notes && <p className="help">{t("update.notes", { notes: updater.available.notes })}</p>}
+            </>
+          )}
+          {!updater.installing && (
+            <button onClick={updater.checkNow} disabled={updater.checking || updater.enabled === null} aria-busy={updater.checking}>{updater.checking ? t("update.checking") : t("update.check")}</button>
+          )}{" "}
+          {updater.available && (
+            <button className="primary" onClick={updater.install} disabled={updater.installing} aria-busy={updater.installing}>{updater.installing ? t("update.installing") : t("update.install")}</button>
+          )}
+          {updater.installing && (
+            <progress max={100} value={updater.percent ?? undefined} aria-label={t("update.installing")} />
+          )}
+          <LiveStatus block className="ok" phase={updater.installing ? "install" : "check"}
+            text={updater.installing ? (updater.percent === null ? t("update.downloadingUnknown") : t("update.downloading", { percent: updater.percent })) : updater.available ? t("update.found", { version: updater.available.version }) : updater.upToDate ? t("update.upToDate") : ""} />
+          {updater.error && <p className="error" role="alert">{updater.error === "check" ? t("update.checkFailed") : t("update.installFailed")}</p>}
+        </>
+      )}
       </div>
       <div className="card">
       <h3>{t("diag.title")}</h3>

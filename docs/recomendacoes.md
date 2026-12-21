@@ -7,11 +7,11 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
-| 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
-| 2º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 3º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
-| 4º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
-| 5º | **74** | Atualização automática do app | Só compensa quando houver versões públicas com frequência; exige guardar uma chave de assinatura. |
+| 1º | **74** | Ligar a atualização automática (chave, secrets, repositório público, primeira versão) | Os passos que só você pode fazer estão em `docs/release.md`; depois disso não precisa mais instalar à mão. |
+| 2º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
+| 3º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 4º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
+| 5º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -26,6 +26,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 73 | 🟡 | Item com 100% de desconto (e preço base acima de zero) ganha o selo "Grátis agora" nas listas e um aviso próprio "Grátis agora: {nome}" no lugar do aviso de promoção (sem aviso duplicado). Antes já disparava, mas como promoção comum. Falta um caso real. | O jogo grátis por tempo limitado não passa batido. |
 | 76 | 🟡 | Faixa em Melhores ofertas com a promoção da Steam em andamento ou a próxima ("em N dias") e "Ver calendário" com os 15 eventos oficiais até a Promoção de Verão de 2027 (página da Valve, conferida em 20/12/2026). Lista mantida à mão em `src/lib/steamSales.ts`. Falta conferir no app. | Ajuda a decidir entre comprar agora ou esperar. |
 | 75 | 🟡 | Uma vez por dia apaga do cache entradas com mais de 120 dias (acima do maior prazo de validade, 90 dias), sem tocar no que o app usa sem internet, e libera o espaço. Card "Cache" em Configurações com o tamanho do banco, a última limpeza e "Limpar cache antigo agora". Falta conferir no app. | O banco não cresce sem fim. |
+| 74 | 🟡 | O app procura versão nova 20 s depois de abrir e a cada 24 h, avisa (notificação e faixa no topo) e só atualiza quando você clica em "Atualizar e reiniciar"; card "Atualizações" em Configurações. As versões vêm do GitHub Releases, assinadas. Desligado até a chave pública entrar no `tauri.conf.json`. | Cada versão nova chega sozinha, sem instalar à mão. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -37,13 +38,12 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. **Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código; apagar `sources/augmented.rs` e as fixtures `augmented_*.json`).** | Liga o preço em cada loja e os cupons automáticos das lojas. | P |
 | 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. | G |
 
-## C. Distribuição
-
-| Nº | ✓ | O que faz | O que melhora | Esforço |
-|---|---|---|---|---|
-| 74 | ⬜ | O app avisa que há versão nova e se atualiza a partir do GitHub Releases. Não há plugin de updater no `Cargo.toml` nem no `tauri.conf.json`, e o README manda baixar dos Releases. Exige guardar uma chave de assinatura com cuidado; só compensa se for publicar versões com frequência. | O app fica meses na bandeja; cada correção deixa de pedir o instalador à mão. | M |
-
 ---
+
+## 🟡 Item 74 — falta ligar (passos seus)
+- **O que está pronto:** plugins de atualização, card "Atualizações" (versão atual, "Procurar atualizações", notas da versão, "Atualizar e reiniciar" com progresso), faixa no topo e notificação uma vez por versão (clique abre as Configurações). Nunca atualiza sem o seu clique. O `release.yml` assina com a chave, gera o `latest.json` e as notas a partir dos commits, e falha se a versão da tag não bater com os 3 arquivos ou se a chave pública ainda for o marcador. O build local continua sem chave (a geração dos arquivos de atualização fica em `tauri.conf.release.json`, usado só no GitHub).
+- **Varredura antes de abrir o repositório (20/12/2026):** 86 commits de todos os branches, sem chave de API, chave privada, token, `.env`/`.key`/`.db`, SteamID real, e-mail (só o `noreply` do GitHub) nem caminho da sua máquina. Único ponto de atenção: a captura de tela `docs/images/best-deals.png` mostra 8 ofertas da lista de desejos (sem nome, SteamID nem caminho).
+- **O que falta (só você pode fazer):** passo a passo em `docs/release.md`: 1) gerar a chave de assinatura com senha sua; 2) me mandar o conteúdo do `.pub` (é público) para eu pôr no `tauri.conf.json`; 3) criar os 2 secrets no GitHub; 4) tornar o repositório público; 5) lançar a v0.2.0 (tag) e publicar o rascunho; 6) instalar a v0.2.0 à mão uma última vez. Daí em diante o app se atualiza sozinho.
 
 ## 🟡 Itens 76 e 75 — falta conferir no app
 - **76:** a faixa mostra só as promoções sazonais (Inverno 2026 até 04/01, Primavera 18 a 25/03, Verão 24/06 a 08/07 de 2027); o calendário expandido inclui o Next Fest de junho e os 11 festivais temáticos. Datas da página oficial da Valve (Upcoming Steam Events); o Next Fest de fevereiro foi cancelado e a Promoção de Outono ainda não tem data, então ficaram de fora. Para atualizar, edite `src/lib/steamSales.ts` (instruções no topo do arquivo). Quando todas as datas passarem, a faixa pede atualização.

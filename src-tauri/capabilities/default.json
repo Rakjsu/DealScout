@@ -7,6 +7,9 @@
     "core:default",
     "opener:default",
     "notification:default",
-    "autostart:default"
+    "autostart:default",
+    "updater:allow-check",
+    "updater:allow-download-and-install",
+    "process:allow-restart"
   ]
 }

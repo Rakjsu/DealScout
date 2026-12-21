@@ -14,6 +14,7 @@ import { errorText } from "./lib/api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { scanDoneNotification } from "./lib/scanNotice";
 import { alertsExtra, sanitizeOpenTarget } from "./lib/openTarget";
+import { useUpdater } from "./lib/useUpdater";
 import "./styles.css";
 
 type Tab = "deals" | "wishlist" | "missingDlcs" | "offers" | "settings";
@@ -27,6 +28,9 @@ export default function App() {
   const [firstSetup, setFirstSetup] = useState(false);
   // A notification click on one item: Offers scrolls to it. `n` makes a repeated click count again.
   const [focus, setFocus] = useState<{ appid: number; n: number } | null>(null);
+
+  // Self-update (item 74): checks by itself, installs only on the user's click.
+  const updater = useUpdater({ title: (v) => t("update.notify.title", { version: v }), body: () => t("update.notify.body") });
 
   // Shown once when the database was found damaged at start and was restored or reset (item 72).
   const [backupNotice, setBackupNotice] = useState<BackupNotice | null>(null);
@@ -143,12 +147,21 @@ export default function App() {
           <button onClick={dismissBackupNotice}>{t("backup.dismiss")}</button>
         </div>
       )}
+      {(updater.available || updater.error === "install") && tab !== "settings" && (
+        <div className="update-banner" role={updater.error === "install" ? "alert" : "status"}>
+          <span>{updater.installing
+            ? (updater.percent === null ? t("update.downloadingUnknown") : t("update.downloading", { percent: updater.percent }))
+            : updater.error === "install" ? t("update.installFailed")
+            : t("update.banner", { version: updater.available?.version ?? "" })}</span>
+          <button onClick={() => setTab("settings")}>{t("update.banner.settings")}</button>
+        </div>
+      )}
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
       <div {...panel("wishlist")}><Wishlist key={generation} autoLoad={firstSetup} /></div>
       <div {...panel("missingDlcs")}><MissingDlcs key={generation} /></div>
       <div {...panel("deals")}>{tab === "deals" && <Deals key={generation} onGoTo={setTab} />}</div>
       <div {...panel("offers")}>{tab === "offers" && <Offers focus={focus} onHandled={() => setFocus(null)} />}</div>
-      <div {...panel("settings")}>{tab === "settings" && <Settings onSaved={(first) => {
+      <div {...panel("settings")}>{tab === "settings" && <Settings updater={updater} onSaved={(first) => {
         setGeneration((g) => g + 1);
         // Only the very first save loads the wishlist on its own; later saves wait for the button.
         setFirstSetup(first);

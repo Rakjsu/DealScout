@@ -60,6 +60,7 @@ export const api = {
   backupNow: () => invoke<BackupNow>("backup_now"),
   openBackupDir: () => invoke<void>("open_backup_dir"),
   dismissBackupNotice: () => invoke<void>("dismiss_backup_notice"),
+  updaterEnabled: () => invoke<boolean>("updater_enabled"),
   getCacheStatus: () => invoke<CacheStatus>("get_cache_status"),
   /** Cleans old cache entries now; `ran` is false when a backup was running. */
   cleanCacheNow: () => invoke<CleanNow>("clean_cache_now"),

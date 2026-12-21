@@ -36,6 +36,10 @@ Your Steam profile and **game details** must be public for the wishlist and libr
 
 Keys are tested when you save them and are kept in the **Windows Credential Manager** (service "DealScout"), never in files. Each key can be removed from Settings. Everything else (saved lists, price cache, alert history) lives in `%APPDATA%\com.dealscout.desktop\dealscout.db`.
 
+## Updates
+
+Once a signed release is published, the app checks GitHub Releases a few seconds after it starts and once a day, tells you when a new version exists, and updates only when you click **Update and restart** (Settings > Updates). Maintainers: see [docs/release.md](docs/release.md) (Portuguese) for the signing key and the release steps.
+
 ## Build from source
 
 Prerequisites: [Node.js](https://nodejs.org/) 22, [Rust](https://rustup.rs/) (stable) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. On Windows that is the Visual Studio C++ Build Tools and WebView2 (already part of Windows 11); some crypto dependencies may also want CMake and NASM. On Linux: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config`.
