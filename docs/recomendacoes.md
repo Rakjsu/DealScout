@@ -7,7 +7,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Ordem | Nº | O quê | Por que nessa posição |
 |---|---|---|---|
-| 1º | **74** | Ligar a atualização automática (chave, secrets, repositório público, primeira versão) | Os passos que só você pode fazer estão em `docs/release.md`; depois disso não precisa mais instalar à mão. |
+| 1º | **74** | Instalar a v0.2.0 à mão (última vez) e ver o card "Atualizações" | A v0.2.0 já está publicada; a partir dela o app se atualiza sozinho. |
 | 2º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
 | 3º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
 | 4º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
@@ -44,7 +44,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 - **O que está pronto:** plugins de atualização, card "Atualizações" (versão atual, "Procurar atualizações", notas da versão, "Atualizar e reiniciar" com progresso), faixa no topo e notificação uma vez por versão (clique abre as Configurações). Nunca atualiza sem o seu clique. O `release.yml` assina com a chave, gera o `latest.json` e as notas a partir dos commits, e falha se a versão da tag não bater com os 3 arquivos ou se a chave pública ainda for o marcador. O build local continua sem chave (a geração dos arquivos de atualização fica em `tauri.conf.release.json`, usado só no GitHub).
 - **Varredura antes de abrir o repositório (20/12/2026):** 86 commits de todos os branches, sem chave de API, chave privada, token, `.env`/`.key`/`.db`, SteamID real, e-mail (só o `noreply` do GitHub) nem caminho da sua máquina. Único ponto de atenção: a captura de tela `docs/images/best-deals.png` mostra 8 ofertas da lista de desejos (sem nome, SteamID nem caminho).
 - **Feito em 20/12/2026:** chave gerada pelo dono (fica só na máquina dele) e chave pública no `tauri.conf.json`; versão subiu para 0.2.0 nos 3 arquivos.
-- **O que falta (só você pode fazer):** passo a passo em `docs/release.md`: 3) criar os 2 secrets no GitHub; 4) tornar o repositório público; 5) lançar a v0.2.0 (tag) e publicar o rascunho; 6) instalar a v0.2.0 à mão uma última vez. Daí em diante o app se atualiza sozinho.
+- **Feito em 20/12/2026:** secrets criados, repositório público e v0.2.0 lançada (tag, build assinado no GitHub e release publicado). O `latest.json` público responde com a versão 0.2.0.
+- **O que falta:** instalar a v0.2.0 à mão uma última vez (https://github.com/Rakjsu/DealScout/releases/tag/v0.2.0) e conferir o card "Atualizações" ("Você está na versão mais recente"). A atualização de verdade só dá para ver na próxima versão (v0.2.1 ou v0.3.0).
 
 ## 🟡 Itens 76 e 75 — falta conferir no app
 - **76:** a faixa mostra só as promoções sazonais (Inverno 2026 até 04/01, Primavera 18 a 25/03, Verão 24/06 a 08/07 de 2027); o calendário expandido inclui o Next Fest de junho e os 11 festivais temáticos. Datas da página oficial da Valve (Upcoming Steam Events); o Next Fest de fevereiro foi cancelado e a Promoção de Outono ainda não tem data, então ficaram de fora. Para atualizar, edite `src/lib/steamSales.ts` (instruções no topo do arquivo). Quando todas as datas passarem, a faixa pede atualização.
