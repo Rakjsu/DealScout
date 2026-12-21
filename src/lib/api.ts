@@ -27,7 +27,12 @@ export type LoggedAlert = Alert & { at: number };
 /** A Steam bundle holding at least two DLCs the game is missing. Prices in cents of the scan's currency. */
 export type GameBundle = { gameAppid: number; bundleid: number; name: string; missing: number[]; otherUnowned: number; finalPrice: number; bundleDiscountPct: number; mustPurchaseAsSet: boolean };
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number; bundles?: GameBundle[] };
-export type WishlistResult = { items: AppDetails[]; failed: number; savedAt: number };
+/** The user's Steam order (1 = first, 0 = none) and when the item was added (Unix seconds, 0 = unknown). */
+export type WishlistEntry = { appid: number; priority: number; dateAdded: number };
+/** entries: absent in lists saved before the Steam order was kept. */
+export type WishlistResult = { items: AppDetails[]; entries?: WishlistEntry[]; failed: number; savedAt: number };
+/** How one item alerts: global rules, only the lowest price ever, or nothing (the mute list). */
+export type AlertMode = "any" | "onlyLow" | "muted";
 export type Settings = { steamId: string | null; region: string | null; hasSteamKey: boolean; hasGgdealsKey: boolean; hasItadKey: boolean;
   // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
   augmentedSteam?: boolean };
@@ -52,6 +57,9 @@ export const api = {
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
   getMuted: () => invoke<Muted[]>("get_muted"),
   setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
+  getOnlyLow: () => invoke<number[]>("get_only_low"),
+  setAlertMode: (appid: number, name: string, mode: AlertMode) => invoke<void>("set_alert_mode", { appid, name, mode }),
+  saveAlertRules: (minDiscount: number, topPriority: number) => invoke<void>("save_alert_rules", { minDiscount, topPriority }),
   setMutedMany: (items: Muted[], muted: boolean) => invoke<Muted[]>("set_muted_many", { items, muted }),
   /** Opens the folder of the app log. */
   openLogDir: () => invoke<void>("open_log_dir"),

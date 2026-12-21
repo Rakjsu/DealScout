@@ -366,6 +366,9 @@ fn steam_id(db: &Db) -> AppResult<String> {
 #[serde(rename_all = "camelCase")]
 pub struct WishlistResult {
     items: Vec<AppDetails>,
+    /// The user's Steam order and date added per item (item 82). Absent in lists saved before.
+    #[serde(default)]
+    entries: Vec<crate::sources::steam::WishlistEntry>,
     failed: u32,
     /// Unix seconds when this list was fetched.
     #[serde(default)]
@@ -479,7 +482,8 @@ pub async fn get_wishlist(
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     // `fresh` (the "refresh now" button): ids and prices are read again, ignoring the caches.
     let fresh = fresh.unwrap_or(false);
-    let ids = steam.wishlist(&db, &id, fresh).await?;
+    let entries = steam.wishlist_entries(&db, &id, fresh).await?;
+    let ids: Vec<u32> = entries.iter().map(|e| e.appid).collect();
     let mut found = steam
         .items_details(
             &db,
@@ -499,6 +503,7 @@ pub async fn get_wishlist(
     let r = WishlistResult {
         // Keep the wishlist's own order; an id listed twice shows once.
         items: ids.iter().filter_map(|id| found.items.remove(id)).collect(),
+        entries,
         failed: found.failed.len() as u32,
         saved_at: now_secs(),
     };
@@ -605,6 +610,10 @@ pub struct WatchInfo {
     notify_sales: bool,
     /// "Cheaper outside Steam" threshold in percent (0 = off).
     cheaper_pct: u32,
+    /// Ordinary sales below this percent do not notify (0 = every sale does).
+    min_alert_discount: u32,
+    /// The first N items of the Steam wishlist order ignore that floor (0 = off).
+    top_priority_always: u32,
     running: bool,
     last: Option<watch::CheckSummary>,
     /// Unix seconds; 0 = as soon as the app has been open for a minute and a half.
@@ -621,6 +630,8 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         keep_in_tray: watch::flag(&db, watch::TRAY_SETTING),
         notify_sales: watch::flag(&db, watch::SALES_NOTIFY_SETTING),
         cheaper_pct: watch::cheaper_pct(&db),
+        min_alert_discount: watch::min_alert_discount(&db),
+        top_priority_always: watch::top_priority_always(&db),
         running: w.is_running(),
         next_due: watch::next_due(last.as_ref(), hours),
         last,
@@ -636,6 +647,31 @@ pub fn save_watch(
     cheaper_pct: u32,
 ) -> AppResult<()> {
     watch::save_settings(&db, interval_hours, notify, keep_in_tray, cheaper_pct)
+}
+
+#[tauri::command]
+pub fn save_alert_rules(db: State<'_, Db>, min_discount: u32, top_priority: u32) -> AppResult<()> {
+    watch::save_alert_rules(&db, min_discount, top_priority)
+}
+
+/// Appids set to "only the lowest price ever".
+#[tauri::command]
+pub fn get_only_low(db: State<'_, Db>) -> AppResult<Vec<u32>> {
+    watch::only_low_list(&db)
+}
+
+/// Sets how one item alerts: "any", "onlyLow" or "muted" (muted uses the mute list).
+#[tauri::command]
+pub fn set_alert_mode(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    appid: u32,
+    name: String,
+    mode: watch::AlertMode,
+) -> AppResult<()> {
+    watch::set_alert_mode(&db, appid, &name, mode)?;
+    let _ = app.emit("muted-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -818,6 +854,7 @@ mod tests {
             release: None,
         };
         let w = WishlistResult {
+            entries: vec![],
             items: vec![
                 item(1, Some(price(5000, 50))), // on sale
                 item(2, Some(price(10000, 0))), // full price, but the cache says it is on sale now

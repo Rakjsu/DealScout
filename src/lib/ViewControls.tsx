@@ -2,19 +2,45 @@ import { useState, useEffect } from "react";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { SORT_KEYS, type SortKey } from "./dlcView";
+import type { AlertMode } from "./api";
+import type { WishSortKey } from "./wishlistOrder";
 
 const DISCOUNT_STEPS = [0, 1, 50, 75];
 
-export function SortSelect({ value, onChange }: { value: SortKey; onChange: (k: SortKey) => void }) {
+/** `keys`: the orders offered (the wishlist adds Steam's own order and the date added). */
+export function SortSelect<K extends SortKey | WishSortKey = SortKey>({ value, onChange, keys }: { value: K; onChange: (k: K) => void; keys?: readonly K[] }) {
   const { t } = useI18n();
+  const list = keys ?? (SORT_KEYS as readonly string[] as readonly K[]);
   return (
     <label className="inline">
       {t("view.sort")}
-      <select value={value} onChange={(e) => onChange(e.target.value as SortKey)}>
-        {SORT_KEYS.map((k) => <option key={k} value={k}>{t(`sort.${k}`)}</option>)}
+      <select value={value} onChange={(e) => onChange(e.target.value as K)}>
+        {list.map((k) => <option key={k} value={k}>{t(`sort.${k}`)}</option>)}
       </select>
     </label>
   );
+}
+
+/**
+ * How one item alerts, in one compact select: global rules, only the lowest price ever, or muted
+ * (the mute list). `mode` is the item's own mode; `name` labels it for screen readers.
+ */
+export function AlertModeSelect({ mode, name, onChange }: { mode: AlertMode; name: string; onChange: (m: AlertMode) => void }) {
+  const { t } = useI18n();
+  return (
+    <select className="alert-mode" value={mode} onChange={(e) => onChange(e.target.value as AlertMode)}
+      aria-label={`${t("alertMode.label")}: ${name}`} title={t("alertMode.help")}>
+      <option value="any">{t("alertMode.any")}</option>
+      <option value="onlyLow">{t("alertMode.onlyLow")}</option>
+      <option value="muted">{t("alertMode.muted")}</option>
+    </select>
+  );
+}
+
+/** The discreet marker next to an item that alerts only at its lowest price ever. */
+export function OnlyLowBadge({ show }: { show: boolean }) {
+  const { t } = useI18n();
+  return show ? <span className="badge" title={t("alertMode.help")}>{t("alertMode.onlyLowBadge")}</span> : null;
 }
 
 /** 0 = any, 1 = any active discount, otherwise "n% or more". */

@@ -100,7 +100,20 @@ pub fn parse_owned(json: &str) -> AppResult<Vec<OwnedGame>> {
     Ok(serde_json::from_str::<R>(json)?.response.games)
 }
 
-pub fn parse_wishlist(json: &str) -> AppResult<Vec<u32>> {
+/// One wishlist entry as Steam lists it. `priority` is the user's own order (1 = first; 0 = no
+/// order set) and `date_added` Unix seconds (0 = unknown). Both default to 0 when Steam (or an
+/// older cached answer) does not carry them.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WishlistEntry {
+    pub appid: u32,
+    #[serde(default)]
+    pub priority: u32,
+    #[serde(default)]
+    pub date_added: i64,
+}
+
+pub fn parse_wishlist(json: &str) -> AppResult<Vec<WishlistEntry>> {
     #[derive(Deserialize)]
     struct R {
         response: Inner,
@@ -110,15 +123,29 @@ pub fn parse_wishlist(json: &str) -> AppResult<Vec<u32>> {
         #[serde(default)]
         items: Vec<Item>,
     }
+    // Tolerant: a missing or odd field counts as 0, never an error (the cache keeps Steam's raw
+    // answer, so answers cached before these fields were read still parse).
     #[derive(Deserialize)]
     struct Item {
         appid: u32,
+        #[serde(default)]
+        priority: Value,
+        #[serde(default)]
+        date_added: Value,
     }
     Ok(serde_json::from_str::<R>(json)?
         .response
         .items
         .into_iter()
-        .map(|i| i.appid)
+        .map(|i| WishlistEntry {
+            appid: i.appid,
+            priority: i
+                .priority
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(0),
+            date_added: i.date_added.as_i64().unwrap_or(0).max(0),
+        })
         .collect())
 }
 
@@ -748,7 +775,14 @@ impl Steam {
         Ok(games)
     }
 
-    pub async fn wishlist(&self, db: &Db, steamid: &str, fresh: bool) -> AppResult<Vec<u32>> {
+    /// The wishlist with the user's order and the date each item was added. The cache holds
+    /// Steam's raw answer, so no format change: an old entry just reads as priority 0 / date 0.
+    pub async fn wishlist_entries(
+        &self,
+        db: &Db,
+        steamid: &str,
+        fresh: bool,
+    ) -> AppResult<Vec<WishlistEntry>> {
         let ck = format!("wishlist:{steamid}");
         if let Some(c) = cache_get_unless(db, &ck, wishlist_age(fresh))? {
             return parse_wishlist(&c);
@@ -759,11 +793,11 @@ impl Steam {
                 &[("steamid", steamid.to_string())],
             )
             .await?;
-        let ids = parse_wishlist(&body)?;
-        if !ids.is_empty() {
+        let entries = parse_wishlist(&body)?;
+        if !entries.is_empty() {
             db.cache_put(&ck, &body)?;
         }
-        Ok(ids)
+        Ok(entries)
     }
 
     /// Cached per (appid, cc, lang). Only cache-misses wait on the store limiter.
@@ -1622,8 +1656,63 @@ mod tests {
     fn wishlist() {
         assert_eq!(
             parse_wishlist(&fx("steam_wishlist.json")).unwrap(),
-            vec![1091500, 413150]
+            vec![
+                WishlistEntry {
+                    appid: 1091500,
+                    priority: 1,
+                    date_added: 1_700_000_000
+                },
+                WishlistEntry {
+                    appid: 413150,
+                    priority: 2,
+                    date_added: 1_700_000_001
+                },
+            ]
         );
+    }
+    #[test]
+    fn wishlist_odd_priority_or_date_never_fails_the_list() {
+        let odd = r#"{"response":{"items":[{"appid":1,"priority":-1,"date_added":1.5},{"appid":2,"priority":"x","date_added":null},{"appid":3,"priority":7}]}}"#;
+        let e = parse_wishlist(odd).unwrap();
+        assert_eq!(e.len(), 3);
+        assert_eq!((e[0].priority, e[0].date_added), (0, 0));
+        assert_eq!((e[1].priority, e[1].date_added), (0, 0));
+        assert_eq!(e[2].priority, 7);
+    }
+    #[test]
+    fn wishlist_without_priority_or_date_reads_zero() {
+        let old =
+            r#"{"response":{"items":[{"appid":5},{"appid":6,"priority":0,"date_added":-3}]}}"#;
+        let e = parse_wishlist(old).unwrap();
+        assert_eq!(
+            e[0],
+            WishlistEntry {
+                appid: 5,
+                priority: 0,
+                date_added: 0
+            }
+        );
+        assert_eq!(
+            e[1],
+            WishlistEntry {
+                appid: 6,
+                priority: 0,
+                date_added: 0
+            }
+        );
+    }
+    #[tokio::test]
+    async fn old_cached_wishlist_still_answers_without_network() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put(
+            "wishlist:1",
+            r#"{"response":{"items":[{"appid":7},{"appid":8}]}}"#,
+        )
+        .unwrap();
+        let s = Steam::new();
+        let e = s.wishlist_entries(&db, "1", false).await.unwrap();
+        assert_eq!(e.iter().map(|x| x.appid).collect::<Vec<_>>(), vec![7, 8]);
+        assert_eq!((e[0].priority, e[0].date_added), (0, 0));
     }
     #[test]
     fn game_details() {
@@ -1856,7 +1945,7 @@ mod tests {
         db.cache_put("wishlist:1", r#"{"response":{}}"#).unwrap();
         let s = Steam::new();
         // Cached: answered without network.
-        assert!(s.wishlist(&db, "1", false).await.is_ok());
+        assert!(s.wishlist_entries(&db, "1", false).await.is_ok());
         assert!(s.owned_games(&db, "k", "1", false).await.is_ok());
     }
 

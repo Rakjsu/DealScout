@@ -9,7 +9,7 @@ import { formatPrice, formatWhen } from "../lib/format";
 import {
   buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
-import { AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AlertModeSelect, OnlyLowBadge, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
@@ -264,6 +264,7 @@ export default function MissingDlcs() {
                   <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
                 </button>
                 {muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
+                <OnlyLowBadge show={muted.modeOf(g.appid) === "onlyLow"} />
                 <span className="help">
                   {t("group.count", { count: g.items.length })}
                   {g.currency && g.total > 0 && <> · {t("group.total", { total: formatPrice(g.total, g.currency, lang) })}</>}
@@ -274,7 +275,7 @@ export default function MissingDlcs() {
                 <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
                   {isOpen(g) ? t("action.collapse") : t("action.expand")}
                 </button>
-                <button className="link" onClick={() => muted.toggle(g.appid, g.name)} aria-label={`${t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}: ${g.name}`}>{t(muted.isMuted(g.appid) ? "mute.unmute" : "mute.button")}</button>
+                <AlertModeSelect mode={muted.modeOf(g.appid)} name={g.name} onChange={(m) => muted.setMode(g.appid, g.name, m)} />
                 <button className="link" onClick={() => muted.setMany(gameDlcs(g.appid), !allDlcsMuted(g.appid))} aria-label={`${t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}: ${g.name}`}>{t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}</button>
                 <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
               </div>

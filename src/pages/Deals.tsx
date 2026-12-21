@@ -4,7 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { loadPref, parseAmount, savePref } from "../lib/dlcView";
-import { AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AlertModeSelect, OnlyLowBadge, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
 import { summaryErrorText } from "../lib/alerts";
 import { ComparePanel } from "../lib/ComparePanel";
@@ -161,13 +161,13 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                   return (
                   <Fragment key={d.appid}>
                     <tr>
-                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
+                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent ?? d.gameAppid) === "onlyLow"} /></span></div></td>
                       <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
                       <PriceCells d={d} />
                       {compared && <CompareCells d={d} c={c} saving={s} />}
                       <td className="actions">
                         <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
-                        <button className="link" onClick={() => muted.toggle(d.appid, d.name)}>{t(muted.isMuted(d.appid) ? "mute.unmute" : "mute.button")}</button>
+                        <AlertModeSelect mode={muted.modeOf(d.appid, d.parent ?? d.gameAppid)} name={d.name} onChange={(m) => muted.setMode(d.appid, d.name, m)} />
                         <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                       </td>
                     </tr>

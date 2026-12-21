@@ -31,6 +31,12 @@ pub const TRAY_SETTING: &str = "keep_in_tray";
 pub const SALES_NOTIFY_SETTING: &str = "notify_sales";
 const LAST_SETTING: &str = "last_check";
 const CHEAPER_SETTING: &str = "cheaper_pct";
+/// Ordinary sales below this discount (percent) do not notify (item 81); 0 = every sale does.
+const MIN_ALERT_SETTING: &str = "min_alert_discount";
+/// The first N items of the user's Steam wishlist order ignore the discount floor (item 82); 0 = off.
+const TOP_PRIORITY_SETTING: &str = "top_priority_always";
+/// Items set to "only lowest price ever" (JSON array of appids). Muted is the existing `muted` list.
+const ONLY_LOW_SETTING: &str = "alert_only_low";
 /// Setting holding the extra cost (percent) of buying outside Steam, e.g. IOF on a foreign card.
 const EXTRA_COST_SETTING: &str = "extra_cost_pct";
 pub const DEFAULT_HOURS: u32 = 6;
@@ -834,7 +840,22 @@ pub fn set_muted(db: &Db, appid: u32, name: &str, muted: bool) -> AppResult<Vec<
         list.push(Muted { appid, name });
     }
     db.set_setting(MUTED_SETTING, &serde_json::to_string(&list)?)?;
+    if muted {
+        drop_only_low(db, &[appid])?;
+    }
     Ok(list)
+}
+
+/// Takes items off the "only lowest price" list, so muting never leaves a stale mode behind that
+/// would come back when the item is unmuted.
+fn drop_only_low(db: &Db, appids: &[u32]) -> AppResult<()> {
+    let mut low = only_low_list(db)?;
+    let before = low.len();
+    low.retain(|a| !appids.contains(a));
+    if low.len() != before {
+        db.set_setting(ONLY_LOW_SETTING, &serde_json::to_string(&low)?)?;
+    }
+    Ok(())
 }
 
 /// Mutes or unmutes several items in one write (one setting update, so all or nothing).
@@ -858,6 +879,10 @@ pub fn set_muted_many(db: &Db, items: &[Muted], muted: bool) -> AppResult<Vec<Mu
         return Err(AppError::InvalidInput);
     }
     db.set_setting(MUTED_SETTING, &serde_json::to_string(&list)?)?;
+    if muted {
+        let ids: Vec<u32> = items.iter().map(|m| m.appid).collect();
+        drop_only_low(db, &ids)?;
+    }
     Ok(list)
 }
 
@@ -1135,6 +1160,135 @@ pub fn save_extra_cost(db: &Db, pct: f64) -> AppResult<()> {
     }
     db.set_setting(EXTRA_COST_SETTING, &pct.to_string())
 }
+/// Allowed values of the discount floor, in percent (0 = off, the default).
+pub const MIN_ALERT_MAX: u32 = 95;
+/// Allowed sizes of "always alert my first N", 0 = off.
+pub const TOP_PRIORITY_CHOICES: [u32; 5] = [0, 10, 25, 50, 100];
+
+/// How an item alerts. `Muted` is the existing mute list; this is only the part the alert rule
+/// needs, so the stored mute mechanism is not duplicated.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AlertMode {
+    /// Follows the global rules (floor and top N).
+    Any,
+    /// Only the lowest price ever (and free now) alerts; ordinary sales never do.
+    OnlyLow,
+    /// Nothing alerts (the mute list).
+    Muted,
+}
+
+/// Whether the wishlist position `rank` (1 = first, 0 = unordered; see `priority_ranks`) is among
+/// the first `top_n`.
+pub fn in_top_priority(rank: u32, top_n: u32) -> bool {
+    top_n > 0 && (1..=top_n).contains(&rank)
+}
+
+/// Position of each ordered wishlist item (1 = first). Steam may leave gaps in `priority` after
+/// removals, so the position in the order is used, not the raw value. Ties break by appid;
+/// priority 0 (no order set) gets no rank.
+pub fn priority_ranks(entries: &[crate::sources::steam::WishlistEntry]) -> HashMap<u32, u32> {
+    let mut ordered: Vec<_> = entries.iter().filter(|e| e.priority > 0).collect();
+    ordered.sort_by_key(|e| (e.priority, e.appid));
+    ordered
+        .iter()
+        .zip(1u32..)
+        .map(|(e, rank)| (e.appid, rank))
+        .collect()
+}
+
+/// The one rule that says whether an item-level alert may notify (item 81/82). Only the ordinary
+/// sale is held back by the floor: lowest price ever and free now always pass (unless the item is
+/// muted, handled by the caller), and kinds that do not come from a Steam discount (cheaper
+/// outside, bundle, released) have their own rules. `OnlyLow` blocks the ordinary sale even above
+/// the floor or in the top N. The top N bypasses the floor only.
+pub fn alert_passes(
+    kind: AlertKind,
+    discount: u32,
+    floor: u32,
+    mode: AlertMode,
+    top_priority: bool,
+) -> bool {
+    match mode {
+        AlertMode::Muted => false,
+        _ if kind != AlertKind::Sale => true,
+        AlertMode::OnlyLow => false,
+        AlertMode::Any => top_priority || discount >= floor,
+    }
+}
+
+pub fn min_alert_discount(db: &Db) -> u32 {
+    db.get_setting(MIN_ALERT_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v <= MIN_ALERT_MAX)
+        .unwrap_or(0)
+}
+pub fn top_priority_always(db: &Db) -> u32 {
+    db.get_setting(TOP_PRIORITY_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| TOP_PRIORITY_CHOICES.contains(v))
+        .unwrap_or(0)
+}
+/// Only the stored numbers change: item states already hold the discount seen, so moving the floor
+/// never raises an alert by itself (only a later increase of the discount can).
+pub fn save_alert_rules(db: &Db, min_discount: u32, top_n: u32) -> AppResult<()> {
+    if min_discount > MIN_ALERT_MAX || !TOP_PRIORITY_CHOICES.contains(&top_n) {
+        return Err(AppError::InvalidInput);
+    }
+    db.set_setting(MIN_ALERT_SETTING, &min_discount.to_string())?;
+    db.set_setting(TOP_PRIORITY_SETTING, &top_n.to_string())
+}
+
+/// Appids set to "only lowest price ever".
+pub fn only_low_list(db: &Db) -> AppResult<Vec<u32>> {
+    let Some(raw) = db.get_setting(ONLY_LOW_SETTING)? else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_str(&raw).unwrap_or_else(|e| {
+        log::warn!("only-low list is damaged, treating it as empty: {e}");
+        Vec::new()
+    }))
+}
+
+/// Sets the mode of one item. Muted goes through the existing mute list (the name is only for
+/// display there); "only low" is a separate list, and the two never hold the same item.
+pub fn set_alert_mode(db: &Db, appid: u32, name: &str, mode: AlertMode) -> AppResult<()> {
+    if appid == 0 {
+        return Err(AppError::InvalidInput);
+    }
+    let mut low = only_low_list(db)?;
+    let was_low = low.contains(&appid);
+    low.retain(|a| *a != appid);
+    if mode == AlertMode::OnlyLow {
+        if low.len() >= MAX_MUTED {
+            return Err(AppError::InvalidInput);
+        }
+        low.push(appid);
+    }
+    // Mute first: a full or invalid mute leaves the stored mode untouched.
+    set_muted(db, appid, name, mode == AlertMode::Muted)?;
+    if was_low || mode == AlertMode::OnlyLow {
+        db.set_setting(ONLY_LOW_SETTING, &serde_json::to_string(&low)?)?;
+    }
+    Ok(())
+}
+
+/// The mode of an item: muted by its id or its base game's, else "only low" by its own id or its
+/// base game's, else the global rules.
+pub fn mode_of(muted: &HashSet<u32>, only_low: &HashSet<u32>, d: &AppDetails) -> AlertMode {
+    if is_muted(muted, d) {
+        AlertMode::Muted
+    } else if only_low.contains(&d.appid) || d.parent.is_some_and(|p| only_low.contains(&p)) {
+        AlertMode::OnlyLow
+    } else {
+        AlertMode::Any
+    }
+}
+
 pub fn save_settings(
     db: &Db,
     hours: u32,
@@ -1232,11 +1386,14 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let steam_id = db.get_setting("steam_id")?;
     let has_account = steam_id.is_some();
     let mut wishlist: HashSet<u32> = HashSet::new();
+    // Position in Steam's own wishlist order (1 = first), for the "always alert my first N" rule.
+    let mut priorities: HashMap<u32, u32> = HashMap::new();
     if let Some(steamid) = steam_id {
-        match steam.wishlist(db, &steamid, fresh).await {
+        match steam.wishlist_entries(db, &steamid, fresh).await {
             Ok(w) => {
-                wishlist.extend(w.iter().copied());
-                ids.extend(w)
+                wishlist.extend(w.iter().map(|e| e.appid));
+                priorities.extend(priority_ranks(&w));
+                ids.extend(w.iter().map(|e| e.appid))
             }
             Err(e) => note_error(&mut errors, e, Source::Steam),
         }
@@ -1267,6 +1424,8 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
     // alerts and stay out of the GG.deals lookups.
     let muted: HashSet<u32> = muted_list(db)?.into_iter().map(|m| m.appid).collect();
+    let only_low: HashSet<u32> = only_low_list(db)?.into_iter().collect();
+    let (floor, top_n) = (min_alert_discount(db), top_priority_always(db));
     // History only matters for items on sale that have not alerted "lowest" yet. Over the quota the
     // pick is half top (new, biggest discounts), half rotation by oldest lookup (item 78).
     let baseline = baseline_done(db, &prev);
@@ -1374,6 +1533,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             reopen_unlooked(&mut next, !had_state, looked.contains(&d.appid));
         }
         let alert = free_alert(alert, d, p);
+        // The state judged above is stored as is; only the notification is held back (item 81/82),
+        // so changing the floor later never replays a discount that was already seen.
+        let top = in_top_priority(priorities.get(&d.appid).copied().unwrap_or(0), top_n);
+        let mode = mode_of(&muted, &only_low, d);
+        let alert = alert.filter(|k| alert_passes(*k, p.discount_percent, floor, mode, top));
         let mut cheaper_alert = None;
         let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
         if silent {
@@ -2756,5 +2920,186 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(next_due(Some(&partial), 6), 1000 + RETRY_AFTER_FAILURE);
+    }
+
+    // ---- item 81/82: discount floor, per-item mode, top of the wishlist ----
+
+    #[test]
+    fn floor_holds_back_only_the_ordinary_sale() {
+        use AlertKind::*;
+        use AlertMode::*;
+        assert!(alert_passes(Sale, 50, 50, Any, false));
+        assert!(!alert_passes(Sale, 49, 50, Any, false));
+        // Floor 0 is the old behaviour.
+        assert!(alert_passes(Sale, 1, 0, Any, false));
+        // Lowest ever, free now and the other kinds always pass.
+        assert!(alert_passes(Low, 10, 75, Any, false));
+        assert!(alert_passes(Free, 100, 75, Any, false));
+        assert!(alert_passes(Cheaper, 30, 75, Any, false));
+        assert!(alert_passes(Bundle, 30, 75, Any, false));
+        assert!(alert_passes(Released, 0, 75, Any, false));
+    }
+
+    #[test]
+    fn only_low_mode_blocks_the_sale_but_keeps_low_and_free() {
+        use AlertKind::*;
+        use AlertMode::*;
+        assert!(!alert_passes(Sale, 90, 0, OnlyLow, false));
+        assert!(
+            !alert_passes(Sale, 90, 0, OnlyLow, true),
+            "top N does not override only-low"
+        );
+        assert!(alert_passes(Low, 10, 75, OnlyLow, false));
+        assert!(alert_passes(Free, 100, 75, OnlyLow, false));
+        assert!(alert_passes(Cheaper, 30, 75, OnlyLow, false));
+    }
+
+    #[test]
+    fn muted_mode_blocks_everything() {
+        for k in [
+            AlertKind::Sale,
+            AlertKind::Low,
+            AlertKind::Free,
+            AlertKind::Cheaper,
+        ] {
+            assert!(!alert_passes(k, 100, 0, AlertMode::Muted, true));
+        }
+    }
+
+    #[test]
+    fn top_priority_bypasses_the_floor_and_only_the_floor() {
+        assert!(alert_passes(AlertKind::Sale, 10, 75, AlertMode::Any, true));
+        assert!(!alert_passes(
+            AlertKind::Sale,
+            10,
+            75,
+            AlertMode::Any,
+            false
+        ));
+        assert!(in_top_priority(1, 10) && in_top_priority(10, 10));
+        assert!(!in_top_priority(11, 10));
+        assert!(!in_top_priority(0, 10), "no order set is never top");
+        assert!(!in_top_priority(1, 0), "off at 0");
+    }
+
+    #[test]
+    fn top_n_counts_positions_not_raw_priority_values() {
+        use crate::sources::steam::WishlistEntry;
+        let e = |appid, priority| WishlistEntry {
+            appid,
+            priority,
+            date_added: 0,
+        };
+        // Gaps after removals: the first 3 are the 3 lowest values, whatever they are.
+        let r = priority_ranks(&[e(1, 20), e(2, 2), e(3, 9), e(4, 0), e(5, 5), e(6, 14)]);
+        assert_eq!(r[&2], 1);
+        assert_eq!(r[&5], 2);
+        assert_eq!(r[&3], 3);
+        assert!(!r.contains_key(&4));
+        assert!(in_top_priority(r[&3], 3) && !in_top_priority(r[&6], 3));
+    }
+
+    #[test]
+    fn muting_clears_only_low_so_unmuting_goes_back_to_any() {
+        let db = Db::open_in_memory().unwrap();
+        set_alert_mode(&db, 1, "A", AlertMode::OnlyLow).unwrap();
+        set_alert_mode(&db, 2, "B", AlertMode::OnlyLow).unwrap();
+        set_muted(&db, 1, "A", true).unwrap();
+        set_muted_many(
+            &db,
+            &[Muted {
+                appid: 2,
+                name: "B".into(),
+            }],
+            true,
+        )
+        .unwrap();
+        assert!(only_low_list(&db).unwrap().is_empty());
+        set_muted(&db, 1, "A", false).unwrap();
+        assert!(only_low_list(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn moving_the_floor_never_replays_a_discount_already_seen() {
+        let pr = |d: u32| price(d, 10000 - i64::from(d) * 100);
+        // Floor 50: a 30% sale appears and is held back, but its state is stored.
+        let (a, st) = judge(Some(&prev(0, false)), &pr(30), None);
+        assert_eq!(a, Some(AlertKind::Sale));
+        assert!(!alert_passes(a.unwrap(), 30, 50, AlertMode::Any, false));
+        assert_eq!(st.discount, 30);
+        // The owner lowers the floor to 25: the same 30% is not a change, so nothing to alert.
+        let (a, st) = judge(Some(&st), &pr(30), None);
+        assert_eq!(a, None);
+        // Only a later increase alerts, and it passes the new floor.
+        let (a, _) = judge(Some(&st), &pr(40), None);
+        assert_eq!(a, Some(AlertKind::Sale));
+        assert!(alert_passes(a.unwrap(), 40, 25, AlertMode::Any, false));
+        // Raising the floor later does not alert either, and a held-back sale that ended and came
+        // back above the floor alerts as a new sale.
+        let (a, st) = judge(Some(&prev(30, false)), &pr(0), None);
+        assert_eq!(a, None);
+        let (a, _) = judge(Some(&st), &pr(60), None);
+        assert!(alert_passes(a.unwrap(), 60, 50, AlertMode::Any, false));
+    }
+
+    #[test]
+    fn a_lowest_ever_under_the_floor_still_alerts_once() {
+        let (a, st) = judge(Some(&prev(0, false)), &price(20, 8000), Some(8000));
+        assert_eq!(a, Some(AlertKind::Low));
+        assert!(alert_passes(AlertKind::Low, 20, 75, AlertMode::Any, false));
+        let (a, _) = judge(Some(&st), &price(20, 8000), Some(8000));
+        assert_eq!(a, None);
+    }
+
+    #[test]
+    fn alert_rules_are_validated_and_default_to_off() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!((min_alert_discount(&db), top_priority_always(&db)), (0, 0));
+        save_alert_rules(&db, 50, 25).unwrap();
+        assert_eq!(
+            (min_alert_discount(&db), top_priority_always(&db)),
+            (50, 25)
+        );
+        assert!(save_alert_rules(&db, 96, 0).is_err());
+        assert!(save_alert_rules(&db, 0, 7).is_err());
+        assert_eq!(
+            (min_alert_discount(&db), top_priority_always(&db)),
+            (50, 25)
+        );
+    }
+
+    #[test]
+    fn item_mode_is_stored_and_muted_and_only_low_never_overlap() {
+        let db = Db::open_in_memory().unwrap();
+        set_alert_mode(&db, 5, "Game", AlertMode::OnlyLow).unwrap();
+        assert_eq!(only_low_list(&db).unwrap(), vec![5]);
+        assert!(muted_list(&db).unwrap().is_empty());
+        // Muting takes it out of "only low" and uses the existing mute list.
+        set_alert_mode(&db, 5, "Game", AlertMode::Muted).unwrap();
+        assert!(only_low_list(&db).unwrap().is_empty());
+        assert_eq!(muted_list(&db).unwrap().len(), 1);
+        // Back to only low unmutes it.
+        set_alert_mode(&db, 5, "Game", AlertMode::OnlyLow).unwrap();
+        assert!(muted_list(&db).unwrap().is_empty());
+        assert_eq!(only_low_list(&db).unwrap(), vec![5]);
+        set_alert_mode(&db, 5, "Game", AlertMode::Any).unwrap();
+        assert!(only_low_list(&db).unwrap().is_empty());
+        assert!(set_alert_mode(&db, 0, "x", AlertMode::Any).is_err());
+    }
+
+    #[test]
+    fn mode_of_follows_the_base_game() {
+        let muted: HashSet<u32> = [1].into();
+        let low: HashSet<u32> = [2].into();
+        assert_eq!(
+            mode_of(&muted, &low, &details(10, Some(1))),
+            AlertMode::Muted
+        );
+        assert_eq!(
+            mode_of(&muted, &low, &details(10, Some(2))),
+            AlertMode::OnlyLow
+        );
+        assert_eq!(mode_of(&muted, &low, &details(2, None)), AlertMode::OnlyLow);
+        assert_eq!(mode_of(&muted, &low, &details(3, None)), AlertMode::Any);
     }
 }

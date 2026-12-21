@@ -18,7 +18,7 @@ export type CheckSummary = {
   empty?: "noAccount" | "nothingToWatch" | null;
 };
 export type WatchInfo = {
-  intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; running: boolean;
+  intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; topPriorityAlways: number; running: boolean;
   last: CheckSummary | null; nextDue: number;
 };
 type T = (k: TranslationKey, p?: Record<string, string | number>) => string;

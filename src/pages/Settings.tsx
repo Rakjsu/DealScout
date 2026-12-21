@@ -68,6 +68,13 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
     } catch (e) { setErr(errorText(e, t)); }
   }
 
+  async function saveRules(next: { minAlertDiscount?: number; topPriorityAlways?: number }) {
+    if (!watch) return;
+    const w = { ...watch, ...next };
+    setErr(""); setMsg("");
+    try { await api.saveAlertRules(w.minAlertDiscount, w.topPriorityAlways); await loadWatch(); } catch (e) { setErr(errorText(e, t)); }
+  }
+
   async function saveWatchSales(on: boolean) {
     setErr(""); setMsg("");
     try { await api.saveNotifySales(on); await loadWatch(); } catch (e) { setErr(errorText(e, t)); }
@@ -300,6 +307,21 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
               {[0, 10, 20, 30, 50].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.cheaperOff") : t("watch.cheaperOption", { n })}</option>)}
             </select>
           </label>
+          <label>
+            {t("watch.minDiscount")}
+            <select value={watch.minAlertDiscount} onChange={(e) => saveRules({ minAlertDiscount: Number(e.target.value) })}>
+              {[0, 25, 50, 75].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.minDiscountOff") : t("watch.minDiscountOption", { n })}</option>)}
+              {![0, 25, 50, 75].includes(watch.minAlertDiscount) && <option value={watch.minAlertDiscount}>{t("watch.minDiscountOption", { n: watch.minAlertDiscount })}</option>}
+            </select>
+          </label>
+          <p className="help">{t("watch.minDiscountHelp")}</p>
+          <label>
+            {t("watch.topPriority")}
+            <select value={watch.topPriorityAlways} onChange={(e) => saveRules({ topPriorityAlways: Number(e.target.value) })}>
+              {[0, 10, 25, 50, 100].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.topPriorityOff") : t("watch.topPriorityOption", { n })}</option>)}
+            </select>
+          </label>
+          <p className="help">{t("watch.topPriorityHelp")}</p>
           <p className="help">{has.ggdeals ? t("watch.cheaperHelp") : t("watch.cheaperHelpNoKey")}</p>
           <label>
             {t("watch.extraCost")}

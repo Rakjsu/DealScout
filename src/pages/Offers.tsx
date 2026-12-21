@@ -1,3 +1,4 @@
+import { AlertModeSelect, OnlyLowBadge } from "../lib/ViewControls";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -80,14 +81,14 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
                 <Fragment key={rowKey(a)}>
                   <tr id={"offer-" + rowKey(a).replace(/[^A-Za-z0-9_-]/g, "_")} className={flash === rowKey(a) ? "row-flash" : undefined}>
                     <td>{formatWhen(a.at, lang)}</td>
-                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
+                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(a.appid) === "onlyLow"} /></span></div></td>
                     <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "free" ? <span className="badge free">{t("offers.kindFree")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : t("offers.kindSale")}</td>
                     <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : a.kind === "bundle" ? t("offers.bundleSaving", { n: a.discount }) : a.kind === "released" ? "" : <span className="disc">{`-${a.discount}%`}</span>}</td>
                     <td className="num price">{a.currency ? formatPrice(a.price, a.currency, lang) : ""}</td>
                     <td className="actions">
                       <button onClick={() => openUrl(a.kind === "bundle" && a.url ? a.url : "https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
                       {a.url && a.kind !== "bundle" && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}
-                      <button className="link" onClick={() => muted.toggle(a.appid, a.name)}>{t(muted.isMuted(a.appid) ? "mute.unmute" : "mute.button")}</button>
+                      <AlertModeSelect mode={muted.modeOf(a.appid)} name={a.name} onChange={(m) => muted.setMode(a.appid, a.name, m)} />
                       <button className="link" onClick={() => toggleCompare(a)} aria-expanded={openRow === rowKey(a)}>{t("compare.button")}</button>
                     </td>
                   </tr>

@@ -10,13 +10,12 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 1º | **29 + 43** | Testar juntos os avisos, a bandeja e o clique na notificação | Já está pronto; é o mesmo teste (esperar uma checagem com algo em promoção e clicar no aviso). Falta só você confirmar. |
 | 2º | **76 + 75** | Testar no app: calendário de promoções e limpeza do cache | Já está pronto; falta você conferir. |
 | 3º | **77 + 78** | Ver no app: aviso de menor preço de jogo recém-adicionado e a linha "N promoções sem checar o menor preço" | Já está pronto; aparece sozinho com o uso (melhor numa promoção grande). |
-| 4º | **81** | Piso de desconto para avisar | Mantém a confiança nos avisos com 689 desejos e 2.400 DLCs. |
-| 5º | **82** | Prioridade e data de adição da lista de desejos | Aproveita o que a Steam já devolve; melhor depois do piso (81). |
-| 6º | **83** | Bandeja com contagem viva e "Ver ofertas" | Muito barato; confirma que a checagem está rodando. |
-| 7º | **84** | Idade dos preços e botão "Atualizar" em Melhores ofertas | Pequeno; evita decidir compra com dado velho. |
-| 8º | **85** | Respeitar 429/Retry-After da Steam | Robustez; só rende quando o limite acontece. |
-| 9º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 10º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 4º | **81 + 82** | Ver no app: piso de avisos, modo por item e a ordem da Steam na lista de desejos | Já está pronto; o piso e o top N só mudam algo quando você os ligar em Configurações. |
+| 5º | **83** | Bandeja com contagem viva e "Ver ofertas" | Muito barato; confirma que a checagem está rodando. |
+| 6º | **84** | Idade dos preços e botão "Atualizar" em Melhores ofertas | Pequeno; evita decidir compra com dado velho. |
+| 7º | **85** | Respeitar 429/Retry-After da Steam | Robustez; só rende quando o limite acontece. |
+| 8º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 9º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -33,6 +32,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 75 | 🟡 | Uma vez por dia apaga do cache entradas com mais de 120 dias (acima do maior prazo de validade, 90 dias), sem tocar no que o app usa sem internet, e libera o espaço. Card "Cache" em Configurações com o tamanho do banco, a última limpeza e "Limpar cache antigo agora". Falta conferir no app. | O banco não cresce sem fim. |
 | 77 | 🟡 | Depois da primeira checagem, jogo ou DLC que aparece pela primeira vez já em promoção e no menor preço da história gera o aviso (ou "Grátis agora"), no máximo 10 por checagem, os melhores primeiro. A primeira checagem e a troca de moeda continuam sem aviso. Falta um caso real. | O aviso mais valioso deixa de ser engolido quando você acabou de adicionar o jogo. |
 | 78 | 🟡 | Com mais de 500 itens em promoção, metade das consultas de menor preço vai para os maiores descontos e a outra metade roda entre os que estão há mais tempo sem consulta, até cobrir todos. Configurações mostra "N promoções sem checar o menor preço" quando sobra algum. Falta ver numa promoção grande. | Nas liquidações grandes nenhuma promoção fica sem checar o menor preço. |
+| 81 | 🟡 | Configurações ganhou "Avisar promoções a partir de" (0/25/50/75%, padrão 0 = como antes). Abaixo do piso a promoção comum não notifica; menor preço da história e "Grátis agora" sempre avisam. Cada item tem um seletor: qualquer promoção / só o menor preço (precisa da chave do GG.deals) / silenciado, com selo "Só o menor preço". Mudar o piso não dispara aviso atrasado. O "mais barato fora", pacotes e lançamentos seguem as próprias regras. | Menos ruído com 689 desejos e ~2.400 DLCs, sem perder o importante. |
+| 82 | 🟡 | A lista de desejos guarda a ordem e a data em que você adicionou cada item na Steam: novas ordenações "Minha ordem na Steam" e "Esperando há mais tempo", e "Na sua lista desde {data}". "Sempre avisar os N primeiros da minha lista" (0/10/25/50/100, padrão desligado) faz os primeiros da sua ordem ignorarem o piso. | O mais desejado deixa de valer igual ao 600º. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -48,14 +49,12 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 81 | ⬜ | Configuração global "só avisar a partir de N% ou no menor da história" e modo por item (qualquer promoção / só menor da história / silenciado). Itens abaixo do piso continuam julgados e gravados, só não notificam. Hoje `judge` devolve `Sale` para qualquer aumento de desconto, sem piso (`src-tauri/src/watch.rs:145`), e `save_settings` (~`watch.rs:914`) só guarda horas, avisos, bandeja e `cheaper_pct`; `minDiscount` existe só como filtro de tela em `deals.ts`. Cuidar do estado `Prev` ao subir o piso para não disparar aviso atrasado. É piso global, não preço-alvo por item. Sem API/ToS. | Com 689 desejos e ~2.400 DLCs, avisos de 5% afogam o importante; menos ruído evita desligar as notificações. | P-M |
 | 85 | ⬜ | Ao receber 429 (ou 403 de limite) ler `Retry-After`, pausar todas as chamadas à Steam por esse tempo (teto ~15 min) guardando no banco; checagem e scan terminam com "Steam limitou; retomo às HH:MM" e retomam do cache. Hoje `get_query` usa `error_for_status` e perde o `Retry-After` (`src-tauri/src/sources/steam.rs` ~1410-1424), com `RETRY_DELAY` fixo e `FAIL_STREAK` só em memória (~187 e 863-891); só `augmented.rs` trata `Retry-After`. Nunca menos de 1,5 s entre chamadas; teto para não travar a checagem; teste com mock de 429 como o de `augmented.rs`. | Um 429 no meio não deixa uma oferta boa sem checar naquela rodada (IP compartilhado/VPN limita mais cedo). | M |
 
 ## D. Lista de desejos e telas
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 82 | ⬜ | Guardar `priority` e `date_added` que a Steam já devolve; ordenar por "minha ordem na Steam" e "esperando há mais tempo", e fazer os N primeiros sempre notificarem mesmo com piso de desconto (81). Hoje a fixture `src-tauri/tests/fixtures/steam_wishlist.json` traz os campos, mas `parse_wishlist` (`src-tauri/src/sources/steam.rs` ~103-122) devolve só `Vec<u32>` e `SortKey` (`src/lib/dlcView.ts:5`) só tem name/discount/savings/price; nenhum uso de `priority` fora de comentários em `watch.rs`. Muda o formato do cache `wishlist:{steamid}` (migrar ou invalidar); `priority` 0 = sem ordem. Mesma chamada IWishlistService, sem custo extra de rate limit. | Você já ranqueou 689 itens na Steam e o app descarta isso; o mais desejado deixa de valer igual ao 600º. | M |
 | 83 | ⬜ | Tooltip do ícone da bandeja passa de "DealScout" fixo para "N em promoção · M no menor preço · checado às HH:MM", atualizado a cada checagem; o menu da bandeja ganha "Ver ofertas", que abre a aba Melhores ofertas. Hoje `.tooltip("DealScout")` é fixo (`src-tauri/src/lib.rs:73`), não há `set_tooltip` em `src-tauri/src` e o resumo da checagem está em `run_and_emit` (~`watch.rs:1172`). O tooltip do Windows corta em 128 caracteres; textos novos en + pt-BR via i18n. Só dados locais. | Passar o mouse já responde "tem algo bom hoje?" e confirma que a checagem está rodando. | P |
 | 84 | ⬜ | No alto de Melhores ofertas mostrar "Preços de HH:MM (há N h)", destacar quando passa do dobro do intervalo de checagem e ter "Atualizar preços" ao lado, com a contagem de itens sem preço atualizado. Hoje o cabeçalho não tem data (`src/pages/Deals.tsx:105-110`) e a data da última checagem só aparece em `Settings.tsx` (~286); o backend já tem `last_summary` (~`watch.rs:929`) e o evento `watch-updated`. Sem API nova; só texto en + pt-BR e limiar baseado em `intervalHours`. | Você decide a compra nessa tela sabendo de quando são os preços. | P |
 

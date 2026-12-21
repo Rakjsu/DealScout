@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, errorText, type AppDetails } from "../lib/api";
+import { api, errorText, type AppDetails, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
-import { discountOf, loadPref, savePref, sortItems, type SortKey } from "../lib/dlcView";
-import { DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { discountOf, loadPref, savePref } from "../lib/dlcView";
+import { WISH_SORT_KEYS, entryMap, isWishSortKey, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
+import { AlertModeSelect, DiscountSelect, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
@@ -26,6 +27,8 @@ const VIEW_KEY = "dealscout_wishlist_view";
 export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<AppDetails[] | null>(null);
+  const [entries, setEntries] = useState<WishlistEntry[]>([]);
+  const entryById = useMemo(() => entryMap(entries), [entries]);
   const [failed, setFailed] = useState(0);
   const cmp = useCompare();
   const extra = useExtraCost();
@@ -43,8 +46,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [err, setErr] = useState("");
   const [savedAt, setSavedAt] = useState(0);
   const [view, setView] = useState(() => {
-    const v = loadPref(VIEW_KEY, { sort: "discount" as SortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true });
-    return { ...v, sort: isSortKey(v.sort) ? v.sort : ("discount" as SortKey) };
+    const v = loadPref(VIEW_KEY, { sort: "discount" as WishSortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true });
+    return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
 
@@ -58,7 +61,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     setLoading(true); setErr(""); setFailed(0); setProgress(null);
     try {
       const r = await api.getWishlist(steamLanguage(lang), fresh);
-      setItems(r.items); setFailed(r.failed); setSavedAt(r.savedAt);
+      setItems(r.items); setEntries(r.entries ?? []); setFailed(r.failed); setSavedAt(r.savedAt);
     }
     catch (e) { setErr(errorText(e, t)); }
     finally { setLoading(false); }
@@ -72,6 +75,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
       if (!live) return;
       if (!r) { if (autoLoad) load(); return; }
       setItems((cur) => cur ?? r.items);
+      setEntries((cur) => (cur.length ? cur : r.entries ?? []));
       setFailed((f) => f || r.failed);
       setSavedAt((s) => s || r.savedAt);
       load();
@@ -89,16 +93,16 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   }, [items, compared, cmp.results, extra]);
   const saving = (d: AppDetails) => savings.get(d.appid) ?? null;
   const filtered = useMemo(() => {
-    const list = sortItems(
+    const list = sortWishlist(
       (items ?? []).filter((d) =>
         (view.minDiscount === 0 || discountOf(d) >= view.minDiscount) &&
         (!view.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
-      view.sort, lang,
+      entryById, view.sort, lang,
     );
     if (!(compared && view.byOutside)) return list;
     // Biggest saving outside Steam first; items with none keep their order after them (stable sort).
     return [...list].sort((a, b) => (saving(b)?.amount ?? -1) - (saving(a)?.amount ?? -1));
-  }, [items, view, lang, lows, compared, savings]);
+  }, [items, view, lang, lows, compared, savings, entryById]);
   const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
   // Muted items leave last so "N hidden" counts only what would otherwise show.
   const { kept: shown, hidden: mutedHidden } = useMemo(
@@ -128,7 +132,7 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
         <>
           <div className="controls">
             <SearchBox value={query} onChange={setQuery} />
-            <SortSelect value={view.sort} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
+            <SortSelect value={view.sort} keys={WISH_SORT_KEYS} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
             {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
@@ -158,12 +162,12 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}</span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help"> · {t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
                         <PriceCells d={d} />
                         {compared && <CompareCells d={d} c={c} saving={s} />}
                         <td className="actions">
                           <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
-                          <button className="link" onClick={() => muted.toggle(d.appid, d.name)}>{t(muted.isMuted(d.appid) ? "mute.unmute" : "mute.button")}</button>
+                          <AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} onChange={(m) => muted.setMode(d.appid, d.name, m)} />
                           <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
                         </td>
                       </tr>
