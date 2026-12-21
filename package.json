@@ -1,7 +1,7 @@
 {
   "name": "dealscout",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Steam wishlist and missing-DLC price tracker",
   "license": "MIT",
   "author": "DealScout contributors",
