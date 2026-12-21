@@ -289,6 +289,8 @@ export const en = {
   "watch.never": "No check yet: the first one starts about a minute and a half after the app opens.",
   "watch.last": "Last check: {when} · {n} prices · {alerts} alerts",
   "watch.next": "next: {when}",
+  "watch.uncheckedLowsOne": "1 sale not checked against its lowest price this round (it is next in line).",
+  "watch.uncheckedLows": "{n} sales not checked against their lowest price this round (they are next in line).",
   "watch.failed": "{n} items could not be checked in the last run.",
   "search.label": "Search game",
   "search.clear": "Clear search",

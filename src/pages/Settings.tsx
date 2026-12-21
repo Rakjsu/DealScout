@@ -10,6 +10,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@tauri
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
 import { sourceErrorText } from "../lib/errors";
 import { copyText } from "../lib/clipboard";
+import { plural } from "../lib/ViewControls";
 import { useMuted } from "../lib/useMuted";
 import type { UpdaterState } from "../lib/useUpdater";
 import { languages, useI18n, type LangCode } from "../i18n";
@@ -285,6 +286,9 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
           {watch.last?.empty && <p className="help">{checkResultText(watch.last, t)}</p>}
           {watch.last?.error && <p className="error" role="alert">{summaryErrorText(watch.last, t)}</p>}
           {watch.last && watch.last.failed > 0 && <p className="help">{t("watch.failed", { n: watch.last.failed })}</p>}
+          {watch.last && (watch.last.uncheckedLows ?? 0) > 0 && (
+            <p className="help">{plural(t, watch.last.uncheckedLows ?? 0, "watch.uncheckedLowsOne", "watch.uncheckedLows")}</p>
+          )}
           <button onClick={checkNow} disabled={watch.running}>{t("watch.checkNow")}</button>
           <LiveStatus block className="help" text={notifyPerm ? t(notifyStateKey(notifyPerm)) : ""} />
           <button onClick={testNotification} disabled={testBusy}>{t("watch.test.button")}</button>

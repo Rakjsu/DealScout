@@ -12,6 +12,8 @@ export type CheckSummary = {
   at: number; checked: number; failed: number; alerts: Alert[]; error: ErrorInfo | null;
   /** Failures besides `error` (a second source that also failed). */
   moreErrors?: number;
+  /** On-sale items whose lowest price was not looked up this round (over the GG.deals budget). */
+  uncheckedLows?: number;
   /** Why nothing was checked: no SteamID saved, or an empty wishlist and no scan yet. */
   empty?: "noAccount" | "nothingToWatch" | null;
 };

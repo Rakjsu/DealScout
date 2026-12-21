@@ -289,6 +289,8 @@ export const ptBR: Record<TranslationKey, string> = {
   "watch.never": "Nenhuma checagem ainda: a primeira começa cerca de um minuto e meio depois de abrir o app.",
   "watch.last": "Última checagem: {when} · {n} preços · {alerts} avisos",
   "watch.next": "próxima: {when}",
+  "watch.uncheckedLowsOne": "1 promoção sem checar o menor preço nesta rodada (é a próxima da fila).",
+  "watch.uncheckedLows": "{n} promoções sem checar o menor preço nesta rodada (são as próximas da fila).",
   "watch.failed": "{n} itens não puderam ser checados na última vez.",
   "search.label": "Buscar jogo",
   "search.clear": "Limpar busca",

@@ -112,15 +112,32 @@ pub struct CheckSummary {
     /// How many failures besides `error` (the first one) the check hit; `error` keeps one object.
     #[serde(default)]
     pub more_errors: u32,
+    /// On-sale items whose lowest-price history was not looked up in this check (over the GG.deals
+    /// budget; the rotation reaches them in later checks).
+    #[serde(default)]
+    pub unchecked_lows: u32,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
 /// change) only records a baseline, so turning the feature on never floods notifications. A sale
 /// alerts when the discount appears or grows; "lowest ever" alerts once per sale.
+#[cfg(test)]
 pub fn judge(
     prev: Option<&Prev>,
     p: &Price,
     history_low: Option<i64>,
+) -> (Option<AlertKind>, Prev) {
+    judge_with(prev, p, history_low, false)
+}
+
+/// `judge` with one extra rule (item 77): when `announce_new` is set, an item never seen before
+/// (no stored state at all, not merely another currency) that is on sale at its lowest price ever
+/// alerts "lowest" once. A new item on an ordinary sale still only records the baseline.
+pub fn judge_with(
+    prev: Option<&Prev>,
+    p: &Price,
+    history_low: Option<i64>,
+    announce_new: bool,
 ) -> (Option<AlertKind>, Prev) {
     let on_sale = p.discount_percent > 0;
     let is_low = on_sale && history_low.is_some_and(|h| p.final_ <= h);
@@ -132,11 +149,13 @@ pub fn judge(
         // Not judged here: the caller fills it from judge_cheaper (None keeps the stored one).
         cheaper: prev.and_then(|q| q.cheaper),
     };
+    let is_new = prev.is_none();
     let Some(prev) = prev.filter(|q| q.currency == p.currency) else {
-        // A sale already running at the first sighting never alerts "lowest", even when its
+        // A sale already running at the first sighting never alerts "lowest" again, even when its
         // history was not looked up this time (it would look new on a later check).
         next.low_notified = is_low || (on_sale && history_low.is_none());
-        return (None, next);
+        let alert = (is_new && announce_new && is_low).then_some(AlertKind::Low);
+        return (alert, next);
     };
     // Kept while the sale lasts; a new sale may alert again.
     next.low_notified = on_sale && (prev.low_notified || is_low);
@@ -147,6 +166,52 @@ pub fn judge(
         return (Some(AlertKind::Sale), next);
     }
     (None, next)
+}
+
+/// Most "new item at its lowest price" alerts one check may raise; the rest only record the baseline.
+pub const MAX_NEW_ALERTS: usize = 10;
+/// Setting written when the first successful baseline of this install exists.
+pub const BASELINE_SETTING: &str = "baseline_done_at";
+
+/// Allowance for the "new item at its lowest" alerts of one check.
+#[derive(Debug)]
+pub struct NewBudget {
+    /// False before the install has a baseline (the very first check stays silent).
+    pub enabled: bool,
+    pub left: usize,
+    /// New items at their lowest that were over the cap (silent, never re-alerted).
+    pub dropped: u32,
+}
+
+impl NewBudget {
+    pub fn new(enabled: bool, cap: usize) -> Self {
+        Self {
+            enabled,
+            left: cap,
+            dropped: 0,
+        }
+    }
+}
+
+/// `judge_with` under the per-check cap. Muted items (`silent`) never use the allowance.
+pub fn judge_capped(
+    prev: Option<&Prev>,
+    p: &Price,
+    history_low: Option<i64>,
+    silent: bool,
+    budget: &mut NewBudget,
+) -> (Option<AlertKind>, Prev) {
+    let announce = budget.enabled && !silent && budget.left > 0;
+    let (alert, next) = judge_with(prev, p, history_low, announce);
+    if prev.is_none() && budget.enabled && !silent {
+        if alert.is_some() {
+            budget.left -= 1;
+        } else if !announce && p.discount_percent > 0 && history_low.is_some_and(|h| p.final_ <= h)
+        {
+            budget.dropped += 1;
+        }
+    }
+    (alert, next)
 }
 
 /// A paid item that costs nothing right now: 100% off a base price above zero. Free-to-play items
@@ -293,6 +358,127 @@ pub fn judge_cheaper(
         return (Some(now), Some(now));
     }
     (None, Some(old))
+}
+
+/// Setting holding the rotation cursor: JSON map appid -> unix seconds of the last lowest-price lookup.
+const LOOKUP_AT_SETTING: &str = "low_lookup_at";
+/// Cursor entries older than this are dropped (the item is treated as never looked up).
+const LOOKUP_AT_KEEP: i64 = 90 * 86_400;
+
+/// An on-sale item that may need a lowest-price lookup this check.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LowCandidate {
+    pub appid: u32,
+    pub discount: u32,
+    /// Never seen by a check before: its baseline is decided now, so it goes first.
+    pub is_new: bool,
+}
+
+/// Picks the GG.deals lowest-price lookups of one check, at most `budget`. Half of the budget
+/// (rounded up) goes to the top of the list (new items, then the biggest discounts); the rest goes
+/// to the items looked up longest ago (never looked up first), so every on-sale item is reached
+/// after enough checks. Returns (ids to look up, how many candidates were left out).
+pub fn pick_lookups(
+    cands: &[LowCandidate],
+    last_at: &HashMap<u32, i64>,
+    budget: usize,
+) -> (Vec<u32>, usize) {
+    let mut top: Vec<LowCandidate> = cands.to_vec();
+    top.sort_by(|a, b| {
+        b.is_new
+            .cmp(&a.is_new)
+            .then(b.discount.cmp(&a.discount))
+            .then(a.appid.cmp(&b.appid))
+    });
+    top.dedup_by_key(|c| c.appid);
+    let total = top.len();
+    if total <= budget {
+        return (top.into_iter().map(|c| c.appid).collect(), 0);
+    }
+    let top_n = budget.div_ceil(2);
+    let mut rest = top.split_off(top_n);
+    rest.sort_by(|a, b| {
+        let (la, lb) = (
+            last_at.get(&a.appid).copied().unwrap_or(i64::MIN),
+            last_at.get(&b.appid).copied().unwrap_or(i64::MIN),
+        );
+        la.cmp(&lb)
+            .then(b.discount.cmp(&a.discount))
+            .then(a.appid.cmp(&b.appid))
+    });
+    rest.truncate(budget - top_n);
+    let mut ids: Vec<u32> = top.iter().map(|c| c.appid).collect();
+    ids.extend(rest.iter().map(|c| c.appid));
+    (ids, total - budget)
+}
+
+/// Ids the previous check already looked at (stored or not), so an item that only now has a state
+/// (its batch failed before) is not mistaken for a newly added one.
+const SEEN_IDS_SETTING: &str = "seen_ids";
+
+fn load_seen(db: &Db) -> HashSet<u32> {
+    db.get_setting(SEEN_IDS_SETTING)
+        .ok()
+        .flatten()
+        .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Merges `ids` into the stored set: a degraded check (wishlist fetch failed) must not make
+/// items that still have no state look new again.
+fn store_seen(db: &Db, ids: &[u32]) {
+    let mut all = load_seen(db);
+    all.extend(ids.iter().copied());
+    let mut all: Vec<u32> = all.into_iter().collect();
+    all.sort_unstable();
+    let joined = all.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let _ = db.set_setting(SEEN_IDS_SETTING, &joined);
+}
+
+/// A first sighting that was not looked up (over the budget, or the lookup failed) has no history
+/// to compare, so it must stay eligible for the rotation instead of being marked as "already low".
+pub fn reopen_unlooked(next: &mut Prev, first_sighting: bool, looked_up: bool) {
+    if first_sighting && !looked_up {
+        next.low_notified = false;
+    }
+}
+
+/// Order in which items spend the per-check alert allowance: free first, then bigger discounts,
+/// appid last so it is the same on every run.
+fn new_alert_order(a: &AppDetails, b: &AppDetails) -> std::cmp::Ordering {
+    let key = |d: &AppDetails| {
+        let p = d.price.as_ref();
+        (
+            p.is_some_and(|p| is_free_now(d, p)),
+            p.map_or(0, |p| p.discount_percent),
+        )
+    };
+    key(b).cmp(&key(a)).then(a.appid.cmp(&b.appid))
+}
+
+fn load_lookup_at(db: &Db) -> HashMap<u32, i64> {
+    db.get_setting(LOOKUP_AT_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+/// Stamps `ids` as looked up at `at` and drops stale entries; a failed write only costs rotation order.
+fn store_lookup_at(db: &Db, mut map: HashMap<u32, i64>, ids: &[u32], at: i64) {
+    for &id in ids {
+        map.insert(id, at);
+    }
+    map.retain(|_, t| at - *t < LOOKUP_AT_KEEP);
+    if let Ok(j) = serde_json::to_string(&map) {
+        let _ = db.set_setting(LOOKUP_AT_SETTING, &j);
+    }
+}
+
+/// Whether this install already has its first baseline: the marker setting, or (installs from
+/// before the marker existed) any stored item state.
+fn baseline_done(db: &Db, prev: &HashMap<u32, Prev>) -> bool {
+    !prev.is_empty() || db.get_setting(BASELINE_SETTING).ok().flatten().is_some()
 }
 
 /// Which wishlist ids join the GG.deals lookup for the "cheaper" check: fresh wishlist items with
@@ -1043,20 +1229,33 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
     // alerts and stay out of the GG.deals lookups.
     let muted: HashSet<u32> = muted_list(db)?.into_iter().map(|m| m.appid).collect();
-    // History only matters for items on sale that have not alerted "lowest" yet; the biggest
-    // discounts first (and a stable order) when the quota cap applies.
-    let mut on_sale: Vec<(u32, u32)> = audible(&fresh, &muted)
+    // History only matters for items on sale that have not alerted "lowest" yet. Over the quota the
+    // pick is half top (new, biggest discounts), half rotation by oldest lookup (item 78).
+    let baseline = baseline_done(db, &prev);
+    let seen = load_seen(db);
+    let cands: Vec<LowCandidate> = audible(&fresh, &muted)
         .iter()
         .filter_map(|d| Some((d.appid, d.price.as_ref()?.discount_percent)))
         .filter(|&(id, disc)| disc > 0 && prev.get(&id).is_none_or(|q| !q.low_notified))
+        .map(|(appid, discount)| LowCandidate {
+            appid,
+            discount,
+            is_new: !prev.contains_key(&appid) && !seen.contains(&appid),
+        })
         .collect();
-    on_sale.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let lookups: Vec<u32> = on_sale
-        .into_iter()
-        .take(MAX_LOW_LOOKUPS)
-        .map(|(id, _)| id)
-        .collect();
+    let lookup_at = load_lookup_at(db);
+    let (lookups, left_out) = pick_lookups(&cands, &lookup_at, MAX_LOW_LOOKUPS);
+    s.unchecked_lows = u32::try_from(left_out).unwrap_or(u32::MAX);
+    if left_out > 0 {
+        log::info!(
+            "price check: {left_out} on-sale items left out of the lowest-price lookup (cap {MAX_LOW_LOOKUPS}); rotation reaches them next"
+        );
+    }
     let gg_key = secrets::get(secrets::GGDEALS_KEY)?;
+    if gg_key.is_none() {
+        // Nothing is looked up without a key, so nothing is "left out" either.
+        s.unchecked_lows = 0;
+    }
     let threshold = cheaper_pct(db);
     let mut extra_lookups: Vec<u32> = Vec::new();
     if threshold > 0 && gg_key.is_some() {
@@ -1077,6 +1276,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         extra_lookups = extra;
     }
     let mut lows = HashMap::new();
+    let mut looked: HashSet<u32> = HashSet::new();
     // Two separate lookups: a failure in the extra wishlist part must not drop the lowest-ever
     // data of the on-sale items (they are cached for 6h, so the second call is cheap on retry).
     if let Some(key) = &gg_key {
@@ -1089,10 +1289,21 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                 .prices(db, key, ids, &cc, false)
                 .await
             {
-                Ok(m) => lows.extend(m),
+                Ok(m) => {
+                    looked.extend(m.keys().copied());
+                    if std::ptr::eq(ids, &lookups) {
+                        store_lookup_at(db, lookup_at.clone(), ids, s.at);
+                    }
+                    lows.extend(m)
+                }
                 Err(e) => note_error(&mut errors, e, Source::GgDeals),
             }
         }
+    }
+    if gg_key.is_some() {
+        // What really went unchecked: candidates whose lookup did not come back (cap or failure).
+        let missing = cands.iter().filter(|c| !looked.contains(&c.appid)).count();
+        s.unchecked_lows = u32::try_from(missing).unwrap_or(u32::MAX);
     }
     let priced: HashMap<u32, &AppDetails> = fresh.iter().map(|d| (d.appid, *d)).collect();
     // Release alerts judge every item, priced or not (an unreleased item usually has no price).
@@ -1100,6 +1311,10 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     s.alerts.extend(released);
     store_release_state(db, &release_states)?;
     let mut states = Vec::new();
+    let mut new_budget = NewBudget::new(baseline, MAX_NEW_ALERTS);
+    let mut no_new_alerts = NewBudget::new(false, 0);
+    let mut fresh = fresh;
+    fresh.sort_by(|a, b| new_alert_order(a, b));
     for d in fresh {
         let Some(p) = &d.price else { continue };
         s.checked += 1;
@@ -1109,7 +1324,16 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .filter(|g| g.currency == p.currency)
             .and_then(|g| g.historical_retail);
         let silent = is_muted(&muted, d);
-        let (alert, mut next) = judge(prev.get(&d.appid), p, low);
+        let budget = if seen.contains(&d.appid) && !prev.contains_key(&d.appid) {
+            &mut no_new_alerts
+        } else {
+            &mut new_budget
+        };
+        let (alert, mut next) = judge_capped(prev.get(&d.appid), p, low, silent, budget);
+        if !silent {
+            let had_state = prev.get(&d.appid).is_some_and(|q| q.currency == p.currency);
+            reopen_unlooked(&mut next, !had_state, looked.contains(&d.appid));
+        }
         let alert = free_alert(alert, d, p);
         let mut cheaper_alert = None;
         let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
@@ -1123,6 +1347,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         s.alerts
             .extend(item_alerts(d, p, silent, alert, cheaper_alert));
         states.push((d.appid, next));
+    }
+    if new_budget.dropped > 0 {
+        log::info!(
+            "price check: {} new items at their lowest price over the cap of {MAX_NEW_ALERTS}, recorded without alert",
+            new_budget.dropped
+        );
     }
     match bundle_step(&steam, db, &cc, &priced, &muted, threshold).await {
         Ok(a) => s.alerts.extend(a),
@@ -1157,6 +1387,10 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     // Last on purpose: a panic in the steps above must leave the baseline as it was, so the same
     // discounts are alerted again by the next check.
     store_prev(db, &states)?;
+    store_seen(db, &ids);
+    if !states.is_empty() && db.get_setting(BASELINE_SETTING)?.is_none() {
+        db.set_setting(BASELINE_SETTING, &s.at.to_string())?;
+    }
     set_errors(s, errors);
     Ok(())
 }
@@ -1521,6 +1755,242 @@ mod tests {
         let a = item_alerts(&d, &price(100, 0), false, Some(AlertKind::Free), None);
         log_alerts(&db, 100, &a).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert.kind, AlertKind::Free);
+    }
+
+    #[test]
+    fn new_item_at_its_lowest_alerts_once_after_the_baseline() {
+        let p = price(50, 5000);
+        let mut b = NewBudget::new(true, 10);
+        let (a, n) = judge_capped(None, &p, Some(5000), false, &mut b);
+        assert_eq!(a, Some(AlertKind::Low));
+        assert!(n.low_notified, "not re-alerted by the next check");
+        assert_eq!(judge(Some(&n), &p, Some(5000)).0, None);
+    }
+
+    #[test]
+    fn new_item_before_the_baseline_is_silent() {
+        let mut b = NewBudget::new(false, 10);
+        let (a, n) = judge_capped(None, &price(50, 5000), Some(5000), false, &mut b);
+        assert_eq!(a, None);
+        assert!(n.low_notified);
+        assert_eq!(b.left, 10);
+    }
+
+    #[test]
+    fn new_item_on_an_ordinary_sale_or_without_history_is_silent() {
+        let mut b = NewBudget::new(true, 10);
+        assert_eq!(
+            judge_capped(None, &price(50, 5000), Some(4000), false, &mut b).0,
+            None
+        );
+        assert_eq!(
+            judge_capped(None, &price(50, 5000), None, false, &mut b).0,
+            None
+        );
+        assert_eq!(
+            judge_capped(None, &price(0, 5000), Some(5000), false, &mut b).0,
+            None
+        );
+        assert_eq!((b.left, b.dropped), (10, 0));
+    }
+
+    #[test]
+    fn new_item_alerts_are_capped_per_check() {
+        let mut b = NewBudget::new(true, 2);
+        let p = price(50, 5000);
+        let alerts: Vec<_> = (0..4)
+            .map(|_| judge_capped(None, &p, Some(5000), false, &mut b))
+            .collect();
+        assert_eq!(alerts.iter().filter(|(a, _)| a.is_some()).count(), 2);
+        assert_eq!(b.dropped, 2);
+        assert!(
+            alerts[3].1.low_notified,
+            "the excess is recorded, never alerted later"
+        );
+    }
+
+    #[test]
+    fn muted_new_items_alert_nothing_and_keep_the_allowance() {
+        let mut b = NewBudget::new(true, 1);
+        let (a, n) = judge_capped(None, &price(50, 5000), Some(5000), true, &mut b);
+        assert_eq!((a, b.left, b.dropped), (None, 1, 0));
+        assert!(n.low_notified);
+    }
+
+    #[test]
+    fn another_currency_or_stored_state_does_not_count_as_new() {
+        let mut b = NewBudget::new(true, 10);
+        let mut usd = prev(0, false);
+        usd.currency = "EUR".into();
+        assert_eq!(
+            judge_capped(Some(&usd), &price(50, 5000), Some(5000), false, &mut b).0,
+            None
+        );
+        // Stored state of the same currency follows the normal rule (not the new-item one).
+        assert_eq!(
+            judge_capped(
+                Some(&prev(0, false)),
+                &price(50, 5000),
+                Some(5000),
+                false,
+                &mut b
+            )
+            .0,
+            Some(AlertKind::Low)
+        );
+        assert_eq!(b.left, 10);
+    }
+
+    #[test]
+    fn new_item_free_now_becomes_the_free_alert() {
+        let p = price(100, 0);
+        let mut d = details(1, None);
+        d.price = Some(p.clone());
+        let mut b = NewBudget::new(true, 10);
+        let (a, _) = judge_capped(None, &p, Some(0), false, &mut b);
+        assert_eq!(a, Some(AlertKind::Low));
+        assert_eq!(free_alert(a, &d, &p), Some(AlertKind::Free));
+    }
+
+    #[test]
+    fn baseline_is_derived_from_stored_state_or_the_marker() {
+        let db = Db::open_in_memory().unwrap();
+        let none = HashMap::new();
+        assert!(!baseline_done(&db, &none));
+        db.set_setting(BASELINE_SETTING, "1").unwrap();
+        assert!(baseline_done(&db, &none));
+        let db2 = Db::open_in_memory().unwrap();
+        let existing = HashMap::from([(7, prev(0, false))]);
+        assert!(
+            baseline_done(&db2, &existing),
+            "installs from before the marker"
+        );
+    }
+
+    fn cand(appid: u32, discount: u32) -> LowCandidate {
+        LowCandidate {
+            appid,
+            discount,
+            is_new: false,
+        }
+    }
+
+    #[test]
+    fn lookups_under_the_budget_are_all_kept() {
+        let c = [cand(1, 10), cand(2, 90)];
+        let (ids, out) = pick_lookups(&c, &HashMap::new(), 5);
+        assert_eq!((ids, out), (vec![2, 1], 0));
+    }
+
+    #[test]
+    fn lookup_budget_is_half_top_half_oldest() {
+        // Discounts fall with the id; ids 5..8 were looked up earlier than 3 and 4.
+        let c: Vec<_> = (1..=8).map(|i| cand(i, 90 - i * 5)).collect();
+        let seen = HashMap::from([(3, 500), (4, 600), (5, 100), (6, 200), (7, 300)]);
+        let (ids, out) = pick_lookups(&c, &seen, 4);
+        // Top 2 by discount (1, 2); then the oldest: never looked up (8), then 5.
+        assert_eq!(ids, vec![1, 2, 8, 5]);
+        assert_eq!(out, 4);
+    }
+
+    #[test]
+    fn new_items_go_to_the_top_of_the_budget() {
+        let mut c: Vec<_> = (1..=6).map(|i| cand(i, 50)).collect();
+        c[5].is_new = true;
+        c[5].discount = 5;
+        let (ids, _) = pick_lookups(&c, &HashMap::new(), 2);
+        assert_eq!(ids[0], 6);
+    }
+
+    #[test]
+    fn rotation_reaches_every_item_and_never_passes_the_budget() {
+        let c: Vec<_> = (1..=23).map(|i| cand(i, 1 + i % 7)).collect();
+        let mut seen: HashMap<u32, i64> = HashMap::new();
+        let mut covered: HashSet<u32> = HashSet::new();
+        let mut rounds = 0;
+        while covered.len() < c.len() {
+            rounds += 1;
+            assert!(rounds <= 12, "rotation must finish");
+            let (ids, _) = pick_lookups(&c, &seen, 6);
+            assert!(ids.len() <= 6);
+            for id in &ids {
+                seen.insert(*id, rounds as i64);
+                covered.insert(*id);
+            }
+        }
+    }
+
+    #[test]
+    fn rotation_cursor_survives_between_checks() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(load_lookup_at(&db).is_empty());
+        store_lookup_at(&db, load_lookup_at(&db), &[1, 2], 1_000_000);
+        store_lookup_at(&db, load_lookup_at(&db), &[3], 1_000_100);
+        let m = load_lookup_at(&db);
+        assert_eq!((m.get(&1), m.get(&3)), (Some(&1_000_000), Some(&1_000_100)));
+        // Stale entries are dropped.
+        store_lookup_at(
+            &db,
+            load_lookup_at(&db),
+            &[4],
+            1_000_100 + LOOKUP_AT_KEEP + 1,
+        );
+        assert_eq!(
+            load_lookup_at(&db).keys().copied().collect::<Vec<_>>(),
+            vec![4]
+        );
+    }
+
+    #[test]
+    fn item_left_out_keeps_its_state_and_alerts_when_reached() {
+        // Not looked up (no history): the stored state stays eligible for "lowest".
+        let (a, n) = judge(Some(&prev(0, false)), &price(50, 5000), None);
+        assert_eq!(a, Some(AlertKind::Sale));
+        assert!(!n.low_notified);
+        let (a, _) = judge(Some(&n), &price(50, 5000), Some(5000));
+        assert_eq!(a, Some(AlertKind::Low));
+    }
+
+    #[test]
+    fn unlooked_first_sighting_stays_in_the_rotation() {
+        let (_, mut n) = judge(None, &price(50, 5000), None);
+        assert!(n.low_notified);
+        reopen_unlooked(&mut n, true, false);
+        assert!(!n.low_notified);
+        let (a, _) = judge(Some(&n), &price(50, 5000), Some(5000));
+        assert_eq!(a, Some(AlertKind::Low));
+        let (_, mut n) = judge(None, &price(50, 5000), None);
+        reopen_unlooked(&mut n, true, true);
+        assert!(n.low_notified, "looked up, no history: stays quiet");
+    }
+
+    #[test]
+    fn seen_ids_only_grow() {
+        let db = Db::open_in_memory().unwrap();
+        store_seen(&db, &[1, 2]);
+        store_seen(&db, &[3]);
+        assert_eq!(load_seen(&db), HashSet::from([1, 2, 3]));
+    }
+
+    #[test]
+    fn new_items_spend_the_allowance_best_first() {
+        let mk = |appid: u32, disc: u32, fin: i64| {
+            let mut d = details(appid, None);
+            d.price = Some(Price {
+                initial: 5000,
+                ..price(disc, fin)
+            });
+            d
+        };
+        let mut v = [
+            mk(1, 5, 4750),
+            mk(2, 90, 500),
+            mk(3, 100, 0),
+            mk(4, 90, 500),
+        ];
+        v.sort_by(new_alert_order);
+        let ids: Vec<u32> = v.iter().map(|d| d.appid).collect();
+        assert_eq!(ids, vec![3, 2, 4, 1]);
     }
 
     #[test]
