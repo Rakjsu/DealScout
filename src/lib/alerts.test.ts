@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertNotification, type Alert } from "./alerts";
+import { alertNotification, lowGapText, type Alert } from "./alerts";
 import { translate } from "../i18n";
 
 const t = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("en", k, p);
@@ -78,5 +78,25 @@ describe("released alerts", () => {
   it("lists several without a discount", () => {
     const n = alertNotification([r("USD", 1999), a("Other")], t, "en")!;
     expect(n.body).toContain("Pack: out now ($19.99)");
+  });
+});
+
+describe("distance to the lowest price (item 88)", () => {
+  const pt = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("pt-BR", k, p);
+  it("adds the gap to a sale notification", () => {
+    const n = alertNotification([{ ...a("Game"), lowPrice: 1499 }], t, "en")!;
+    expect(n.body).toBe("-50% · $19.99 · $5.00 above the lowest price");
+    expect(alertNotification([{ ...a("Game"), lowPrice: 1499 }], pt, "pt-BR")!.body).toContain("a ");
+    expect(lowGapText({ ...a("Game"), lowPrice: 1499 }, pt, "pt-BR")).toMatch(/^a .*5,00 do menor preço$/);
+  });
+  it("keeps the current text without the data or when it does not apply", () => {
+    expect(alertNotification([a("Game")], t, "en")!.body).toBe("-50% · $19.99");
+    expect(alertNotification([{ ...a("Game"), lowPrice: null }], t, "en")!.body).toBe("-50% · $19.99");
+    expect(lowGapText({ ...a("Game"), lowPrice: 1999 }, t, "en")).toBe("");
+    expect(lowGapText({ ...a("Game", "low"), lowPrice: 1000 }, t, "en")).toBe("");
+  });
+  it("shows it per line in a grouped notification", () => {
+    const n = alertNotification([{ ...a("A"), lowPrice: 1499 }, a("B")], t, "en")!;
+    expect(n.body.split("\n")[0]).toBe("A (-50% · $19.99 · $5.00 above the lowest price)");
   });
 });

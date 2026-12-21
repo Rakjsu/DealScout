@@ -14,6 +14,7 @@ import { errorText } from "./lib/api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { scanDoneNotification } from "./lib/scanNotice";
 import { alertsExtra, sanitizeOpenTarget } from "./lib/openTarget";
+import { stalledNotification } from "./lib/stalledNotice";
 import { trayTooltip } from "./lib/trayTooltip";
 import { useUpdater } from "./lib/useUpdater";
 import { useSaleReminders } from "./lib/useSaleReminders";
@@ -87,6 +88,11 @@ export default function App() {
       const n = alertNotification(e.payload, t, lang);
       if (n) sendNotification({ ...n, extra: alertsExtra(e.payload) });
     });
+    // Checks have been failing for a while (item 89): one notice per episode, a click opens Settings.
+    const offStalled = listen<number>("check-stalled", (e) => {
+      const n = stalledNotification(e.payload, t, lang);
+      if (n) sendNotification(n);
+    });
     // "Check now" from the tray: always answer, since the window may be hidden.
     const offTray = listen<{ summary?: CheckSummary; notified?: boolean; error?: unknown }>("tray-check-done", (e) => {
       const { summary, notified, error } = e.payload;
@@ -109,7 +115,7 @@ export default function App() {
         sendNotification({ ...n, extra: { tab: "missingDlcs" } });
       } catch { /* no notification is better than a broken listener */ }
     });
-    return () => { off.then((f) => f()); offTray.then((f) => f()); offScan.then((f) => f()); };
+    return () => { off.then((f) => f()); offStalled.then((f) => f()); offTray.then((f) => f()); offScan.then((f) => f()); };
   }, [lang]);
 
   const tabs: { id: Tab; label: string }[] = [

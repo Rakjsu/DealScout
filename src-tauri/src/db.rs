@@ -47,11 +47,12 @@ CREATE TABLE IF NOT EXISTS price_history (
 
 /// Columns added after the first release: `CREATE TABLE IF NOT EXISTS` does not add them to an
 /// existing database, so each one is added when missing.
-const ADDED_COLUMNS: [(&str, &str, &str); 4] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 5] = [
     ("watch_state", "cheaper_pct", "INTEGER"),
     ("alert_log", "steam_price", "INTEGER"),
     ("alert_log", "url", "TEXT"),
     ("alert_log", "bundle_name", "TEXT"),
+    ("alert_log", "low_price", "INTEGER"),
 ];
 
 fn migrate(conn: &Connection) -> AppResult<()> {
@@ -267,6 +268,12 @@ mod tests {
         c.execute(
             "INSERT INTO alert_log(at,appid,name,kind,discount,price,currency,steam_price,url)
              VALUES(1,1,'n','cheaper',20,800,'USD',1000,'https://x')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO alert_log(at,appid,name,kind,discount,price,currency,low_price)
+             VALUES(2,1,'n','sale',20,800,'USD',500)",
             [],
         )
         .unwrap();

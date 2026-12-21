@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type LoggedAlert } from "../lib/api";
+import { lowGapText } from "../lib/alerts";
 import { formatPrice, formatWhen } from "../lib/format";
 import { useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
@@ -84,7 +85,7 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
                     <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(a.appid) === "onlyLow"} /></span></div></td>
                     <td>{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "free" ? <span className="badge free">{t("offers.kindFree")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : t("offers.kindSale")}</td>
                     <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : a.kind === "bundle" ? t("offers.bundleSaving", { n: a.discount }) : a.kind === "released" ? "" : <span className="disc">{`-${a.discount}%`}</span>}</td>
-                    <td className="num price">{a.currency ? formatPrice(a.price, a.currency, lang) : ""}</td>
+                    <td className="num price">{a.currency ? formatPrice(a.price, a.currency, lang) : ""}{lowGapText(a, t, lang) && <div className="help">{lowGapText(a, t, lang)}</div>}</td>
                     <td className="actions">
                       <button onClick={() => openUrl(a.kind === "bundle" && a.url ? a.url : "https://store.steampowered.com/app/" + a.appid)}>{t("action.openStore")}</button>
                       {a.url && a.kind !== "bundle" && <button className="link" onClick={() => openUrl(a.url!)}>{t("offers.openGgdeals")}</button>}

@@ -54,6 +54,15 @@ const STARTUP_DELAY: Duration = Duration::from_secs(90);
 const RETRY_AFTER_FAILURE: i64 = 30 * 60;
 /// `ErrorInfo.code` of a Steam rate-limit pause (see `AppError::SteamRateLimited`).
 const RATE_LIMITED: &str = "steamRateLimited";
+/// Setting holding the "checks are stalled" episode (JSON of `StallState`; no personal data).
+const STALL_SETTING: &str = "stall_state";
+/// Failed checks in a row (nothing priced) before the "can't check" notification.
+pub const STALL_ERRORS: u32 = 3;
+/// Without a new price for this long, a failing check raises the same notification.
+pub const STALL_SECS: i64 = 24 * 3600;
+/// Failures only count as a stuck period when they span at least this long (one retry after a
+/// failure), so a flaky wake-up or a few manual clicks in a row never warn.
+pub const STALL_MIN_SPAN: i64 = 30 * 60;
 /// Seconds after the end of a Steam pause when the rescheduled check runs.
 const RESUME_MARGIN: i64 = 5;
 const BUSY_RETRY: Duration = Duration::from_secs(5 * 60);
@@ -107,6 +116,10 @@ pub struct Alert {
     /// and `discount` the saving in percent).
     #[serde(default)]
     pub bundle_name: Option<String>,
+    /// Sale alerts only (item 88): the lowest price ever (GG.deals `historical_retail`, same
+    /// currency, cents) when it is known and below the current price. None without the data.
+    #[serde(default)]
+    pub low_price: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -289,6 +302,7 @@ pub fn release_alert(d: &AppDetails, silent: bool) -> Option<Alert> {
         steam_price: None,
         url: None,
         bundle_name: None,
+        low_price: None,
     })
 }
 
@@ -701,6 +715,7 @@ pub fn bundle_alerts(
                 steam_price: Some(cost.separate),
                 url: Some(bundle_url(b.bundleid)),
                 bundle_name: Some(b.name.clone()),
+                low_price: None,
             });
         }
     }
@@ -957,6 +972,7 @@ pub fn item_alerts(
             steam_price: None,
             url: None,
             bundle_name: None,
+            low_price: None,
         });
     }
     if let Some((pct, g)) = cheaper
@@ -972,9 +988,16 @@ pub fn item_alerts(
             steam_price: Some(p.final_),
             url: Some(g.url.clone()).filter(|u| !u.is_empty()),
             bundle_name: None,
+            low_price: None,
         });
     }
     out
+}
+
+/// The lowest-price context of a plain sale alert (item 88): the lowest price ever, only when it
+/// is known and below what the item costs now (equal or lower would be a "lowest" alert instead).
+pub fn sale_low_context(kind: AlertKind, price: i64, low: Option<i64>) -> Option<i64> {
+    low.filter(|l| kind == AlertKind::Sale && *l > 0 && *l < price)
 }
 
 /// How many alerts the history keeps (oldest dropped first).
@@ -1009,8 +1032,8 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
     let tx = conn.transaction()?;
     {
         let mut st = tx.prepare(
-            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO alert_log(at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name, low_price)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         )?;
         for a in alerts {
             st.execute(params![
@@ -1023,7 +1046,8 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
                 a.currency,
                 a.steam_price,
                 a.url,
-                a.bundle_name
+                a.bundle_name,
+                a.low_price
             ])?;
         }
     }
@@ -1039,7 +1063,7 @@ pub fn log_alerts(db: &Db, at: i64, alerts: &[Alert]) -> AppResult<()> {
 pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
     let conn = db.lock_conn();
     let mut st = conn.prepare(
-        "SELECT at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name FROM alert_log ORDER BY at DESC, id ASC",
+        "SELECT at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name, low_price FROM alert_log ORDER BY at DESC, id ASC",
     )?;
     let mut out = Vec::new();
     for row in st.query_map([], |r| {
@@ -1054,10 +1078,22 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
             r.get::<_, Option<i64>>(7)?,
             r.get::<_, Option<String>>(8)?,
             r.get::<_, Option<String>>(9)?,
+            r.get::<_, Option<i64>>(10)?,
         ))
     })? {
-        let (at, appid, name, kind, discount, price, currency, steam_price, url, bundle_name) =
-            row?;
+        let (
+            at,
+            appid,
+            name,
+            kind,
+            discount,
+            price,
+            currency,
+            steam_price,
+            url,
+            bundle_name,
+            low_price,
+        ) = row?;
         let kind = match kind.as_str() {
             "low" => AlertKind::Low,
             "free" => AlertKind::Free,
@@ -1078,6 +1114,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
                 steam_price,
                 url,
                 bundle_name,
+                low_price,
             },
         });
     }
@@ -1606,8 +1643,14 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             next.cheaper = state;
             cheaper_alert = cheaper.zip(gg);
         }
+        let from = s.alerts.len();
         s.alerts
             .extend(item_alerts(d, p, silent, alert, cheaper_alert, extra_cost));
+        for a in &mut s.alerts[from..] {
+            if a.appid == d.appid {
+                a.low_price = sale_low_context(a.kind, a.price, low);
+            }
+        }
         states.push((d.appid, next));
     }
     if new_budget.dropped > 0 {
@@ -1679,6 +1722,79 @@ fn set_errors(s: &mut CheckSummary, errors: Vec<ErrorInfo>) {
     s.error = errors.into_iter().next();
 }
 
+/// Where the "checks are stalled" episode stands (item 89), kept in `setting`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct StallState {
+    /// Consecutive checks that failed outright (nothing priced, not a Steam pause).
+    pub errors: u32,
+    /// When the first of those failed (unix seconds).
+    pub first_error_at: Option<i64>,
+    /// The notification of this episode went out; only a good check clears it.
+    pub notified: bool,
+}
+
+/// Judges one finished check for the "DealScout can't check prices" notification. Returns the new
+/// state and, when the notification is due now, since when prices have been stuck. A good check
+/// (it priced something) rearms; a check with nothing to do (no account, empty list) and one cut
+/// short by the Steam pause (item 85, which has its own message) change nothing. An outright failure
+/// counts. The notice is due at `STALL_ERRORS` failures in a row, or at the second one when the last
+/// new price is older than `STALL_SECS`; either way the failures must span `STALL_MIN_SPAN`, so a
+/// single failure after days with the app closed, or several manual clicks in seconds, do not warn.
+/// One notice per episode.
+pub fn stall_step(prev: &StallState, s: &CheckSummary) -> (StallState, Option<i64>) {
+    if s.checked > 0 {
+        return (StallState::default(), None);
+    }
+    let paused = s.error.as_ref().is_some_and(|e| e.code == RATE_LIMITED);
+    if s.empty.is_some() || paused || s.error.is_none() {
+        return (prev.clone(), None);
+    }
+    let mut next = prev.clone();
+    next.errors = next.errors.saturating_add(1);
+    let first = *next.first_error_at.get_or_insert(s.at);
+    if next.notified || s.at - first < STALL_MIN_SPAN {
+        return (next, None);
+    }
+    let since = if next.errors >= STALL_ERRORS {
+        // The stuck period starts at the last price when there is one, else at the first failure.
+        s.price_at.or(next.first_error_at)
+    } else if next.errors >= 2 {
+        s.price_at.filter(|p| s.at - p > STALL_SECS)
+    } else {
+        None
+    };
+    next.notified = since.is_some();
+    (next, since)
+}
+
+fn load_stall(db: &Db) -> StallState {
+    db.get_setting(STALL_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+/// Runs `stall_step` for a finished check, stores the episode and emits `check-stalled` (unix
+/// seconds of "since") when due and notifications are on. With them off the episode stays unannounced.
+fn stall_check(app: &AppHandle, db: &Db, s: &CheckSummary) {
+    let prev = load_stall(db);
+    let (mut next, since) = stall_step(&prev, s);
+    let announce = since.filter(|_| notify_enabled(db));
+    if since.is_some() && announce.is_none() {
+        next.notified = false;
+    }
+    if next != prev
+        && let Ok(json) = serde_json::to_string(&next)
+        && let Err(e) = db.set_setting(STALL_SETTING, &json)
+    {
+        log::warn!("could not store the stalled-checks state: {e}");
+    }
+    if let Some(since) = announce {
+        let _ = app.emit("check-stalled", since);
+    }
+}
+
 /// Runs one check unless one is already running; stores the summary, emits `price-alerts` (when
 /// notifications are on and something changed) and `watch-updated`.
 pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummary> {
@@ -1724,6 +1840,7 @@ pub async fn run_and_emit(app: &AppHandle, fresh: bool) -> AppResult<CheckSummar
     if !summary.alerts.is_empty() && notify_enabled(&db) {
         let _ = app.emit("price-alerts", &summary.alerts);
     }
+    stall_check(app, &db, &summary);
     drop(_guard);
     let _ = app.emit("watch-updated", ());
     Ok(summary)
@@ -1759,14 +1876,14 @@ fn crashed_summary() -> CheckSummary {
 
 /// Stores `crashed_summary` so the screen shows the failure and the retry timer starts.
 fn record_crash(app: &AppHandle) {
-    if let Some(db) = app.try_state::<Db>()
-        && let Ok(json) = {
-            let mut s = crashed_summary();
-            carry_price_at(last_summary(&db).ok().flatten().as_ref(), &mut s);
-            serde_json::to_string(&s)
+    if let Some(db) = app.try_state::<Db>() {
+        let mut s = crashed_summary();
+        carry_price_at(last_summary(&db).ok().flatten().as_ref(), &mut s);
+        if let Ok(json) = serde_json::to_string(&s) {
+            let _ = db.set_setting(LAST_SETTING, &json);
         }
-    {
-        let _ = db.set_setting(LAST_SETTING, &json);
+        // A task that keeps crashing outside the check is a stalled check too.
+        stall_check(app, &db, &s);
     }
     let _ = app.emit("watch-updated", ());
 }
@@ -2315,6 +2432,7 @@ mod tests {
             steam_price: None,
             url: None,
             bundle_name: None,
+            low_price: None,
         };
         log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
         log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
@@ -2653,6 +2771,7 @@ mod tests {
             steam_price: Some(10000),
             url: Some("https://gg.deals/game/g/".into()),
             bundle_name: None,
+            low_price: None,
         };
         let sale = Alert {
             kind: AlertKind::Sale,
@@ -2907,6 +3026,7 @@ mod tests {
             steam_price: Some(10000),
             url: Some(bundle_url(500)),
             bundle_name: Some("Big Pack".into()),
+            low_price: None,
         };
         log_alerts(&db, 100, std::slice::from_ref(&al)).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert, al);
@@ -3330,5 +3450,223 @@ mod tests {
         );
         assert_eq!(mode_of(&muted, &low, &details(2, None)), AlertMode::OnlyLow);
         assert_eq!(mode_of(&muted, &low, &details(3, None)), AlertMode::Any);
+    }
+
+    fn stall_summary(at: i64, checked: u32, error: Option<&str>) -> CheckSummary {
+        CheckSummary {
+            at,
+            checked,
+            error: error.map(|code| ErrorInfo {
+                code: code.into(),
+                params: Default::default(),
+                message: String::new(),
+            }),
+            price_at: Some(at - 100),
+            ..Default::default()
+        }
+    }
+
+    fn run_stall(sums: &[CheckSummary]) -> Vec<Option<i64>> {
+        let mut st = StallState::default();
+        sums.iter()
+            .map(|s| {
+                let (n, since) = stall_step(&st, s);
+                st = n;
+                since
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stalled_notice_waits_for_three_failures_and_fires_once() {
+        let fail = |at| stall_summary(at, 0, Some("network"));
+        // Prices are fresh (price_at just before the first failure), so only the count matters.
+        let out = run_stall(&[fail(1000), fail(2000)]);
+        assert_eq!(out, vec![None, None], "two failures do not warn");
+        let out = run_stall(&[fail(1000), fail(2000), fail(3000), fail(4000), fail(5000)]);
+        assert_eq!(
+            out,
+            vec![None, None, Some(2900), None, None],
+            "one warning per episode"
+        );
+    }
+
+    #[test]
+    fn a_good_check_rearms_the_stalled_notice() {
+        let fail = |at| stall_summary(at, 0, Some("network"));
+        let good = stall_summary(4000, 5, None);
+        let out = run_stall(&[
+            fail(1000),
+            fail(2000),
+            fail(3000),
+            good,
+            fail(5000),
+            fail(6000),
+            fail(7000),
+        ]);
+        assert_eq!(
+            out,
+            vec![None, None, Some(2900), None, None, None, Some(6900)]
+        );
+        // A partial failure that still priced something is a good check too.
+        let partial = stall_summary(4000, 3, Some("network"));
+        assert_eq!(
+            stall_step(
+                &StallState {
+                    errors: 2,
+                    first_error_at: Some(1),
+                    notified: false
+                },
+                &partial
+            )
+            .0,
+            StallState::default()
+        );
+    }
+
+    #[test]
+    fn steam_pause_and_empty_checks_do_not_count_as_failures() {
+        let fail = |at| stall_summary(at, 0, Some("network"));
+        let paused = |at| stall_summary(at, 0, Some(RATE_LIMITED));
+        let out = run_stall(&[
+            fail(1000),
+            paused(2000),
+            fail(3000),
+            paused(4000),
+            fail(5000),
+        ]);
+        // Only three real failures, in total: the third one warns, the pauses were skipped.
+        assert_eq!(out, vec![None, None, None, None, Some(4900)]);
+        let st = StallState {
+            errors: 2,
+            first_error_at: Some(1),
+            notified: false,
+        };
+        let mut empty = stall_summary(9000, 0, None);
+        empty.empty = Some("noAccount".into());
+        assert_eq!(stall_step(&st, &empty), (st.clone(), None));
+        // A check that ended on the pause never warns, even with old prices.
+        let mut old = paused(9000 + 3 * STALL_SECS);
+        old.price_at = Some(1);
+        assert_eq!(
+            stall_step(&StallState::default(), &old),
+            (StallState::default(), None)
+        );
+    }
+
+    #[test]
+    fn no_new_price_for_a_day_warns_on_the_second_failing_check() {
+        let day = 10 * STALL_SECS;
+        let old_failure = |at| {
+            let mut s = stall_summary(at, 0, Some("network"));
+            s.price_at = Some(day - STALL_SECS - 1);
+            s
+        };
+        // One failure after a long sleep (network not up yet) is tolerated.
+        let first = old_failure(day);
+        let (st, since) = stall_step(&StallState::default(), &first);
+        assert_eq!(since, None);
+        assert!(!st.notified);
+        // A second one right away (manual clicks) is still too soon.
+        let (st, since) = stall_step(&st, &old_failure(day + 10));
+        assert_eq!(since, None);
+        // A failure a retry later confirms it.
+        let (st, since) = stall_step(&st, &old_failure(day + STALL_MIN_SPAN));
+        assert_eq!(since, first.price_at);
+        assert!(st.notified);
+        // Just inside the day: the second failure does not warn on age alone.
+        let mut s = stall_summary(day + STALL_MIN_SPAN, 0, Some("network"));
+        s.price_at = Some(day + STALL_MIN_SPAN - STALL_SECS);
+        let prev = StallState {
+            errors: 1,
+            first_error_at: Some(day),
+            notified: false,
+        };
+        assert_eq!(stall_step(&prev, &s).1, None);
+    }
+
+    #[test]
+    fn failures_in_quick_succession_do_not_warn() {
+        let fail = |at| stall_summary(at, 0, Some("network"));
+        // Three manual clicks in seconds: no warning; the next failure after the span does.
+        let out = run_stall(&[
+            fail(1000),
+            fail(1005),
+            fail(1010),
+            fail(1015),
+            fail(1000 + STALL_MIN_SPAN),
+            fail(1000 + 2 * STALL_MIN_SPAN),
+        ]);
+        assert_eq!(out[..4], [None, None, None, None]);
+        assert_eq!(out[4], Some(1000 + STALL_MIN_SPAN - 100));
+        assert_eq!(out[5], None, "still one notice per episode");
+    }
+
+    #[test]
+    fn a_fresh_install_with_no_check_never_warns() {
+        // Nothing priced yet (price_at None) and the first failures are not enough on their own.
+        let mut s = stall_summary(5000, 0, Some("network"));
+        s.price_at = None;
+        assert_eq!(stall_step(&StallState::default(), &s).1, None);
+        assert_eq!(
+            stall_step(&StallState::default(), &CheckSummary::default()).1,
+            None
+        );
+        let empty = CheckSummary {
+            empty: Some("noAccount".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            stall_step(&StallState::default(), &empty),
+            (StallState::default(), None)
+        );
+    }
+
+    #[test]
+    fn stall_state_is_stored_as_json_in_settings() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(load_stall(&db), StallState::default());
+        let st = StallState {
+            errors: 3,
+            first_error_at: Some(7),
+            notified: true,
+        };
+        db.set_setting(STALL_SETTING, &serde_json::to_string(&st).unwrap())
+            .unwrap();
+        assert_eq!(load_stall(&db), st);
+    }
+
+    #[test]
+    fn sale_alerts_carry_the_lowest_price_only_when_it_is_below() {
+        assert_eq!(
+            sale_low_context(AlertKind::Sale, 2000, Some(1500)),
+            Some(1500)
+        );
+        assert_eq!(sale_low_context(AlertKind::Sale, 2000, Some(2000)), None);
+        assert_eq!(sale_low_context(AlertKind::Sale, 2000, Some(2500)), None);
+        assert_eq!(sale_low_context(AlertKind::Sale, 2000, None), None);
+        assert_eq!(sale_low_context(AlertKind::Low, 2000, Some(1500)), None);
+    }
+
+    #[test]
+    fn low_price_survives_the_alert_history_and_old_json() {
+        let db = Db::open_in_memory().unwrap();
+        let a = Alert {
+            appid: 1,
+            name: "G".into(),
+            kind: AlertKind::Sale,
+            discount: 40,
+            price: 2000,
+            currency: "BRL".into(),
+            steam_price: None,
+            url: None,
+            bundle_name: None,
+            low_price: Some(1500),
+        };
+        log_alerts(&db, 10, std::slice::from_ref(&a)).unwrap();
+        assert_eq!(alert_log(&db).unwrap()[0].alert, a);
+        let old =
+            r#"{"appid":1,"name":"G","kind":"sale","discount":40,"price":2000,"currency":"BRL"}"#;
+        assert_eq!(serde_json::from_str::<Alert>(old).unwrap().low_price, None);
     }
 }

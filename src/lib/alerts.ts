@@ -7,6 +7,8 @@ export type Alert = { appid: number; name: string; kind: "sale" | "low" | "free"
   steamPrice?: number | null; url?: string | null;
   /** Bundle alerts: `name` is the game it completes, `price` the cost through the bundle, `steamPrice` the separate cost, `discount` the saving %. */
   bundleName?: string | null;
+  /** Sale alerts: the lowest price ever (cents of `currency`), when known and below `price` (item 88). */
+  lowPrice?: number | null;
 };
 export type CheckSummary = {
   at: number; checked: number; failed: number; alerts: Alert[]; error: ErrorInfo | null;
@@ -41,6 +43,12 @@ export function checkResultText(s: CheckSummary, t: T): string {
   return s.alerts.length ? t("watch.foundAlerts", { n: s.alerts.length }) : t("watch.noAlerts");
 }
 
+/** "R$ 5,00 above the lowest price" for a sale alert that carries the lowest price; "" otherwise. */
+export function lowGapText(a: Alert, t: T, lang: string): string {
+  if (a.kind !== "sale" || a.lowPrice == null || !(a.lowPrice > 0) || a.lowPrice >= a.price) return "";
+  return t("alert.aboveLow", { gap: formatPrice(a.price - a.lowPrice, a.currency, lang) });
+}
+
 /** How many items a grouped notification names before "and N more". */
 const LISTED = 4;
 
@@ -52,7 +60,7 @@ export function alertNotification(alerts: Alert[], t: T, lang: string): { title:
     a.kind === "free" ? t("alert.freeBody")
     : a.kind === "released" ? (a.currency ? fmt(a.price, a) : t("alert.releasedNoPrice"))
     : a.kind === "bundle" ? t("alert.bundleBody", { price: fmt(a.price, a), pct: a.discount })
-    : a.kind !== "cheaper" ? `-${a.discount}% · ${fmt(a.price, a)}`
+    : a.kind !== "cheaper" ? [`-${a.discount}% · ${fmt(a.price, a)}`, lowGapText(a, t, lang)].filter(Boolean).join(" · ")
       : a.steamPrice != null
         ? t("alert.cheaperBody", { price: fmt(a.price, a), steamPrice: fmt(a.steamPrice, a) })
         : t("alert.cheaperNoSteam", { pct: a.discount, price: fmt(a.price, a) });
