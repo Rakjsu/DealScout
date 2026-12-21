@@ -84,7 +84,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 - **O que falta:** hoje nenhum item seu está "em breve" (0 de 4.392), então o selo e o aviso ainda não foram vistos num caso real.
 
 ## Já feito
-Itens 1 a 28, 32, 37, 38, 41, 44 a 72 e 74 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). O 74 (atualização automática) entrou na v0.2.0, instalada e conferida em 20/12/2026; a primeira atualização de verdade vai acontecer na próxima versão (como lançar: `docs/release.md`). Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
+Itens 1 a 28, 32, 37, 38, 41, 44 a 72 e 74 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). O 74 (atualização automática) entrou na v0.2.0 e foi confirmado de ponta a ponta em 20/12/2026: o app 0.2.0 achou a v0.2.1, baixou, instalou e reabriu sozinho (como lançar: `docs/release.md`). Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais).
 
 ## Números de referência (sua conta, 19/12/2026)
 611 jogos · 363 com DLC · 4.462 DLCs · 2.021 possuídas · 2.443 faltando · lista de desejos com 689 itens · primeiro scan de uns 76 min.
