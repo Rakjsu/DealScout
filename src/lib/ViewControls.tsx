@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId, useRef, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
-import { SORT_KEYS, type SortKey } from "./dlcView";
+import { SORT_KEYS, loadPref, savePref, type SortKey } from "./dlcView";
 import type { AlertMode } from "./api";
 import type { WishSortKey } from "./wishlistOrder";
 
@@ -23,16 +23,23 @@ export function SortSelect<K extends SortKey | WishSortKey = SortKey>({ value, o
 
 /**
  * How one item alerts, in one compact select: global rules, only the lowest price ever, or muted
- * (the mute list). `hides`: muting takes the row out of the list (the "hide muted" filter is on), so the option says so. `mode` is the item's own mode; `name` labels it for screen readers.
+ * (the mute list). In a table it sits in its own "Alerts" column, so the options are plain words;
+ * `prefixed` (a game's header, which has no column) adds the "Alerts:" prefix instead.
+ * `hides`: muting takes the row out of the list (the "hide muted" filter is on), which the muted
+ * option's title and the select's description say. `mode` is the item's own mode; `name` labels it
+ * for screen readers.
  */
-export function AlertModeSelect({ mode, name, onChange, hides = false, inherited = false, locked = false }: { mode: AlertMode; name: string; onChange: (m: AlertMode) => void; hides?: boolean; inherited?: boolean; locked?: boolean }) {
+export function AlertModeSelect({ mode, name, onChange, hides = false, inherited = false, locked = false, prefixed = false }: { mode: AlertMode; name: string; onChange: (m: AlertMode) => void; hides?: boolean; inherited?: boolean; locked?: boolean; prefixed?: boolean }) {
   const { t } = useI18n();
+  const text = (m: AlertMode) => t(prefixed ? (`alertMode.${m}` as const) : (`alertMode.opt.${m}` as const));
+  const mutedWords = t(hides ? "alertMode.opt.mutedHides" : "alertMode.opt.muted");
+  const help = inherited ? t("alertMode.inherited") : hides ? `${t("alertMode.help")} ${t("alertMode.hidesNote")}` : t("alertMode.help");
   return (
-    <select className="alert-mode" value={mode} onChange={(e) => onChange(e.target.value as AlertMode)}
-      aria-label={`${t("alertMode.label")}: ${name}`} disabled={locked} title={inherited ? t("alertMode.inherited") : t("alertMode.help")}>
-      <option value="any">{t("alertMode.any")}</option>
-      <option value="onlyLow">{t("alertMode.onlyLow")}</option>
-      <option value="muted">{t(hides ? "alertMode.mutedHide" : "alertMode.muted")}</option>
+    <select className={prefixed ? "alert-mode" : "alert-mode in-column"} value={mode} onChange={(e) => onChange(e.target.value as AlertMode)}
+      aria-label={`${t("alertMode.label")}: ${name}`} disabled={locked} title={help}>
+      <option value="any">{text("any")}</option>
+      <option value="onlyLow">{text("onlyLow")}</option>
+      <option value="muted" title={mutedWords} aria-label={prefixed ? `${t("alertMode.muted")}${hides ? `. ${t("alertMode.hidesNote")}` : ""}` : mutedWords}>{text("muted")}</option>
     </select>
   );
 }
@@ -92,7 +99,7 @@ export function AmountInput({ cents, onChange, parse, label }: {
 export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { t } = useI18n();
   return (
-    <span className="inline">
+    <span className="search-field">
       <label className="inline">
         {t("search.label")}
         <input
@@ -101,7 +108,8 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
           onKeyDown={(e) => { if (e.key === "Escape" && value !== "") { e.preventDefault(); onChange(""); } }}
         />
       </label>
-      {value !== "" && <button type="button" className="link" onClick={() => onChange("")}>{t("search.clear")}</button>}
+      {/* Inside the field (absolute): clearing never makes the sticky bar taller. */}
+      {value !== "" && <button type="button" className="search-clear" onClick={() => onChange("")} title={t("search.clear")} aria-label={t("search.clear")}><span aria-hidden="true">×</span></button>}
     </span>
   );
 }
@@ -117,4 +125,75 @@ export function MutedHiddenNote({ n, onShow }: { n: number; onShow?: () => void 
   const { t } = useI18n();
   if (n <= 0) return null;
   return <>{plural(t, n, "mute.hiddenOne", "mute.hidden")}{onShow && <>{" "}<button type="button" className="link" onClick={onShow}>{t("mute.showHidden")}</button></>}</>;
+}
+
+const MORE_KEY = "dealscout_more_filters_open";
+
+/**
+ * The filters of a page. The main row (`children`, the "More filters" button and `end`) stays under
+ * the header while the list scrolls; it tells its page (the nearest <section>) how tall it is
+ * through --sticky-filters, so the table header sits right under it and a focused control never
+ * hides behind it. Small windows let it scroll with the page instead.
+ * `more`: the rarely used switches, one click away; `count` is how many differ from their default,
+ * so a hidden filter is never a surprise. The panel comes after the row in the DOM (and on screen),
+ * is not sticky, and open or closed is remembered.
+ */
+export function FilterBar({ children, end, more }: { children: ReactNode; end?: ReactNode; more?: { count: number; children: ReactNode } }) {
+  const { t } = useI18n();
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(() => loadPref(MORE_KEY, { open: false }).open);
+  useEffect(() => savePref(MORE_KEY, { open }), [open]);
+  useEffect(() => {
+    const el = ref.current;
+    const host = el?.closest("section");
+    if (!el || !host) return;
+    const sync = () => host.style.setProperty("--sticky-filters", getComputedStyle(el).position === "sticky" ? `${el.offsetHeight}px` : "0px");
+    sync();
+    window.addEventListener("resize", sync);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    ro?.observe(el);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", sync); host.style.removeProperty("--sticky-filters"); };
+  }, []);
+  return (
+    <>
+      <div ref={ref} className="controls filter-bar" role="group" aria-label={t("filters.bar")}>
+        {children}
+        {more && (
+          <button type="button" className="ghost small" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+            {more.count > 0 ? t("filters.moreCount", { n: more.count }) : t("filters.more")}
+          </button>
+        )}
+        {end && <div className="bar-end">{end}</div>}
+      </div>
+      {more && <div id={id} className="controls more-filters" role="group" aria-label={t("filters.more")} hidden={!open}>{more.children}</div>}
+    </>
+  );
+}
+
+/** The long explanation of a page, folded away under "About this list" (a real disclosure: keyboard and screen readers). */
+export function HelpDetails({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <details className="help-details">
+      <summary>{t("help.summary")}</summary>
+      <div className="help">{children}</div>
+    </details>
+  );
+}
+
+/** "Steam" button of a row: short on screen, the full action and the item's name for screen readers. */
+export function OpenStoreButton({ name, onClick }: { name: string; onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button className="small" onClick={onClick} title={t("action.openStore")} aria-label={`${t("action.openStore")}: ${name}`}>
+      <span aria-hidden="true">↗</span><span className="open-txt"> {t("action.openStoreShort")}</span>
+    </button>
+  );
+}
+
+/** "Compare" button of a row, with the item's name for screen readers. */
+export function CompareButton({ name, open, onClick }: { name: string; open: boolean; onClick: () => void }) {
+  const { t } = useI18n();
+  return <button className="ghost small" onClick={onClick} aria-expanded={open} aria-label={`${t("compare.button")}: ${name}`}>{t("compare.button")}</button>;
 }

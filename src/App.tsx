@@ -140,6 +140,11 @@ export default function App() {
     document.getElementById("tab-" + tabs[n].id)?.focus();
   };
 
+  // A narrow window may scroll the tab row: the active tab is always brought into view.
+  useEffect(() => { document.getElementById("tab-" + tab)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
+
+  // The page title of each tab (read by screen readers, not shown: the tab itself is the visible title).
+  const title = (id: Tab) => <h1 className="sr-only">{tabs.find((x) => x.id === id)!.label}</h1>;
   const panel = (id: Tab) => ({ id: "panel-" + id, role: "tabpanel" as const, "aria-labelledby": "tab-" + id, hidden: tab !== id });
 
   return (
@@ -181,11 +186,11 @@ export default function App() {
         </div>
       )}
       {/* The lists stay mounted while hidden, so switching tabs keeps them (and their comparisons). */}
-      <div {...panel("wishlist")}><Wishlist key={generation} autoLoad={firstSetup} /></div>
-      <div {...panel("missingDlcs")}><MissingDlcs key={generation} /></div>
-      <div {...panel("deals")}>{tab === "deals" && <Deals key={generation} onGoTo={setTab} />}</div>
-      <div {...panel("offers")}>{tab === "offers" && <Offers focus={focus} onHandled={() => setFocus(null)} />}</div>
-      <div {...panel("settings")}>{tab === "settings" && <Settings updater={updater} onSaved={(first) => {
+      <div {...panel("wishlist")}>{title("wishlist")}<Wishlist key={generation} autoLoad={firstSetup} /></div>
+      <div {...panel("missingDlcs")}>{title("missingDlcs")}<MissingDlcs key={generation} /></div>
+      <div {...panel("deals")}>{title("deals")}{tab === "deals" && <Deals key={generation} onGoTo={setTab} />}</div>
+      <div {...panel("offers")}>{title("offers")}{tab === "offers" && <Offers focus={focus} onHandled={() => setFocus(null)} />}</div>
+      <div {...panel("settings")}>{title("settings")}{tab === "settings" && <Settings updater={updater} onSaved={(first) => {
         setGeneration((g) => g + 1);
         // Only the very first save loads the wishlist on its own; later saves wait for the button.
         setFirstSetup(first);

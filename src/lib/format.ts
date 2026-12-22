@@ -3,6 +3,21 @@ export function formatWhen(secs: number, locale: string): string {
   return new Date(secs * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
+/**
+ * A short, one-line moment for list rows: "today 20:13", "yesterday 09:40", "20/12 18:05", and with
+ * the year when it is not this one. Words come from the locale (Intl), so no extra strings.
+ */
+export function formatWhenShort(secs: number, locale: string, nowMs: number = Date.now()): string {
+  const d = new Date(secs * 1000);
+  const now = new Date(nowMs);
+  const day = (x: Date) => Math.floor(Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 86_400_000);
+  const ago = day(now) - day(d);
+  const time = d.toLocaleTimeString(locale, { timeStyle: "short" });
+  if (ago === 0 || ago === 1) return `${new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-ago, "day")} ${time}`;
+  const date = d.toLocaleDateString(locale, d.getFullYear() === now.getFullYear() ? { day: "2-digit", month: "2-digit" } : { dateStyle: "short" });
+  return `${date} ${time}`;
+}
+
 /** A byte count in megabytes ("4,2 MB"), in the language's number format. */
 export function formatMegabytes(bytes: number, locale: string): string {
   const mb = bytes / 1_048_576;

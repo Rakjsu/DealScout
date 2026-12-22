@@ -26,7 +26,7 @@ Requirements: Windows 10 or 11 (64-bit), with the Steam client installed for the
 
 ## Setup
 
-Open **Settings** and fill in:
+Open **Settings** (the index on the left jumps between its sections) and fill in the **Account and keys** card, then click **Save account and keys** (everything else on that screen saves as soon as you change it):
 
 | What | Where to get it | Needed for |
 |---|---|---|
@@ -37,7 +37,7 @@ Open **Settings** and fill in:
 
 Your Steam profile and **game details** must be public for the wishlist and library to be readable. The DLC scan also needs the Steam client running: it asks Steam which DLCs you own, in a short-lived helper process.
 
-Keys are tested when you save them and are kept in the **Windows Credential Manager** (service "DealScout"), never in files. Each key can be removed from Settings. Everything else (saved lists, price cache, alert history) lives in `%APPDATA%\com.dealscout.desktop\dealscout.db`.
+Keys are tested when you click **Save account and keys** and are kept in the **Windows Credential Manager** (service "DealScout"), never in files. Each key can be removed from Settings. Everything else (saved lists, price cache, alert history) lives in `%APPDATA%\com.dealscout.desktop\dealscout.db`.
 
 ## Updates
 

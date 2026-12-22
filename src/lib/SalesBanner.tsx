@@ -7,7 +7,7 @@ import {
 
 const HOUR_MS = 3_600_000;
 
-/** The sales strip of Melhores ofertas: running or next seasonal sale, and the year's calendar. */
+/** The sales strip of Best deals: running or next seasonal sale, and the year's calendar. */
 export function SalesBanner({ events = STEAM_SALES }: { events?: SteamSale[] }) {
   const { t, lang } = useI18n();
   const [now, setNow] = useState(() => Date.now());
@@ -42,11 +42,14 @@ export function SalesBanner({ events = STEAM_SALES }: { events?: SteamSale[] }) 
 
   return (
     <div className="sales-banner">
-      {lines.map((l, i) => <p key={i} className="help">{l}</p>)}
-      {exhausted && <p className="help">{t("sales.exhausted")}</p>}
-      <button className="link" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}>
-        {open ? t("sales.hide") : t("sales.show")}
-      </button>
+      {/* One flowing line (running or next sale, then the one after) plus the calendar toggle. */}
+      <p className="help sales-line">
+        {lines.map((l, i) => <span key={i}>{l}</span>)}
+        {exhausted && <span>{t("sales.exhausted")}</span>}
+        <button className="link" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}>
+          {open ? t("sales.hide") : t("sales.show")}
+        </button>
+      </p>
       {open && (
         <div id={panel} role="region" aria-label={t("sales.calendar")}>
           <p className="help">{t("sales.calendarHelp")}</p>

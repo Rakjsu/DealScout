@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { loadPref, parseAmount, savePref } from "../lib/dlcView";
-import { AlertModeSelect, OnlyLowBadge, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AlertModeSelect, CompareButton, FilterBar, HelpDetails, OnlyLowBadge, OpenStoreButton, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { useI18n } from "../i18n";
 import { summaryErrorText, type CheckSummary } from "../lib/alerts";
 import { agoText, failedOutright, priceAge, unpricedItems, whenText } from "../lib/priceAge";
@@ -15,12 +15,12 @@ import { useMuted } from "../lib/useMuted";
 import { searchByName, splitMuted } from "../lib/listFilter";
 import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
-import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
+import { CompareAllButton, CompareCells, CompareNotices, CompareSourceNote, hasSourceKey, MAX_COMPARE_ALL } from "../lib/CompareAll";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
 import { addAll, selectedOf, toggleId } from "../lib/selection";
 import { LowBadge, useLows } from "../lib/useLows";
 import { SalesBanner } from "../lib/SalesBanner";
-import { bestDeals, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
+import { bestDeals, compareOrder, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
 
 const FILTERS_KEY = "dealscout_deals_filters";
 /** Rows drawn at once; the rest is one click away (thousands of rows make the tab slow). */
@@ -52,7 +52,7 @@ function PricesHeader({ last, intervalHours, checking, onRefresh }: {
         {failedOutright(last) && <> · {t("deals.checkFailed")}</>}
         {unpriced > 0 && <> · {plural(t, unpriced, "deals.unpricedOne", "deals.unpriced")}</>}
         {" "}
-        <button onClick={onRefresh} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
+        <button className="small" onClick={onRefresh} disabled={checking} aria-busy={checking} title={t("deals.refresh.help")}>{checking ? t("deals.refreshing") : t("deals.refresh")}</button>
       </p>
     </div>
   );
@@ -67,6 +67,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   const [limit, setLimit] = useState(PAGE);
   // Typed name filter: local and not saved between visits.
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   // True while a check runs, whoever started it (this button, the tray or the automatic one).
   const [checking, setChecking] = useState(false);
   // The last check and the interval, for the age of the prices.
@@ -93,8 +94,8 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   async function compareAll() {
     if (!deals?.length) return;
     setCompared(true);
-    // The backend caps one call at 1000 ids; the deals list rarely gets near it.
-    await cmp.fetchChunked(deals.slice(0, MAX_COMPARE_ALL).map((d) => d.appid));
+    // One run compares at most 1000 items: the ones on screen first, in the order shown.
+    await cmp.fetchChunked(compareOrder(shown, deals, MAX_COMPARE_ALL));
   }
   // Saving outside Steam per item, from the same results the columns use.
   const outside = useMemo(
@@ -136,7 +137,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
 
   // Name search, then the usual filters; muted items leave last so "N hidden" counts only what would show.
   const filtered = useMemo(() => viewDeals(deals ?? [], f, lows, lang, outside), [deals, f, lows, lang, outside]);
-  const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
+  const viewed = useMemo(() => searchByName(filtered, deferredQuery, (d) => d.name), [filtered, deferredQuery]);
   const { kept: shown, hidden: mutedHidden } = useMemo(
     () => splitMuted(viewed, (d) => muted.isMuted(d.appid, d.parent ?? d.gameAppid), f.hideMuted),
     [viewed, f.hideMuted, muted.isMuted],
@@ -161,55 +162,70 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     );
   }
 
+  // Where an item comes from; narrow windows show it under the name instead of in its own column.
+  const from = (d: BestDeal) => (d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName }));
+  // Rare switches live under "More filters"; the count says how many differ from the default.
+  const moreActive = [f.source !== "all", f.onlyLow, f.showMusic, compared && f.onlyOutside, compared && f.byOutside, !f.hideMuted].filter(Boolean).length;
+
   return (
     <section>
-      <p className="help">{t("deals.help")}</p>
-      <SalesBanner />
-      <PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />
+      <div className="status-strip">
+        <PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />
+        <HelpDetails>{t("deals.help")}</HelpDetails>
+        <SalesBanner />
+      </div>
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {deals && (
         <>
-          <div className="controls">
+          <FilterBar end={<CompareAllButton cmp={cmp} onClick={compareAll} disabled={deals.length === 0} />} more={{
+            count: moreActive,
+            children: (
+              <>
+                <label className="inline">
+                  {t("deals.source")}
+                  <select value={f.source} onChange={(e) => set({ source: e.target.value as DealFilters["source"] })}>
+                    {DEAL_SOURCES.map((s) => <option key={s} value={s}>{t(`deals.source.${s}`)}</option>)}
+                  </select>
+                </label>
+                <label className="check"><input type="checkbox" checked={f.onlyLow} onChange={(e) => set({ onlyLow: e.target.checked })} />{t("low.filter")}</label>
+                <label className="check"><input type="checkbox" checked={f.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
+                {compared && <label className="check"><input type="checkbox" checked={f.onlyOutside} onChange={(e) => set({ onlyOutside: e.target.checked })} />{t("compare.onlyOutside")}</label>}
+                {compared && <label className="check"><input type="checkbox" checked={f.byOutside} onChange={(e) => set({ byOutside: e.target.checked })} />{t("compare.sortOutside")}</label>}
+                <HideMutedToggle checked={f.hideMuted} onChange={(hideMuted) => set({ hideMuted })} />
+              </>
+            ),
+          }}>
             <SearchBox value={query} onChange={(q) => { setQuery(q); setLimit(PAGE); }} />
             <SortSelect value={f.sort} onChange={(sort) => set({ sort })} />
-            <label className="inline">
-              {t("deals.source")}
-              <select value={f.source} onChange={(e) => set({ source: e.target.value as DealFilters["source"] })}>
-                {DEAL_SOURCES.map((s) => <option key={s} value={s}>{t(`deals.source.${s}`)}</option>)}
-              </select>
-            </label>
             <DiscountSelect value={f.minDiscount} onChange={(minDiscount) => set({ minDiscount })} />
             <AmountInput label={t("filter.maxPrice")} cents={f.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
-            <label className="check"><input type="checkbox" checked={f.onlyLow} onChange={(e) => set({ onlyLow: e.target.checked })} />{t("low.filter")}</label>
-            <label className="check"><input type="checkbox" checked={f.showMusic} onChange={(e) => set({ showMusic: e.target.checked })} />{t("filter.showMusic")}</label>
-            {compared && <label className="check"><input type="checkbox" checked={f.onlyOutside} onChange={(e) => set({ onlyOutside: e.target.checked })} />{t("compare.onlyOutside")}</label>}
-            {compared && <label className="check"><input type="checkbox" checked={f.byOutside} onChange={(e) => set({ byOutside: e.target.checked })} />{t("compare.sortOutside")}</label>}
-            <HideMutedToggle checked={f.hideMuted} onChange={(hideMuted) => set({ hideMuted })} />
-            <CompareAllButton cmp={cmp} onClick={compareAll} disabled={deals.length === 0} />
-          </div>
-          <p className="help">
-            {plural(t, shown.length, "deals.countOne", "deals.count")}
-            {deals.length > filtered.length && <> · {plural(t, deals.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
-            {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} /></>}
-          </p>
-          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={deals.map((d) => d.appid)} />}
-          {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} />}
-          {shown.length > 0 && (
+          </FilterBar>
+          <div className="summary">
             <p className="help">
-              <button className="link" onClick={() => setSel((s) => addAll(s, shown.map((d) => d.appid)))}>{t("select.all")}</button>
-              {sel.size > 0 && <>{" · "}<button className="link" onClick={() => setSel(new Set())}>{t("select.clear")}</button></>}
-              {" · "}<span role="status" aria-live="polite">{plural(t, selected.length, "select.countOne", "select.count")}</span>
+              {plural(t, shown.length, "deals.countOne", "deals.count")}
+              {deals.length > filtered.length && <> · {plural(t, deals.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}</>}
+              {mutedHidden > 0 && <> · <MutedHiddenNote n={mutedHidden} /></>}
             </p>
-          )}
-          {selected.length > 0 && <CompleteCostLine scope="selection" items={selected} results={cmp.results} compared={compared} />}
-          {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
+            {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} sourceNote={hasSourceKey(cmp) ? <CompareSourceNote cmp={cmp} legend={false} /> : undefined} />}
+            {shown.length > 0 && (
+              <p className="help">
+                <button className="link" onClick={() => setSel((s) => addAll(s, shown.map((d) => d.appid)))}>{t("select.all")}</button>
+                {sel.size > 0 && <>{" · "}<button className="link" onClick={() => setSel(new Set())}>{t("select.clear")}</button></>}
+                {" · "}<span role="status" aria-live="polite">{plural(t, selected.length, "select.countOne", "select.count")}</span>
+              </p>
+            )}
+          </div>
+          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={deals.map((d) => d.appid)} hideSource />}
+          {selected.length > 0 && <CompleteCostLine scope="selection" items={selected} results={cmp.results} compared={compared} credit={false} />}
+          {shown.length === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
           {shown.length > 0 && (
-            <table>
+            <div className="table-wrap">
+            <table className={compared ? "compared" : undefined}>
               <thead><tr>
-                <th><span className="sr-only">{t("select.col")}</span></th><th>{t("col.item")}</th><th>{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
+                <th><span className="sr-only">{t("select.col")}</span></th><th>{t("col.item")}</th><th className="from">{t("deals.colFrom")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
                 {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
-                <th />
+                <th className="alerts">{t("col.alerts")}</th><th><span className="sr-only">{t("col.actions")}</span></th>
               </tr></thead>
               <tbody>
                 {shown.slice(0, limit).map((d) => {
@@ -218,25 +234,26 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                   return (
                   <Fragment key={d.appid}>
                     <tr>
-                      <td><input type="checkbox" checked={sel.has(d.appid)} onChange={() => setSel((s) => toggleId(s, d.appid))} aria-label={`${t("select.row")}: ${d.name}`} /></td>
-                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent ?? d.gameAppid) === "onlyLow"} /></span></div></td>
-                      <td>{d.gameName === null ? t("deals.fromWishlist") : t("deals.fromDlc", { game: d.gameName })}</td>
+                      <td className="check-cell"><input type="checkbox" checked={sel.has(d.appid)} onChange={() => setSel((s) => toggleId(s, d.appid))} aria-label={`${t("select.row")}: ${d.name}`} /></td>
+                      <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent ?? d.gameAppid) === "onlyLow"} /><span className="help from-inline">{from(d)}</span></span></div></td>
+                      <td className="from">{from(d)}</td>
                       <PriceCells d={d} />
                       {compared && <CompareCells d={d} c={c} saving={s} />}
-                      <td className="actions">
-                        <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
-                        <AlertModeSelect mode={muted.modeOf(d.appid, d.parent ?? d.gameAppid)} name={d.name} onChange={(m) => muted.setMode(d.appid, d.name, m)} />
-                        <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
-                      </td>
+                      <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent ?? d.gameAppid)} name={d.name} hides={f.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
+                      <td className="actions"><div className="row-actions">
+                        <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                        <CompareButton name={d.name} open={cmp.isOpen(d.appid)} onClick={() => cmp.toggle(d.appid)} />
+                      </div></td>
                     </tr>
                     {cmp.isOpen(d.appid) && (
-                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 9 : 6} onRefresh={() => cmp.refresh(d.appid)} />
+                      <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 10 : 7} onRefresh={() => cmp.refresh(d.appid)} />
                     )}
                   </Fragment>
                   );
                 })}
               </tbody>
             </table>
+            </div>
           )}
           {shown.length > limit && (
             <p><button onClick={() => setLimit((n) => n + PAGE)}>{t("deals.more", { n: Math.min(PAGE, shown.length - limit) })}</button></p>

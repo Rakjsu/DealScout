@@ -18,7 +18,7 @@ export function CompareAllButton({ cmp, onClick, disabled = false }: { cmp: Cmp;
   const { t } = useI18n();
   return (
     <>
-      <button onClick={onClick} disabled={!!cmp.progress || disabled} aria-busy={!!cmp.progress}>
+      <button onClick={onClick} disabled={!!cmp.progress || disabled} aria-busy={!!cmp.progress} title={cmp.progress ? undefined : t("total.invite")}>
         {cmp.progress ? t("compare.allProgress", { done: cmp.progress.done, total: cmp.progress.total }) : t("compare.all")}
       </button>
       {/* The button label is the visible progress; this announces it (throttled) and shows "Cancelling…". */}
@@ -31,24 +31,47 @@ export function CompareAllButton({ cmp, onClick, disabled = false }: { cmp: Cmp;
   );
 }
 
-/** Notices under a "Compare all" run: why it stopped, missing keys, per-source errors and data credits. */
-export function CompareNotices({ cmp, ids }: { cmp: Cmp; ids: number[] }) {
+/** What the credit says about the data: the keyshop legend and where the prices come from (null before an answer with a key). */
+export function CompareSourceNote({ cmp, legend = true }: { cmp: Cmp; legend?: boolean }) {
+  const { t } = useI18n();
+  const r = cmp.latest;
+  if (!r || (!r.hasGgdealsKey && !r.hasItadKey)) return null;
+  return (
+    <>
+      {legend && <>{t("compare.colKeyshopHelp")} · </>}{t("compare.dataFrom")}{" "}
+      {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
+      {/* Augmented Steam (temporary, remove when the ITAD key exists - item 66) */}
+      {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>{r.viaAugmented ? t("compare.viaAugmented") : "IsThereAnyDeal"}</button>}
+    </>
+  );
+}
+
+/** True once an answer exists from a source with a key (what makes the keyshop legend and the credit meaningful). */
+export function hasSourceKey(cmp: Cmp): boolean {
+  const r = cmp.latest;
+  return !!r && (r.hasGgdealsKey || r.hasItadKey);
+}
+
+/**
+ * Notices under a "Compare all" run: why it stopped, missing keys, per-source errors and data credits.
+ * `hideSource`: the page shows the credit itself (inside the cost line's details), so it is not repeated here;
+ * the keyshop legend stays visible here, outside any fold.
+ */
+export function CompareNotices({ cmp, ids, hideSource = false }: { cmp: Cmp; ids: number[]; hideSource?: boolean }) {
   const { t } = useI18n();
   const r = cmp.latest;
   const e = cmp.stopMessage || ids.map((id) => cmp.error(id)).find(Boolean);
   const errLine = e ? <p className="error" role="alert">{e}</p> : null;
   if (!r) return errLine;
   if (!r.hasGgdealsKey && !r.hasItadKey) return <>{errLine}<p className="help">{t("compare.noKeys")}</p></>;
-  return (
-    <>{errLine}<p className="help">
+  const sourceErrors = (r.ggdealsError || r.itadError) ? (
+    <>
       {r.ggdealsError && <span className="error" role="alert">{sourceErrorText(r.ggdealsError, "ggdeals", t)} </span>}
       {r.itadError && <span className="error" role="alert">{sourceErrorText(r.itadError, "itad", t)} </span>}
-      {t("compare.colKeyshopHelp")} · {t("compare.dataFrom")}{" "}
-      {r.hasGgdealsKey && <button className="link" onClick={() => openUrl("https://gg.deals/")}>GG.deals</button>}
-      {/* Augmented Steam (temporary, remove when the ITAD key exists — item 66) */}
-      {r.hasItadKey && <button className="link" onClick={() => openUrl("https://isthereanydeal.com/")}>{r.viaAugmented ? t("compare.viaAugmented") : "IsThereAnyDeal"}</button>}
-    </p></>
-  );
+    </>
+  ) : null;
+  if (hideSource) return <>{errLine}<p className="help">{sourceErrors}{t("compare.colKeyshopHelp")}</p></>;
+  return <>{errLine}<p className="help">{sourceErrors}<CompareSourceNote cmp={cmp} /></p></>;
 }
 
 /** The three outside-Steam cells of a row (best official price, saving vs Steam, best keyshop). */
@@ -61,7 +84,7 @@ export function CompareCells({ d, c, saving }: { d: AppDetails; c: Comparison | 
   const withCost = (raw: Money | null, eff: Money | null) => {
     if (!raw || !eff || extra <= 0) return money(raw);
     const title = t("compare.extraTitle", { pct: extra });
-    return <span title={title}>{money(raw)} <span className="help">{t("compare.extraEffective", { amount: money(eff) })}</span></span>;
+    return <span title={title}>{money(raw)} <span className="help sub-line">{t("compare.extraEffective", { amount: money(eff) })}</span></span>;
   };
   return (
     <>

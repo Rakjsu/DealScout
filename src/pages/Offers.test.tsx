@@ -15,6 +15,7 @@ let root: Root;
 let host: HTMLElement;
 let scroll: ReturnType<typeof vi.fn>;
 let release: () => void;
+let rows: unknown[];
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const kindSelect = () => host.querySelector("select") as HTMLSelectElement;
@@ -35,11 +36,12 @@ async function setKind(value: string) {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   scroll = vi.fn();
+  rows = [OTHER, ROW];
   // jsdom has no scrollIntoView.
   Element.prototype.scrollIntoView = scroll as unknown as Element["scrollIntoView"];
   const gate = new Promise<void>((r) => { release = r; });
   mockIPC(async (cmd) => {
-    if (cmd === "get_alert_log") { await gate; return [OTHER, ROW]; }
+    if (cmd === "get_alert_log") { await gate; return rows; }
     if (cmd === "get_muted" || cmd === "get_only_low") return [];
     return null;
   }, { shouldMockEvents: true });
@@ -82,6 +84,23 @@ describe("Offers notification focus", () => {
     await flush();
     expect(kindSelect().value).toBe("all");
     expect(host.querySelectorAll("tbody tr").length).toBe(2);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(onHandled).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the rows in parts, and a click on a row past the first part draws up to it before scrolling", async () => {
+    // Newest first: appid 1000 is the newest, appid 1129 the oldest (row 130).
+    rows = Array.from({ length: 130 }, (_, i) => ({ ...ROW, appid: 1000 + i, name: "Game " + i, at: 1_700_000_000 - i }));
+    release();
+    await render(null, vi.fn());
+    await flush();
+    expect(host.querySelectorAll("tbody tr").length).toBe(100);
+    expect(host.textContent).toContain("30");
+    const onHandled = vi.fn();
+    await render({ appid: 1129, n: Date.now() }, onHandled);
+    await flush();
+    expect(host.querySelectorAll("tbody tr").length).toBe(130);
+    expect(host.querySelector("#offer-" + `${rows[129] ? (rows[129] as typeof ROW).at : 0}-1129-sale-`)).not.toBeNull();
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(onHandled).toHaveBeenCalledTimes(1);
   });

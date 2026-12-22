@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type AppDetails, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
 import { WISH_SORT_KEYS, entryMap, isWishSortKey, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
-import { AlertModeSelect, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, SearchBox, SortSelect, plural } from "../lib/ViewControls";
+import { AlertModeSelect, AmountInput, CompareButton, DiscountSelect, FilterBar, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, OpenStoreButton, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
@@ -17,15 +17,16 @@ import { bestOfficial, lowMark, savingVsSteam } from "../lib/compare";
 import { LowBadge, useLows } from "../lib/useLows";
 import { formatWhen } from "../lib/format";
 import { LiveStatus } from "../lib/LiveStatus";
-import { Fragment } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
-import { CompareAllButton, CompareCells, CompareNotices, MAX_COMPARE_ALL } from "../lib/CompareAll";
+import { CompareAllButton, CompareCells, CompareNotices, CompareSourceNote, hasSourceKey, MAX_COMPARE_ALL } from "../lib/CompareAll";
 
 const VIEW_KEY = "dealscout_wishlist_view";
+/** Rows drawn at once; the rest is one click away (a wishlist of hundreds makes the tab slow). */
+const PAGE = 100;
 
 /** autoLoad: load at once even with nothing saved (right after the first SteamID is saved). */
-export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
+function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const { t, lang } = useI18n();
   const [items, setItems] = useState<AppDetails[] | null>(null);
   const [entries, setEntries] = useState<WishlistEntry[]>([]);
@@ -37,6 +38,9 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [compared, setCompared] = useState(false);
   // Typed name filter: local and not saved between visits.
   const [query, setQuery] = useState("");
+  // The list follows the typed text a beat later, so typing stays light on a long list.
+  const deferredQuery = useDeferredValue(query);
+  const [limit, setLimit] = useState(PAGE);
   async function compareAll() {
     if (!items?.length) return;
     setCompared(true);
@@ -51,6 +55,8 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey), maxPrice: sanitizeCents(v.maxPrice) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
+  // A new search or filter starts again from the first rows.
+  useEffect(() => setLimit(PAGE), [deferredQuery, view]);
 
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   useEffect(() => {
@@ -105,22 +111,27 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     // Biggest saving outside Steam first; items with none keep their order after them (stable sort).
     return [...list].sort((a, b) => (saving(b)?.amount ?? -1) - (saving(a)?.amount ?? -1));
   }, [items, view, lang, lows, compared, savings, entryById]);
-  const viewed = useMemo(() => searchByName(filtered, query, (d) => d.name), [filtered, query]);
+  const viewed = useMemo(() => searchByName(filtered, deferredQuery, (d) => d.name), [filtered, deferredQuery]);
   // Muted items leave last so "N hidden" counts only what would otherwise show.
   const { kept: shown, hidden: mutedHidden } = useMemo(
     () => splitMuted(viewed, (d) => muted.isMuted(d.appid, d.parent), view.hideMuted),
     [viewed, view.hideMuted, muted.isMuted],
   );
 
+  // Rare switches live under "More filters"; the count says how many differ from the default.
+  const moreActive = [view.hideComingSoon, view.onlyLow, compared && view.byOutside, !view.hideMuted].filter(Boolean).length;
+
   return (
     <section>
-      <button className="primary" onClick={() => load()} disabled={loading}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
-      {" "}<button onClick={() => load(true)} disabled={loading} title={t("wishlist.refreshNow.help")}>{t("wishlist.refreshNow")}</button>
-      <LiveStatus className="help" phase={progress && progress.total > 0 ? "progress" : "loading"} text={
-        !loading ? "" : progress && progress.total > 0 ? t("wishlist.progress", { done: progress.done, total: progress.total })
-          : items ? t("wishlist.refreshing") : t("wishlist.loading")} />
+      <div className="status-strip">
+        <button className="primary" onClick={() => load()} disabled={loading} title={t("wishlist.refresh.help")}>{t(items ? "wishlist.refresh" : "wishlist.load")}</button>
+        <button className="ghost small" onClick={() => load(true)} disabled={loading} title={t("wishlist.refreshNow.help")}>{t("wishlist.refreshNow")}</button>
+        <LiveStatus className="help" phase={progress && progress.total > 0 ? "progress" : "loading"} text={
+          !loading ? "" : progress && progress.total > 0 ? t("wishlist.progress", { done: progress.done, total: progress.total })
+            : items ? t("wishlist.refreshing") : t("wishlist.loading")} />
+        {!loading && items && savedAt > 0 && <span className="help">{t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
+      </div>
       {!loading && !items && !err && <p className="help">{t("wishlist.firstHelp")}</p>}
-      {!loading && items && savedAt > 0 && <span className="help"> {t("wishlist.savedAt", { when: formatWhen(savedAt, lang) })}</span>}
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {!loading && failed > 0 && (
@@ -132,61 +143,76 @@ export default function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
       {items && items.length === 0 && <p>{t("wishlist.empty")}</p>}
       {items && items.length > 0 && (
         <>
-          <div className="controls">
+          <FilterBar end={<CompareAllButton cmp={cmp} onClick={compareAll} />} more={{
+            count: moreActive,
+            children: (
+              <>
+                <label className="check"><input type="checkbox" checked={view.hideComingSoon} onChange={(e) => setView((v) => ({ ...v, hideComingSoon: e.target.checked }))} />{t("filter.hideComingSoon")}</label>
+                <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
+                {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
+                <HideMutedToggle checked={view.hideMuted} onChange={(hideMuted) => setView((v) => ({ ...v, hideMuted }))} />
+              </>
+            ),
+          }}>
             <SearchBox value={query} onChange={setQuery} />
             <SortSelect value={view.sort} keys={WISH_SORT_KEYS} onChange={(sort) => setView((v) => ({ ...v, sort }))} />
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <AmountInput label={t("filter.maxPrice")} cents={view.maxPrice} parse={parseAmount} onChange={(maxPrice) => setView((v) => ({ ...v, maxPrice }))} />
-            <label className="check"><input type="checkbox" checked={view.hideComingSoon} onChange={(e) => setView((v) => ({ ...v, hideComingSoon: e.target.checked }))} />{t("filter.hideComingSoon")}</label>
-            <label className="check"><input type="checkbox" checked={view.onlyLow} onChange={(e) => setView((v) => ({ ...v, onlyLow: e.target.checked }))} />{t("low.filter")}</label>
-            {compared && <label className="check"><input type="checkbox" checked={view.byOutside} onChange={(e) => setView((v) => ({ ...v, byOutside: e.target.checked }))} />{t("compare.sortOutside")}</label>}
-            <HideMutedToggle checked={view.hideMuted} onChange={(hideMuted) => setView((v) => ({ ...v, hideMuted }))} />
-            <CompareAllButton cmp={cmp} onClick={compareAll} />
+          </FilterBar>
+          <div className="summary">
+            {(items.length > filtered.length || mutedHidden > 0) && (
+              <p className="help">
+                {items.length > filtered.length && plural(t, items.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}
+                {items.length > filtered.length && mutedHidden > 0 && " · "}
+                <MutedHiddenNote n={mutedHidden} />
+              </p>
+            )}
+            {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} sourceNote={hasSourceKey(cmp) ? <CompareSourceNote cmp={cmp} legend={false} /> : undefined} />}
           </div>
-          {(items.length > filtered.length || mutedHidden > 0) && (
-            <p className="help">
-              {items.length > filtered.length && plural(t, items.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}
-              {items.length > filtered.length && mutedHidden > 0 && " · "}
-              <MutedHiddenNote n={mutedHidden} />
-            </p>
-          )}
-          {shown.length === 0 && <p>{query.trim() !== "" ? t("search.noMatch", { q: query.trim() }) : t("filter.noMatch")}</p>}
-          {compared && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} />}
-          {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} />}
+          {shown.length === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
+          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} hideSource />}
           {shown.length > 0 && (
-            <table>
+            <div className="table-wrap">
+            <table className={compared ? "compared" : undefined}>
               <thead><tr>
                 <th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
                 {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
-                <th />
+                <th className="alerts">{t("col.alerts")}</th><th><span className="sr-only">{t("col.actions")}</span></th>
               </tr></thead>
               <tbody>
-                {shown.map((d) => {
+                {shown.slice(0, limit).map((d) => {
                   const c = cmp.result(d.appid)?.items[d.appid];
                   const s = compared ? saving(d) : null;
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help"> · {t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
                         <PriceCells d={d} />
                         {compared && <CompareCells d={d} c={c} saving={s} />}
-                        <td className="actions">
-                          <button onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)}>{t("action.openStore")}</button>
-                          <AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} onChange={(m) => muted.setMode(d.appid, d.name, m)} />
-                          <button className="link" onClick={() => cmp.toggle(d.appid)} aria-expanded={cmp.isOpen(d.appid)}>{t("compare.button")}</button>
-                        </td>
+                        <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} hides={view.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
+                        <td className="actions"><div className="row-actions">
+                          <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                          <CompareButton name={d.name} open={cmp.isOpen(d.appid)} onClick={() => cmp.toggle(d.appid)} />
+                        </div></td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 7 : 4} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                     </Fragment>
                   );
                 })}
               </tbody>
             </table>
+            </div>
+          )}
+          {shown.length > limit && (
+            <p><button onClick={() => setLimit((n) => n + PAGE)}>{t("deals.more", { n: Math.min(PAGE, shown.length - limit) })}</button></p>
           )}
         </>
       )}
     </section>
   );
 }
+
+// The page stays mounted while hidden: memo keeps a tab switch from redrawing its rows.
+export default memo(Wishlist);

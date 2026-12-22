@@ -44,3 +44,8 @@ export function viewDeals(
   // Stable: items with the same saving (or none) keep the chosen order.
   return outside && f.byOutside ? [...list].sort((a, b) => (outside.get(b.appid) ?? 0) - (outside.get(a.appid) ?? 0)) : list;
 }
+
+/** Appids to compare in one run: what is on screen first, in that order, then the rest, once each and at most `max`. */
+export function compareOrder(shown: readonly { appid: number }[], all: readonly { appid: number }[], max: number): number[] {
+  return [...new Set([...shown, ...all].map((d) => d.appid))].slice(0, max);
+}

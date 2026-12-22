@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal } from "./deals";
+import { DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, compareOrder } from "./deals";
 
 const deal = (appid: number, final: number, discountPercent: number, gameName: string | null = null, kind = "game"): BestDeal => ({
   appid, name: `Item ${appid}`, kind, isFree: false, dlc: [], headerImage: null,
@@ -45,5 +45,16 @@ describe("viewDeals outside Steam", () => {
 describe("DEFAULT_DEAL_FILTERS", () => {
   it("hides muted items by default", () => {
     expect(DEFAULT_DEAL_FILTERS.hideMuted).toBe(true);
+  });
+});
+
+describe("compareOrder", () => {
+  const ids = (...n: number[]) => n.map((appid) => ({ appid }));
+  it("puts what is on screen first, in its order, then the rest, without repeats", () => {
+    expect(compareOrder(ids(9, 3), ids(1, 3, 5, 9), 10)).toEqual([9, 3, 1, 5]);
+  });
+  it("stops at the limit, keeping the items on screen", () => {
+    expect(compareOrder(ids(9, 3), ids(1, 3, 5, 9), 2)).toEqual([9, 3]);
+    expect(compareOrder([], ids(1, 2, 3), 2)).toEqual([1, 2]);
   });
 });

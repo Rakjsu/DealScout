@@ -14,6 +14,8 @@
   --surface-3: #263447;
   --border: #2a3648;
   --border-strong: #3a4a62;
+  --field-border: #6a7d9c;  /* input and select edges: >= 3:1 on every surface */
+  --field-border-hover: #8aa0c4;
   --text: #e8edf5;
   --text-dim: #a3b0c4;      /* >= 7:1 on --surface */
   --accent: #5b7bff;
@@ -44,6 +46,7 @@
   --space-5: 24px;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.25);
   --header-h: 56px;
+  --read-line: 130px;       /* Settings: a section counts as current once its top passes this line */
   --cover-w: 92px;
   --cover-h: 43px;
   font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -53,8 +56,13 @@
 
 /* ---- base -------------------------------------------------------------- */
 * { box-sizing: border-box; }
+/* Where a sticky table header sits: under the header and the page's filter bar (--sticky-filters is set per page). */
+section { --stick-top: calc(var(--header-h) + var(--sticky-filters, 0px)); }
+/* Keyboard focus and scrollIntoView never land under the fixed header, the filter bar or the table header. */
+html { scroll-padding-top: calc(var(--header-h) + var(--space-2)); }
+section :is(button, select, input, a, summary, tbody tr, .group, [tabindex]) { scroll-margin-top: calc(var(--stick-top) + 44px); }
 body { margin: 0; background: var(--bg); color: var(--text); }
-h3 { margin: 0 0 var(--space-2); font-size: 1.1rem; font-weight: 600; letter-spacing: 0.01em; }
+h2, h3 { margin: 0 0 var(--space-2); font-size: 1.1rem; font-weight: 600; letter-spacing: 0.01em; }
 p { margin: var(--space-2) 0; }
 strong { font-weight: 600; }
 .help { color: var(--text-dim); font-size: 0.92em; }
@@ -90,7 +98,7 @@ p.error { background: var(--danger-bg); border-radius: var(--radius-s); padding:
 }
 .tabs button.tab:focus-visible { outline-offset: -3px; }
 
-.app { max-width: 1080px; margin: 0 auto; padding: var(--space-4); }
+.app { max-width: 1080px; margin: 0 auto; padding: var(--space-3) var(--space-4) var(--space-4); }
 
 /* ---- buttons ------------------------------------------------------------ */
 button {
@@ -108,9 +116,10 @@ button.link {
 }
 button.link:hover:not(:disabled) { background: none; text-decoration-color: currentColor; }
 button.link:disabled { color: var(--text-dim); }
+button.small { padding: 3px 10px; min-height: 28px; font-size: 0.93em; }
+button.ghost { background: transparent; color: #b9ccff; }
+button.ghost:hover:not(:disabled) { background: var(--surface-3); }
 td button { white-space: nowrap; }
-td.actions { text-align: right; }
-td.actions button { margin: 2px 0 2px 4px; }
 
 /* ---- forms --------------------------------------------------------------- */
 label { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-3) 0; max-width: 380px; font-weight: 500; }
@@ -118,36 +127,136 @@ label.inline { margin: 0; max-width: none; font-size: 0.9em; color: var(--text-d
 label.check { flex-direction: row; align-items: center; gap: var(--space-2); margin: 0; max-width: none; font-weight: 400; color: var(--text); }
 input, select {
   font: inherit; padding: 7px 9px; background: var(--bg-deep); color: var(--text);
-  border: 1px solid var(--border-strong); border-radius: var(--radius-s);
+  border: 1px solid var(--field-border); border-radius: var(--radius-s);
 }
-input:hover, select:hover { border-color: #4d6080; }
+input:hover, select:hover { border-color: var(--field-border-hover); }
 input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
 input[type="checkbox"] { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
 .price-input { width: 7em; }
 .search-input { width: 12em; }
+/* The "clear" button lives inside the field, so typing never makes the sticky bar taller. */
+.search-field { position: relative; display: inline-flex; align-items: center; }
+.search-field .search-input { padding-right: 26px; }
+.filter-bar .search-clear, .search-clear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); min-height: 0; height: 22px; width: 22px; padding: 0; line-height: 1; border: none; background: none; color: var(--text-dim); font-size: 1.1em; border-radius: var(--radius-s); }
+.search-clear:hover:not(:disabled) { background: var(--surface-3); color: var(--text); border-color: transparent; }
 .controls {
   display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: flex-end;
   margin: var(--space-3) 0; padding: var(--space-3); background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius);
 }
+/* One compact row (labels beside their fields); it stays under the header while the list scrolls. */
+.filter-bar {
+  position: sticky; top: var(--header-h); z-index: 10; margin: 0 0 var(--space-2);
+  padding: 6px var(--space-3); gap: 6px var(--space-3); align-items: center;
+  box-shadow: 0 6px 8px -6px rgba(0, 0, 0, 0.6);
+}
+.filter-bar input, .filter-bar select, .more-filters input:not([type="checkbox"]), .more-filters select { padding: 3px 8px; min-height: 28px; }
+.filter-bar input[type="checkbox"] { padding: 0; }
+.filter-bar button { min-height: 28px; padding-top: 3px; padding-bottom: 3px; }
+.filter-bar label.inline, .more-filters label.inline { flex-direction: row; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.filter-bar .search-input { width: 11em; }
+.filter-bar .price-input { width: 5.5em; }
+.filter-bar .bar-end { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
+/* The rarely used switches: a plain panel under the row, not sticky, so an open panel never eats the list. */
+.more-filters { margin: calc(-1 * var(--space-1)) 0 var(--space-2); padding: var(--space-2) var(--space-3); gap: var(--space-2) var(--space-4); align-items: center; }
+.more-filters[hidden] { display: none; }
+/* Narrow or short windows: the bar scrolls with the page (it would eat the list). */
+@media (max-width: 899px), (max-height: 540px) { .filter-bar { position: static; } }
+
+/* Status strip: the page's state in one line (buttons, last update, sales), the long help folded. */
+.status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-2); min-height: 32px; }
+.status-strip p { margin: 0; }
+.status-strip > button { padding-top: 4px; padding-bottom: 4px; }
+.status-strip .sales-banner { order: 5; flex: 1 0 100%; }
+.status-strip .help { margin: 0; }
+.status-strip .sales-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-width: 0; }
+.sales-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.sales-banner [role="region"] { flex: 1 0 100%; }
+.help-details { margin-left: auto; order: 4; }
+.help-details > summary { cursor: pointer; color: #9db8ff; border-radius: var(--radius-s); padding: 2px 4px; }
+.help-details[open] { flex: 1 0 100%; margin-left: 0; }
+.help-details[open] > summary { width: max-content; margin-left: auto; }
+.help-details > .help { padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-top: var(--space-1); }
+.prices-header p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+
+/* Counts, totals and selection: short lines that share a row when they fit. */
+.summary { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); margin: 0 0 var(--space-1); }
+.summary > p, .summary > div { margin: 2px 0; }
+.summary > div > p { margin: 0; }
+.summary .help-details { margin-top: 2px; }
+/* The cost of a list after "Compare all": two lines, the rest folded under "Details". */
+.cost-line { display: contents; }
+.cost-line > p { margin: 2px 0; }
+.cost-details { flex: 0 0 auto; margin: 2px 0; }
+.cost-details[open] { flex: 1 0 100%; }
+.cost-details > summary { cursor: pointer; width: max-content; color: #9db8ff; border-radius: var(--radius-s); padding: 0 4px; }
+.cost-details > div { padding: var(--space-1) var(--space-3); margin-top: var(--space-1); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.cost-details > div > p { margin: 2px 0; }
 
 /* ---- tables as list rows ------------------------------------------------- */
-table { width: 100%; border-collapse: separate; border-spacing: 0; margin: var(--space-3) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th { font-weight: 600; font-size: 0.85em; color: var(--text-dim); background: var(--surface-2); position: sticky; top: var(--header-h); z-index: 2; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; margin: var(--space-2) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { font-weight: 600; font-size: 0.85em; color: var(--text-dim); background: var(--surface-2); position: sticky; top: var(--stick-top); z-index: 2; }
 thead th:first-child { border-top-left-radius: var(--radius); }
 thead th:last-child { border-top-right-radius: var(--radius); }
 tbody tr:last-child > td { border-bottom: none; }
 tbody tr:hover > td { background: var(--surface-2); }
 tr.compare-row:hover > td { background: var(--bg-deep); }
+th.num { white-space: normal; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.price { color: var(--price); font-weight: 600; font-size: 1.05em; }
 td.saving { color: var(--ok); font-weight: 600; }
 .disc { display: inline-block; padding: 1px 7px; border-radius: var(--radius-s); background: var(--discount-bg); color: var(--discount-ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* ---- item cell with cover ------------------------------------------------- */
+/* Row actions: one line, shrink-wrapped to the right edge. The alerts menu has its own column. */
+td.actions { width: 1%; white-space: nowrap; }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
+th.alerts, td.alerts { width: 1%; white-space: nowrap; }
+.alert-mode.in-column { width: 12.6em; max-width: none; min-height: 28px; padding: 3px 4px; }
+.row-actions [data-dlc-mode] { display: inline-flex; }
+td.alerts [data-dlc-mode] { display: inline-flex; }
+td.when { white-space: nowrap; width: 1%; }
+td.check-cell { width: 1%; }
+td.from { color: var(--text-dim); font-size: 0.92em; }
+.from-inline { display: none; }
+/* With the three outside-Steam columns the row is tight: "Where from" goes under the name and the Steam button keeps only its arrow. */
+table.compared th.from, table.compared td.from { display: none; }
+table.compared .from-inline { display: block; }
+table.compared .open-txt { display: none; }
+/* The cost note ("with 4% extra") may wrap under its price instead of stretching the column. */
+table.compared td.num:not(.price) { white-space: normal; }
+table.compared td.actions { padding-left: var(--space-2); }
+table.compared th, table.compared td { padding-left: 8px; padding-right: 8px; }
+table.compared .cover { width: 64px; height: 30px; }
+table.compared .item { gap: var(--space-2); }
+table.compared .alert-mode.in-column { width: 12.2em; }
+table.compared td.num .help { display: block; font-size: 0.82em; line-height: 1.25; }
+/* Offers: the type and, under it, how far the price is from the lowest ever; badges and plain text start at the same point. */
+table.offers th { white-space: nowrap; }
+table.offers th, table.offers td { padding-left: 8px; padding-right: 8px; }
+table.offers .item { gap: var(--space-2); }
+table.offers .item-name { min-width: 7em; }
+table.offers td.kind { white-space: nowrap; }
+table.offers td.num.price { white-space: nowrap; }
+/* A small second line under the item name. */
+.sub-line { display: block; }
+.when-inline { display: none; }
+table.offers .badge { margin-left: 0; white-space: nowrap; }
+/* The type column never wraps (a badge torn over three lines reads as a smudge); the alerts menu takes the width of its longest option. */
+table.offers th.kind, table.offers td.kind { white-space: nowrap; }
+table.offers .alert-mode.in-column { width: auto; max-width: 13em; }
+/* Below 1200 px the time moves under the name (the same text, one column less). */
+@media (max-width: 1199px) {
+  td.when, th.when { display: none; }
+  .when-inline { display: block; }
+}
+.kind-sale { display: inline-block; padding: 1px 0; }
+.kind-note { display: block; font-size: 0.85em; white-space: nowrap; }
+td.num.price { padding-right: var(--space-4); }
+
 .item { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.item-name { min-width: 0; overflow-wrap: anywhere; }
+.item-name { min-width: 9em; overflow-wrap: anywhere; }
 .cover { flex: none; width: var(--cover-w); height: var(--cover-h); border-radius: var(--radius-s); object-fit: cover; background: var(--surface-3); display: block; }
 .cover-empty { background: linear-gradient(135deg, var(--surface-3), var(--surface-2)); }
 
@@ -160,9 +269,12 @@ td.saving { color: var(--ok); font-weight: 600; }
 .badge.low, .badge.near, .badge.warn, .badge.free { white-space: nowrap; }
 
 /* ---- game groups (missing DLCs) -------------------------------------------- */
-.group { margin: var(--space-4) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow); overflow: clip; }
+.group { content-visibility: auto; contain-intrinsic-size: auto 360px; margin: var(--space-3) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow); overflow: clip; }
 .group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3); background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .group-head .spacer { flex: 1; }
+.group-title { margin: 0; font-size: inherit; font-weight: inherit; letter-spacing: inherit; display: flex; min-width: 0; }
+.group-head .cover { width: 64px; height: 30px; }
+.group-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1) var(--space-3); margin-left: auto; min-width: 0; }
 .group-head strong { font-size: 1.05rem; }
 .group > .help, .group > div.help { margin: 0; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); background: var(--bg-deep); }
 .group > div.help div { margin: 2px 0; }
@@ -170,19 +282,18 @@ td.saving { color: var(--ok); font-weight: 600; }
 .info-row { line-height: 1.5; }
 .info-row > strong { color: var(--text); }
 .group > table { table-layout: fixed; margin: 0; border: none; border-radius: 0; background: none; }
-.group > table > thead > tr > th { top: var(--header-h); }
-.group > table > thead > tr > th:nth-child(1) { width: auto; }
-.group > table > thead > tr > th:nth-child(2) { width: 9em; }
-.group > table > thead > tr > th:nth-child(3) { width: 6.5em; }
-.group > table > thead > tr > th:nth-child(4) { width: 16em; }
-.group > table.with-compare > thead > tr > th:nth-child(2) { width: 7em; }
-.group > table.with-compare > thead > tr > th:nth-child(3) { width: 5em; }
-.group > table.with-compare > thead > tr > th:nth-child(4) { width: 7.5em; }
-.group > table.with-compare > thead > tr > th:nth-child(5) { width: 9.5em; }
-.group > table.with-compare > thead > tr > th:nth-child(6) { width: 6.5em; }
-.group > table.with-compare > thead > tr > th:nth-child(7) { width: 8.5em; }
-.group > table.with-compare td.actions button { display: block; margin: 2px 0 2px auto; }
-.group > table > thead > tr > thead th:first-child, .group > table > thead > tr > thead th:last-child { border-radius: 0; }
+.group > table > thead > tr > th { top: var(--stick-top); }
+.group > table > thead > tr > th.c-price { width: 7rem; }
+.group > table > thead > tr > th.c-disc { width: 5.5rem; }
+.group > table > thead > tr > th.alerts { width: 12.4rem; }
+.group > table > thead > tr > th.c-act { width: 13.5rem; }
+.group > table.with-compare > thead > tr > th.c-off { width: 7rem; }
+.group > table.with-compare > thead > tr > th.c-sav { width: 7.5rem; }
+.group > table.with-compare > thead > tr > th.c-key { width: 6.5rem; }
+.group > table.with-compare > thead > tr > th.alerts { width: 12rem; }
+.group > table.with-compare > thead > tr > th.c-act { width: 9.5rem; }
+.group td.alerts .alert-mode.in-column { width: 100%; }
+.group > table td.num:nth-child(3) { padding-right: var(--space-4); }
 
 /* ---- compare panel -------------------------------------------------------------- */
 tr.compare-row > td { background: var(--bg-deep); padding: var(--space-3); }
@@ -193,12 +304,69 @@ tr.compare-row > td { background: var(--bg-deep); padding: var(--space-3); }
 .compare-src th { position: static; }
 .compare-src p { margin: var(--space-1) 0; }
 
-/* ---- settings -------------------------------------------------------------------- */
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-2) var(--space-4) var(--space-4); margin: 0 0 var(--space-4); box-shadow: var(--shadow); max-width: 560px; }
-.card h3 { margin-top: var(--space-3); }
+/* ---- settings: section index on the left, cards on the right ------------------------------ */
+.settings { --nav-stick: 0px; --flash-stick: 0px; --stick-top: calc(var(--header-h) + var(--nav-stick) + var(--flash-stick)); }
+.settings.has-flash { --flash-stick: 52px; }
+.settings-layout { display: grid; grid-template-columns: 11.5em minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.settings-nav { position: sticky; top: calc(var(--header-h) + var(--space-3)); }
+.settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav a { display: block; padding: 6px 10px; border-radius: var(--radius-s); color: var(--text-dim); text-decoration: none; border-left: 3px solid transparent; }
+.settings-nav a:hover { color: var(--text); background: var(--surface); }
+.settings-nav a[aria-current] { color: var(--text); font-weight: 600; border-left-color: var(--accent); background: var(--surface); }
+.settings-nav a:focus-visible { outline-offset: -2px; }
+.settings-body { min-width: 0; }
+/* Messages of the sections: one strip under the header, so they are seen wherever the page is scrolled to. */
+.settings-flash { position: sticky; top: calc(var(--header-h) + var(--space-2)); z-index: 12; }
+.settings-flash > p { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); background: var(--surface-3); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+.settings-flash > p.error { background: var(--danger-bg); border-color: var(--danger); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); padding: var(--space-2) var(--space-4) var(--space-4); margin: 0 0 var(--space-3); box-shadow: var(--shadow); scroll-margin-top: calc(var(--nav-stick) + var(--flash-stick) + var(--space-2)); }
+.card h2 { margin-top: var(--space-3); scroll-margin-top: calc(var(--nav-stick) + var(--flash-stick) + var(--space-5)); }
+.card h2:focus { outline: none; }
+.card h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-s); }
 .card button { margin-top: var(--space-2); }
 .card label.check { margin: var(--space-2) 0; }
 .card button.link { margin-top: 0; }
+.card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); align-items: start; }
+.card-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.card-grid > .wide { grid-column: 1 / -1; }
+/* The card's own save: right under what it saves, with the note that says what the other cards do. */
+.card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.card-foot button, .card-foot p { margin: 0; }
+.mute-list { columns: 2; column-gap: var(--space-5); margin: var(--space-2) 0; padding-left: var(--space-4); }
+.mute-list li { break-inside: avoid; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); align-items: start; }
+/* Cards side by side: same height per row, with the usual gap between rows. */
+.settings-grid.cards { gap: var(--space-3) var(--space-4); align-items: stretch; margin-bottom: var(--space-3); }
+.settings-grid.cards > .card { margin: 0; }
+.field { min-width: 0; margin: var(--space-2) 0; }
+.field label { margin: 0; max-width: none; }
+.field select, .field input:not([type="checkbox"]) { width: 100%; }
+.switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-4); }
+.button-row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin: var(--space-3) 0 var(--space-2); }
+.button-row button { margin-top: 0; }
+/* A long explanation, folded under a label that says what it is about. */
+.hint { margin: var(--space-1) 0 0; }
+.hint > summary { cursor: pointer; width: max-content; max-width: 100%; color: #9db8ff; font-size: 0.92em; border-radius: var(--radius-s); padding: 2px 4px; margin-left: -4px; }
+.hint-body { margin-top: var(--space-1); padding: var(--space-1) var(--space-3); background: var(--bg-deep); border: 1px solid var(--border); border-radius: var(--radius); }
+.hint-body > .help { margin: var(--space-2) 0; }
+.hint-body > .help strong { color: var(--text); }
+@media (max-width: 899px) {
+  /* The index becomes one row under the header that scrolls sideways: plain links with an underline for the current one. */
+  .settings { --nav-stick: 44px; }
+  :root { --read-line: 190px; }
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .settings-nav { position: sticky; top: var(--header-h); z-index: 11; margin: 0 calc(-1 * var(--space-3)); padding: 0 var(--space-3); background: var(--bg); border-bottom: 1px solid var(--border); }
+  .settings-nav ul { flex-direction: row; flex-wrap: nowrap; gap: var(--space-1); overflow-x: auto; scrollbar-width: thin; }
+  .settings-nav li { flex: none; }
+  .settings-nav a { white-space: nowrap; padding: 11px 10px 9px; border-left: none; border-bottom: 3px solid transparent; border-radius: 0; }
+  .settings-nav a[aria-current] { background: none; border-bottom-color: var(--accent); }
+  .settings-flash { top: calc(var(--header-h) + var(--nav-stick) + var(--space-2)); }
+  .card-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .card-grid, .card-grid.three, .settings-grid, .switches { grid-template-columns: minmax(0, 1fr); }
+  .mute-list { columns: 1; }
+}
 
 /* ---- motion & small windows --------------------------------------------------------- */
 /* Row reached from a notification click (a plain highlight, no motion). */
@@ -206,11 +374,30 @@ tr.row-flash > td { background: rgba(102, 192, 244, 0.18); box-shadow: inset 0 1
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+@media (max-width: 800px) { .brand-name { display: none; } }
 @media (max-width: 960px) {
   .app { padding: var(--space-3); }
   :root { --cover-w: 74px; --cover-h: 35px; }
   th, td { padding: 6px 8px; }
-  .group > table > thead > tr > th:nth-child(4) { width: 13em; }
+  .row-actions { gap: 4px; }
+  .alert-mode.in-column { font-size: 0.78rem; }
+  td.num.price { padding-right: 8px; }
+  .row-actions button.small { padding-left: 6px; padding-right: 6px; }
+  /* "-80% vs Steam" may wrap; the type column (badges, never wrapped) and the price keep their line. */
+  table.offers td.num:not(.price) { white-space: normal; }
+  /* Outside-Steam columns need more room than a narrow window has: the table scrolls sideways inside its own box. */
+  .table-wrap:has(> table.compared) { overflow-x: auto; }
+  .table-wrap:has(> table.compared) th { position: static; }
+  .open-txt { display: none; }
+  table.compared .cover, table.offers .cover { display: none; }
+  .group > table > thead > tr > th.c-act { width: 11rem; }
+  /* A game with the outside-Steam columns needs more than a narrow window has: it scrolls sideways inside its own card. */
+  .group:has(> table.with-compare) { overflow-x: auto; }
+  .group > table.with-compare { table-layout: auto; min-width: 1000px; }
+  .item-name { min-width: 7em; }
+  td.from, th.from { display: none; }
+  .from-inline { display: block; }
+  .tabs button.tab { padding: 0 var(--space-2); }
   .app-header-inner { gap: var(--space-3); }
 }
 .compare-title { margin: 0 0 var(--space-1); font-size: 0.9rem; }
@@ -222,4 +409,5 @@ tr.row-flash > td { background: rgba(102, 192, 244, 0.18); box-shadow: inset 0 1
 .notice-banner { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; background: var(--danger-bg); color: var(--text); border: 1px solid var(--danger); border-radius: var(--radius-s); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); }
 
 .update-banner { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-s); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); }
-.alert-mode { max-width: 15em; font-size: 0.85rem; padding: 2px 4px; }
+.alert-mode { max-width: 17em; font-size: 0.85rem; padding: 2px 4px; }
+h2:focus-visible, h3:focus-visible, summary:focus-visible { outline-offset: 2px; }
