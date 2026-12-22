@@ -447,6 +447,9 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
           {watch.last && (watch.last.uncheckedLows ?? 0) > 0 && (
             <p className="help">{plural(t, watch.last.uncheckedLows ?? 0, "watch.uncheckedLowsOne", "watch.uncheckedLows")}</p>
           )}
+          {watch.last && (watch.last.uncheckedWishes ?? 0) > 0 && (
+            <p className="help">{plural(t, watch.last.uncheckedWishes ?? 0, "watch.uncheckedWishesOne", "watch.uncheckedWishes")}</p>
+          )}
           <div className="settings-grid">
             <div className="field">
               <label>

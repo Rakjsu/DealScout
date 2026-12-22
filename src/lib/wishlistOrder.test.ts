@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { entryMap, isWishSortKey, sortWishlist } from "./wishlistOrder";
+import { entryMap, isWishSortKey, newerSavedList, sortWishlist } from "./wishlistOrder";
 import type { AppDetails, WishlistEntry } from "./api";
 
 const item = (appid: number, name: string) => ({ appid, name, price: null }) as unknown as AppDetails;
@@ -31,5 +31,15 @@ describe("sortWishlist", () => {
   it("knows its keys", () => {
     expect(isWishSortKey("steamOrder") && isWishSortKey("oldest") && isWishSortKey("price")).toBe(true);
     expect(isWishSortKey("nope")).toBe(false);
+  });
+});
+
+describe("newerSavedList", () => {
+  it("takes only a newer copy while nothing is loading", () => {
+    expect(newerSavedList({ savedAt: 10 }, { loading: false, savedAt: 5 })).toBe(true);
+    expect(newerSavedList({ savedAt: 5 }, { loading: false, savedAt: 5 })).toBe(false);
+    expect(newerSavedList({ savedAt: 3 }, { loading: false, savedAt: 5 })).toBe(false);
+    expect(newerSavedList({ savedAt: 10 }, { loading: true, savedAt: 5 })).toBe(false);
+    expect(newerSavedList(null, { loading: false, savedAt: 5 })).toBe(false);
   });
 });

@@ -18,6 +18,8 @@ export type CheckSummary = {
   moreErrors?: number;
   /** On-sale items whose lowest price was not looked up this round (over the GG.deals budget). */
   uncheckedLows?: number;
+  /** Wishlist items waiting for the comparison with other stores (they take turns); null without a GG.deals key or with the alert off, absent in old saves. */
+  uncheckedWishes?: number | null;
   /** Why nothing was checked: no SteamID saved, or an empty wishlist and no scan yet. */
   empty?: "noAccount" | "nothingToWatch" | null;
   /** Priced, non-muted items on sale in this check, and how many of them are at their lowest price ever (absent in old saves). */

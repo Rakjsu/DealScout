@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import { I18nProvider } from "../i18n";
 import Wishlist from "./Wishlist";
 
@@ -16,6 +17,7 @@ const BUNDLE = { bundleid: 77, name: "Duo Pack", wanted: [1, 2], topAppid: 1, se
 let root: Root;
 let host: HTMLElement;
 let bundles: unknown[];
+let saved: { items: unknown[]; entries: unknown[]; failed: number; savedAt: number };
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const strip = () => host.querySelector<HTMLButtonElement>(".wb-strip");
@@ -27,8 +29,10 @@ beforeEach(async () => {
   openUrl.mockClear();
   Element.prototype.scrollIntoView = vi.fn() as unknown as Element["scrollIntoView"];
   bundles = [BUNDLE];
+  saved = { items: ITEMS, entries: [], failed: 0, savedAt: 1_700_000_000 };
   mockIPC((cmd) => {
-    if (cmd === "last_wishlist" || cmd === "get_wishlist") return { items: ITEMS, entries: [], failed: 0, savedAt: 1_700_000_000 };
+    if (cmd === "get_wishlist") return { items: ITEMS, entries: [], failed: 0, savedAt: 1_700_000_000 };
+    if (cmd === "last_wishlist") return saved;
     if (cmd === "wishlist_bundles") return bundles;
     if (cmd === "get_muted" || cmd === "get_only_low") return [];
     return null;
@@ -93,5 +97,43 @@ describe("wishlist bundles strip", () => {
     });
     await flush();
     expect(strip()?.textContent).toContain("1 bundle cheaper than buying separately");
+  });
+});
+
+describe("saved list kept up to date by the price check (item 109)", () => {
+  const search = (q: string) => act(async () => {
+    const input = host.querySelector<HTMLInputElement>("input[type=search], .search-input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, q);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  it("takes a newer saved list without losing the search, and ignores an older one", async () => {
+    await search("lph");
+    await flush();
+    expect(host.textContent).toContain("Alpha");
+    expect(host.textContent).not.toContain("Beta");
+    saved = { items: [item(1, "Alpha Remastered", 4000), item(3, "Gamma", 2000)], entries: [], failed: 0, savedAt: 1_700_000_500 };
+    await act(async () => { await emit("watch-updated"); });
+    await flush();
+    expect(host.textContent).toContain("Alpha Remastered");
+    expect(host.querySelector<HTMLInputElement>("input[type=search], .search-input")!.value).toBe("lph");
+    expect(host.textContent).not.toContain("Gamma");
+    // A copy older than the shown one is left alone.
+    saved = { items: [item(1, "Alpha Old", 4000)], entries: [], failed: 0, savedAt: 1_700_000_100 };
+    await act(async () => { await emit("watch-updated"); });
+    await flush();
+    expect(host.textContent).toContain("Alpha Remastered");
+    expect(host.textContent).not.toContain("Alpha Old");
+  });
+
+  it("follows the failed count saved by the check", async () => {
+    saved = { items: [item(1, "Alpha", 4000)], entries: [], failed: 3, savedAt: 1_700_000_900 };
+    await act(async () => { await emit("watch-updated"); });
+    await flush();
+    expect(host.textContent).toContain("3 items could not be checked");
+    saved = { items: [item(1, "Alpha", 4000)], entries: [], failed: 0, savedAt: 1_700_001_000 };
+    await act(async () => { await emit("watch-updated"); });
+    await flush();
+    expect(host.textContent).not.toContain("could not be checked");
   });
 });

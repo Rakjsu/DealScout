@@ -61,6 +61,9 @@ pub const MAX_SALE_STARTS: usize = 16;
 const SALE_START_RANGE: std::ops::RangeInclusive<i64> = 1_600_000_000..=4_102_444_800;
 /// GG.deals quota: history is looked up for at most this many on-sale items per check.
 const MAX_LOW_LOOKUPS: usize = 500;
+/// Of those, at most this many are kept for wishlist items waiting for the "cheaper outside Steam"
+/// comparison (item 108); the on-sale candidates use the rest, and give back what they do not fill.
+pub const WISH_RESERVE: usize = 100;
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
 const RETRY_AFTER_FAILURE: i64 = 30 * 60;
 /// `ErrorInfo.code` of a Steam rate-limit pause (see `AppError::SteamRateLimited`).
@@ -158,6 +161,11 @@ pub struct CheckSummary {
     /// budget; the rotation reaches them in later checks).
     #[serde(default)]
     pub unchecked_lows: u32,
+    /// Wishlist items with a price left for the next checks' comparison with other stores (item
+    /// 108; they take turns, oldest comparison first). 0 when none; None without a GG.deals key or
+    /// with the alert off, and in older summaries.
+    #[serde(default)]
+    pub unchecked_wishes: Option<u32>,
     /// Priced, non-muted items with a discount in this check (the tray tooltip's "on sale"). None in
     /// summaries saved before this field existed, so the tooltip says nothing instead of "0".
     #[serde(default)]
@@ -549,8 +557,17 @@ fn new_alert_order(a: &AppDetails, b: &AppDetails) -> std::cmp::Ordering {
     key(b).cmp(&key(a)).then(a.appid.cmp(&b.appid))
 }
 
+/// Setting holding the wishlist comparison cursor (item 108): JSON map appid -> unix seconds of the
+/// last "cheaper" lookup GG.deals really answered. Apart from `LOOKUP_AT_SETTING`, so a game that
+/// just went on sale is not pushed to the end of the lowest-price rotation by a comparison.
+const CHEAPER_AT_SETTING: &str = "cheaper_lookup_at";
+
 fn load_lookup_at(db: &Db) -> HashMap<u32, i64> {
-    db.get_setting(LOOKUP_AT_SETTING)
+    load_stamps(db, LOOKUP_AT_SETTING)
+}
+
+fn load_stamps(db: &Db, setting: &str) -> HashMap<u32, i64> {
+    db.get_setting(setting)
         .ok()
         .flatten()
         .and_then(|j| serde_json::from_str(&j).ok())
@@ -558,13 +575,17 @@ fn load_lookup_at(db: &Db) -> HashMap<u32, i64> {
 }
 
 /// Stamps `ids` as looked up at `at` and drops stale entries; a failed write only costs rotation order.
-fn store_lookup_at(db: &Db, mut map: HashMap<u32, i64>, ids: &[u32], at: i64) {
+fn store_lookup_at(db: &Db, map: HashMap<u32, i64>, ids: &[u32], at: i64) {
+    store_stamps(db, LOOKUP_AT_SETTING, map, ids, at);
+}
+
+fn store_stamps(db: &Db, setting: &str, mut map: HashMap<u32, i64>, ids: &[u32], at: i64) {
     for &id in ids {
         map.insert(id, at);
     }
     map.retain(|_, t| at - *t < LOOKUP_AT_KEEP);
     if let Ok(j) = serde_json::to_string(&map) {
-        let _ = db.set_setting(LOOKUP_AT_SETTING, &j);
+        let _ = db.set_setting(setting, &j);
     }
 }
 
@@ -574,25 +595,58 @@ fn baseline_done(db: &Db, prev: &HashMap<u32, Prev>) -> bool {
     !prev.is_empty() || db.get_setting(BASELINE_SETTING).ok().flatten().is_some()
 }
 
-/// Which wishlist ids join the GG.deals lookup for the "cheaper" check: fresh wishlist items with
-/// a Steam price, not already in `have` (the on-sale lookups, which keep priority), in appid order,
-/// at most `room`. Returns (ids to add, how many were left out).
-pub fn cheaper_extra_ids(
+/// The candidates' lookup (paced, minutes long) runs before the wishlist one: an answer that would
+/// expire within this margin is not counted as free, or it would be fetched again over the quota.
+const CACHE_MARGIN: i64 = 10 * 60;
+
+/// Whether the cache holds a GG.deals answer for `id` (price or "not found") still valid at `at`.
+fn gg_answer_valid(db: &Db, id: u32, region: &str, at: i64) -> bool {
+    crate::sources::ggdeals::fetched_at(db, id, region)
+        .ok()
+        .flatten()
+        .is_some_and(|t| at - t < crate::sources::ggdeals::PRICE_TTL)
+}
+
+/// The wishlist items that join the GG.deals lookup for the "cheaper" check (item 108): wishlist
+/// items with a Steam price that are not on-sale candidates (`skip`, served by their own rotation).
+/// Returns (`free`, `queue`): `free` have a GG.deals answer still valid in the cache, so judging
+/// them costs no quota; `queue` need a real lookup, longest without a comparison first (never
+/// compared before everyone; `last_at` is the newest lookup of any kind), appid breaks ties.
+pub fn wish_queue(
     items: &[(u32, i64)],
     wishlist: &HashSet<u32>,
-    have: &HashSet<u32>,
-    room: usize,
-) -> (Vec<u32>, usize) {
-    let mut extra: Vec<u32> = items
+    skip: &HashSet<u32>,
+    cached: &HashSet<u32>,
+    last_at: &HashMap<u32, i64>,
+) -> (Vec<u32>, Vec<u32>) {
+    let mut ids: Vec<u32> = items
         .iter()
-        .filter(|&&(id, price)| price > 0 && wishlist.contains(&id) && !have.contains(&id))
+        .filter(|&&(id, price)| price > 0 && wishlist.contains(&id) && !skip.contains(&id))
         .map(|&(id, _)| id)
         .collect();
-    extra.sort_unstable();
-    extra.dedup();
-    let dropped = extra.len().saturating_sub(room);
-    extra.truncate(room);
-    (extra, dropped)
+    ids.sort_unstable();
+    ids.dedup();
+    let (free, mut queue): (Vec<u32>, Vec<u32>) =
+        ids.into_iter().partition(|id| cached.contains(id));
+    queue.sort_by_key(|id| (last_at.get(id).copied().unwrap_or(i64::MIN), *id));
+    (free, queue)
+}
+
+/// How the quota of `MAX_LOW_LOOKUPS` is split: the budget of the on-sale candidates, leaving
+/// `WISH_RESERVE` (or fewer, when fewer wait) to the wishlist queue. Without a queue the candidates
+/// keep it all.
+pub fn low_budget(waiting: usize) -> usize {
+    MAX_LOW_LOOKUPS - waiting.min(WISH_RESERVE)
+}
+
+/// Merges the stamps of both rotations: the newest lookup of any kind per item.
+pub fn newest_stamps(a: &HashMap<u32, i64>, b: &HashMap<u32, i64>) -> HashMap<u32, i64> {
+    let mut m = a.clone();
+    for (&id, &t) in b {
+        let e = m.entry(id).or_insert(t);
+        *e = (*e).max(t);
+    }
+    m
 }
 
 /// Re-alert a bundle while it still saves when the saving grew by at least this many points.
@@ -1665,13 +1719,18 @@ fn empty_reason(has_account: bool) -> &'static str {
     }
 }
 
+/// The Steam language the app last used (settings), "english" when none or unknown.
+pub fn saved_lang(db: &Db) -> AppResult<String> {
+    Ok(db
+        .get_setting(LANG_SETTING)?
+        .filter(|l| l == "english" || l == "brazilian")
+        .unwrap_or_else(|| "english".into()))
+}
+
 async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool) -> AppResult<()> {
     let steam = app.state::<Steam>();
     let cc = db.get_setting("region")?.unwrap_or_else(|| "us".into());
-    let lang = db
-        .get_setting(LANG_SETTING)?
-        .filter(|l| l == "english" || l == "brazilian")
-        .unwrap_or_else(|| "english".into());
+    let lang = saved_lang(db)?;
     let mut ids: Vec<u32> = db
         .cache_get_aged(DLC_KEY)?
         .and_then(|(v, _)| serde_json::from_str(&v).ok())
@@ -1684,14 +1743,18 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let mut errors = Vec::new();
     let steam_id = db.get_setting("steam_id")?;
     let has_account = steam_id.is_some();
+    let owner_id = steam_id.clone().unwrap_or_default();
     let mut wishlist: HashSet<u32> = HashSet::new();
     let mut wishlist_read = false;
+    // The wishlist as read in this check (kept up to date in the saved copy at the end, item 109).
+    let mut wishlist_entries: Vec<crate::sources::steam::WishlistEntry> = Vec::new();
     // Position in Steam's own wishlist order (1 = first), for the "always alert my first N" rule.
     let mut priorities: HashMap<u32, u32> = HashMap::new();
     if let Some(steamid) = steam_id {
         match steam.wishlist_entries(db, &steamid, fresh).await {
             Ok(w) => {
                 wishlist_read = true;
+                wishlist_entries = w.clone();
                 wishlist.extend(w.iter().map(|e| e.appid));
                 priorities.extend(priority_ranks(&w));
                 ids.extend(w.iter().map(|e| e.appid));
@@ -1759,40 +1822,60 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         })
         .collect();
     let lookup_at = load_lookup_at(db);
-    let (lookups, left_out) = pick_lookups(&cands, &lookup_at, MAX_LOW_LOOKUPS);
-    s.unchecked_lows = u32::try_from(left_out).unwrap_or(u32::MAX);
-    if left_out > 0 {
-        log::info!(
-            "price check: {left_out} on-sale items left out of the lowest-price lookup (cap {MAX_LOW_LOOKUPS}); rotation reaches them next"
-        );
-    }
     let gg_key = secrets::get(secrets::GGDEALS_KEY)?;
-    if gg_key.is_none() {
-        // Nothing is looked up without a key, so nothing is "left out" either.
-        s.unchecked_lows = 0;
-    }
     let threshold = cheaper_pct(db);
     let extra_cost = extra_cost_pct(db);
-    let mut extra_lookups: Vec<u32> = Vec::new();
-    if threshold > 0 && gg_key.is_some() {
-        // Wishlist items with a Steam price are also compared with other official stores; the
-        // on-sale lookups above keep priority when the quota cap applies.
-        let have: HashSet<u32> = lookups.iter().copied().collect();
+    // Wishlist items are also compared with other official stores (item 108). Candidates keep
+    // priority, but WISH_RESERVE places are theirs while some wait, so the queue always advances.
+    let compare_wishes = threshold > 0 && gg_key.is_some();
+    let cheaper_at = load_stamps(db, CHEAPER_AT_SETTING);
+    let (mut wish_free, wish_waiting): (Vec<u32>, Vec<u32>) = if compare_wishes {
+        let skip: HashSet<u32> = cands.iter().map(|c| c.appid).collect();
         let items: Vec<(u32, i64)> = audible(&fresh, &muted)
             .iter()
             .filter_map(|d| Some((d.appid, d.price.as_ref()?.final_)))
             .collect();
-        let room = MAX_LOW_LOOKUPS.saturating_sub(lookups.len());
-        let (extra, dropped) = cheaper_extra_ids(&items, &wishlist, &have, room);
-        if dropped > 0 {
-            log::warn!(
-                "price check: {dropped} wishlist items left out of the GG.deals lookup (cap {MAX_LOW_LOOKUPS})"
-            );
-        }
-        extra_lookups = extra;
+        let cached: HashSet<u32> = items
+            .iter()
+            .map(|&(id, _)| id)
+            .filter(|&id| gg_answer_valid(db, id, &cc, now() + CACHE_MARGIN))
+            .collect();
+        wish_queue(
+            &items,
+            &wishlist,
+            &skip,
+            &cached,
+            &newest_stamps(&lookup_at, &cheaper_at),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let budget = if compare_wishes {
+        low_budget(wish_waiting.len())
+    } else {
+        MAX_LOW_LOOKUPS
+    };
+    let (lookups, left_out) = pick_lookups(&cands, &lookup_at, budget);
+    s.unchecked_lows = u32::try_from(left_out).unwrap_or(u32::MAX);
+    if left_out > 0 {
+        log::info!(
+            "price check: {left_out} on-sale items left out of the lowest-price lookup (cap {budget}); rotation reaches them next"
+        );
     }
+    if gg_key.is_none() {
+        // Nothing is looked up without a key, so nothing is "left out" either.
+        s.unchecked_lows = 0;
+    }
+    let room = MAX_LOW_LOOKUPS.saturating_sub(lookups.len());
+    let mut wish_paid = wish_waiting.clone();
+    wish_paid.truncate(room);
+    let extra_lookups: Vec<u32> = {
+        wish_free.extend(wish_paid.iter().copied());
+        wish_free
+    };
     let mut lows = HashMap::new();
     let mut looked: HashSet<u32> = HashSet::new();
+    let mut wish_answered: Vec<u32> = Vec::new();
     // Two separate lookups: a failure in the extra wishlist part must not drop the lowest-ever
     // data of the on-sale items (they are cached for 6h, so the second call is cheap on retry).
     if let Some(key) = &gg_key {
@@ -1809,11 +1892,39 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
                     looked.extend(m.keys().copied());
                     if std::ptr::eq(ids, &lookups) {
                         store_lookup_at(db, lookup_at.clone(), ids, s.at);
+                    } else {
+                        // Only what GG.deals really answered is stamped (an id missing from its
+                        // answer is not cached and stays at its place in the queue).
+                        wish_answered = wish_paid
+                            .iter()
+                            .copied()
+                            .filter(|&id| gg_answer_valid(db, id, &cc, now()))
+                            .collect();
+                        store_stamps(
+                            db,
+                            CHEAPER_AT_SETTING,
+                            cheaper_at.clone(),
+                            &wish_answered,
+                            s.at,
+                        );
                     }
                     lows.extend(m)
                 }
                 Err(e) => note_error(&mut errors, e, Source::GgDeals),
             }
+        }
+    }
+    if compare_wishes {
+        let answered: HashSet<u32> = wish_answered.iter().copied().collect();
+        let left = wish_waiting
+            .iter()
+            .filter(|id| !answered.contains(id))
+            .count();
+        s.unchecked_wishes = Some(u32::try_from(left).unwrap_or(u32::MAX));
+        if left > 0 {
+            log::info!(
+                "price check: {left} wishlist items wait for the comparison with other stores; the rotation reaches them next"
+            );
         }
     }
     if gg_key.is_some() {
@@ -1958,6 +2069,33 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     }
     store_prev(db, &states)?;
     store_seen(db, &ids);
+    // Item 109: the saved wishlist follows the check (a failed save is only logged).
+    if wishlist_read && !wishlist_entries.is_empty() {
+        let listed: HashMap<u32, AppDetails> = found
+            .items
+            .iter()
+            .filter(|(id, _)| wishlist.contains(id) && !failed.contains(id))
+            .map(|(id, d)| (*id, d.clone()))
+            .collect();
+        let failed_listed: HashSet<u32> = failed
+            .iter()
+            .copied()
+            .filter(|id| wishlist.contains(id))
+            .collect();
+        crate::commands::keep_wishlist_fresh(
+            db,
+            &crate::commands::WishlistOwner {
+                steam_id: &owner_id,
+                region: &cc,
+                lang: &lang,
+            },
+            wishlist_entries,
+            listed,
+            &failed_listed,
+            s.at,
+            now(),
+        );
+    }
     if quiet {
         db.set_setting(QUIET_SETTING, "")?;
     }
@@ -2976,11 +3114,15 @@ mod tests {
         assert_eq!(cheaper_now(Some(30), 4000, 50), (Some(60), Some(60)));
     }
 
+    fn no_ids() -> HashSet<u32> {
+        HashSet::new()
+    }
+
     #[test]
-    fn cheaper_lookup_ids_dedupe_cap_and_wishlist_gate() {
-        let wishlist: HashSet<u32> = [1, 2, 3, 4, 5].into();
-        let have: HashSet<u32> = [2].into();
-        // 9 is not in the wishlist (DLC only), 3 has no price, 2 is already looked up.
+    fn wish_queue_filters_dedupes_and_orders_by_age() {
+        let wishlist: HashSet<u32> = [1, 2, 3, 4, 5, 6].into();
+        let skip: HashSet<u32> = [2].into();
+        // 9 is not in the wishlist (DLC only), 3 has no price, 2 is a sale candidate.
         let items = [
             (5, 100),
             (1, 100),
@@ -2989,17 +3131,225 @@ mod tests {
             (9, 100),
             (4, 100),
             (1, 100),
+            (6, 100),
         ];
+        // Never compared first (appid order), then the oldest; 6 has a valid cached answer.
+        let last: HashMap<u32, i64> = [(1, 500), (4, 100)].into();
+        let cached: HashSet<u32> = [6].into();
         assert_eq!(
-            cheaper_extra_ids(&items, &wishlist, &have, 10),
-            (vec![1, 4, 5], 0)
+            wish_queue(&items, &wishlist, &skip, &cached, &last),
+            (vec![6], vec![5, 4, 1])
         );
-        // Cap: the lowest appids stay, the rest is counted as dropped.
         assert_eq!(
-            cheaper_extra_ids(&items, &wishlist, &have, 2),
-            (vec![1, 4], 1)
+            wish_queue(&items, &wishlist, &skip, &no_ids(), &HashMap::new()).1,
+            vec![1, 4, 5, 6]
         );
-        assert_eq!(cheaper_extra_ids(&items, &wishlist, &have, 0), (vec![], 3));
+    }
+
+    #[test]
+    fn newest_stamp_of_any_lookup_counts() {
+        let low: HashMap<u32, i64> = [(1, 10), (2, 50)].into();
+        let wish: HashMap<u32, i64> = [(1, 30), (3, 5)].into();
+        let m = newest_stamps(&low, &wish);
+        assert_eq!((m[&1], m[&2], m[&3]), (30, 50, 5));
+    }
+
+    #[test]
+    fn quota_split_reserves_places_for_the_wishlist() {
+        assert_eq!(low_budget(0), 500);
+        assert_eq!(low_budget(30), 470);
+        assert_eq!(low_budget(417), 400);
+        assert_eq!(low_budget(100), 400);
+        assert_eq!(low_budget(101), 400);
+    }
+
+    /// One simulated check with the same arithmetic as `check_into`. Returns (candidates looked up,
+    /// wishes looked up).
+    fn round(
+        cands: &[LowCandidate],
+        wishes: &[u32],
+        low_at: &mut HashMap<u32, i64>,
+        wish_at: &mut HashMap<u32, i64>,
+        cached: &HashSet<u32>,
+        at: i64,
+    ) -> (Vec<u32>, Vec<u32>) {
+        let wishlist: HashSet<u32> = wishes
+            .iter()
+            .chain(cands.iter().map(|c| &c.appid))
+            .copied()
+            .collect();
+        let skip: HashSet<u32> = cands.iter().map(|c| c.appid).collect();
+        let items: Vec<(u32, i64)> = wishlist.iter().map(|&i| (i, 100)).collect();
+        let (free, queue) = wish_queue(
+            &items,
+            &wishlist,
+            &skip,
+            cached,
+            &newest_stamps(low_at, wish_at),
+        );
+        let (lookups, _) = pick_lookups(cands, low_at, low_budget(queue.len()));
+        let room = MAX_LOW_LOOKUPS - lookups.len();
+        let paid: Vec<u32> = queue.into_iter().take(room).collect();
+        for &i in &lookups {
+            low_at.insert(i, at);
+        }
+        for &i in &paid {
+            wish_at.insert(i, at);
+        }
+        let _ = free;
+        (lookups, paid)
+    }
+
+    fn cand_of(appid: u32) -> LowCandidate {
+        LowCandidate {
+            appid,
+            discount: 10 + appid % 80,
+            is_new: false,
+        }
+    }
+
+    #[test]
+    fn rotation_reaches_every_wish_in_five_rounds_and_every_candidate_in_three() {
+        let cands: Vec<LowCandidate> = (1..=465).map(cand_of).collect();
+        let wishes: Vec<u32> = (10_001..=10_417).collect();
+        let (mut low_at, mut wish_at) = (HashMap::new(), HashMap::new());
+        let (mut seen_c, mut seen_w) = (HashSet::new(), HashSet::new());
+        let (mut all_c_at, mut all_w_at) = (None, None);
+        for r in 1..=6 {
+            let (c, w) = round(&cands, &wishes, &mut low_at, &mut wish_at, &no_ids(), r);
+            assert!(c.len() + w.len() <= MAX_LOW_LOOKUPS);
+            assert!(w.len() <= WISH_RESERVE);
+            seen_c.extend(c);
+            seen_w.extend(w);
+            if seen_c.len() == 465 && all_c_at.is_none() {
+                all_c_at = Some(r);
+            }
+            if seen_w.len() == 417 && all_w_at.is_none() {
+                all_w_at = Some(r);
+            }
+        }
+        assert!(all_c_at.unwrap() <= 3, "candidates: {all_c_at:?}");
+        assert!(all_w_at.unwrap() <= 5, "wishes: {all_w_at:?}");
+    }
+
+    #[test]
+    fn few_candidates_leave_their_places_to_the_wishlist() {
+        let cands: Vec<LowCandidate> = (1..=50).map(cand_of).collect();
+        let wishes: Vec<u32> = (10_001..=10_900).collect();
+        let (c, w) = round(
+            &cands,
+            &wishes,
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &no_ids(),
+            1,
+        );
+        assert_eq!((c.len(), w.len()), (50, 450));
+        // Nothing waiting: the candidates keep the whole quota.
+        let many: Vec<LowCandidate> = (1..=700).map(cand_of).collect();
+        let (c, w) = round(
+            &many,
+            &[],
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &no_ids(),
+            1,
+        );
+        assert_eq!((c.len(), w.len()), (500, 0));
+    }
+
+    #[test]
+    fn wishes_with_a_valid_cached_answer_take_no_place() {
+        let wishes: Vec<u32> = (10_001..=10_300).collect();
+        let cached: HashSet<u32> = (10_001..=10_250).collect();
+        let (_, w) = round(
+            &[],
+            &wishes,
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &cached,
+            1,
+        );
+        // Only the 50 without a cached answer compete for places.
+        assert_eq!(w, (10_251..=10_300).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn gg_answer_validity_follows_the_cache_age() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!gg_answer_valid(&db, 7, "br", now()));
+        db.cache_put("gg:7:br", "null").unwrap();
+        assert!(gg_answer_valid(&db, 7, "br", now()));
+        assert!(!gg_answer_valid(&db, 7, "us", now()));
+        assert!(!gg_answer_valid(
+            &db,
+            7,
+            "br",
+            now() + crate::sources::ggdeals::PRICE_TTL + 5
+        ));
+        // An answer about to expire is not free: the lookup minutes later would refetch it.
+        let near_end = crate::sources::ggdeals::PRICE_TTL - CACHE_MARGIN + 60;
+        assert!(gg_answer_valid(&db, 7, "br", now() + near_end - 120));
+        assert!(!gg_answer_valid(
+            &db,
+            7,
+            "br",
+            now() + near_end + CACHE_MARGIN
+        ));
+    }
+
+    #[test]
+    fn wish_stamps_live_apart_and_expire() {
+        let db = Db::open_in_memory().unwrap();
+        store_stamps(
+            &db,
+            CHEAPER_AT_SETTING,
+            load_stamps(&db, CHEAPER_AT_SETTING),
+            &[1, 2],
+            1_000_000,
+        );
+        assert!(load_lookup_at(&db).is_empty());
+        assert_eq!(load_stamps(&db, CHEAPER_AT_SETTING).len(), 2);
+        store_stamps(
+            &db,
+            CHEAPER_AT_SETTING,
+            load_stamps(&db, CHEAPER_AT_SETTING),
+            &[3],
+            1_000_000 + LOOKUP_AT_KEEP + 1,
+        );
+        assert_eq!(
+            load_stamps(&db, CHEAPER_AT_SETTING)
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![3]
+        );
+    }
+
+    #[test]
+    fn first_comparison_only_records_and_a_rotation_does_not_repeat_alerts() {
+        // Never compared (older versions only reached a few): baseline, no alert, so no flood.
+        assert_eq!(cheaper_now(None, 7000, 20), (None, Some(30)));
+        // Back in the rotation with the same gap: no new alert.
+        assert_eq!(cheaper_now(Some(30), 7000, 20), (None, Some(30)));
+        // Not consulted in this round (no data): the stored state stays.
+        let steam = price(0, 10000);
+        assert_eq!(
+            judge_cheaper(Some(30), &steam, None, 20, 0.0),
+            (None, Some(30))
+        );
+    }
+
+    #[test]
+    fn old_summary_without_unchecked_wishes_reads_as_none() {
+        let s: CheckSummary =
+            serde_json::from_str(r#"{"at":1,"checked":2,"failed":0,"alerts":[],"error":null}"#)
+                .unwrap();
+        assert_eq!(s.unchecked_wishes, None);
+        let mut s = s;
+        s.unchecked_wishes = Some(12);
+        let back: CheckSummary = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.unchecked_wishes, Some(12));
     }
 
     #[test]

@@ -374,6 +374,8 @@ export const ptBR: Record<TranslationKey, string> = {
   "watch.next": "próxima: {when}",
   "watch.uncheckedLowsOne": "1 promoção sem checar o menor preço nesta rodada (é a próxima da fila).",
   "watch.uncheckedLows": "{n} promoções sem checar o menor preço nesta rodada (são as próximas da fila).",
+  "watch.uncheckedWishesOne": "1 desejo na fila para comparar com outras lojas (revezam a cada checagem).",
+  "watch.uncheckedWishes": "{n} desejos na fila para comparar com outras lojas (revezam a cada checagem).",
   "watch.failed": "{n} itens não puderam ser checados na última vez.",
   "search.label": "Buscar",
   "search.clear": "Limpar busca",

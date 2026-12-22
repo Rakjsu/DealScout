@@ -821,6 +821,7 @@ mod tests {
                 empty: None,
                 more_errors: 1,
                 unchecked_lows: 0,
+                unchecked_wishes: None,
                 on_sale: None,
                 at_low: None,
                 low_unknown: None,

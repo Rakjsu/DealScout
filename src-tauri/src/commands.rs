@@ -379,6 +379,88 @@ pub struct WishlistResult {
 /// The last wishlist fetched, kept on disk so the page shows it at once after a restart.
 const LAST_WISHLIST_KEY: &str = "last:wishlist";
 
+/// Builds the saved wishlist, the ONE place that does it (the screen's fetch and the price check
+/// both use it): the items in the wishlist's own order, an id listed twice once. An item without a
+/// fresh copy in `found` keeps its copy from `prev` (when given) instead of vanishing.
+pub fn build_wishlist(
+    entries: Vec<crate::sources::steam::WishlistEntry>,
+    mut found: HashMap<u32, AppDetails>,
+    failed: u32,
+    prev: Option<&WishlistResult>,
+    saved_at: i64,
+) -> WishlistResult {
+    let old: HashMap<u32, &AppDetails> = prev
+        .map(|p| p.items.iter().map(|d| (d.appid, d)).collect())
+        .unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    let items = entries
+        .iter()
+        .filter(|e| seen.insert(e.appid))
+        .filter_map(|e| {
+            found
+                .remove(&e.appid)
+                .or_else(|| old.get(&e.appid).map(|d| (*d).clone()))
+        })
+        .collect();
+    WishlistResult {
+        items,
+        entries,
+        failed,
+        saved_at,
+    }
+}
+
+/// Which account, region and language a price check started with (see `keep_wishlist_fresh`).
+pub struct WishlistOwner<'a> {
+    pub steam_id: &'a str,
+    pub region: &'a str,
+    pub lang: &'a str,
+}
+
+/// End of a price check: keeps the saved wishlist (`last:wishlist`) up to date with what the check
+/// read. Nothing is saved for an empty list, or when the account, region or language changed while
+/// the check ran (the list of the old account would come back). `found` holds only the wishlist
+/// items with a fresh copy; only the items in `failed_ids` (their fetch failed) keep their saved
+/// copy, the ones Steam stopped listing are dropped, as the screen's own fetch does. A copy saved
+/// at or after `started_at` (a manual refresh during the check) is newer than what the check read,
+/// so it is left alone. Returns whether it was saved.
+pub fn keep_wishlist_fresh(
+    db: &Db,
+    owner: &WishlistOwner,
+    entries: Vec<crate::sources::steam::WishlistEntry>,
+    found: HashMap<u32, AppDetails>,
+    failed_ids: &std::collections::HashSet<u32>,
+    started_at: i64,
+    saved_at: i64,
+) -> bool {
+    if entries.is_empty() {
+        return false;
+    }
+    let same = matches!(
+        (db.get_setting("steam_id"), region(db), watch::saved_lang(db)),
+        (Ok(Some(id)), Ok(cc), Ok(l))
+            if id == owner.steam_id && cc == owner.region && l == owner.lang
+    );
+    if !same {
+        log::info!(
+            "wishlist copy not refreshed: account, region or language changed during the check"
+        );
+        return false;
+    }
+    let mut prev: Option<WishlistResult> = load_last(db, LAST_WISHLIST_KEY).unwrap_or(None);
+    if prev.as_ref().is_some_and(|p| p.saved_at >= started_at) {
+        log::info!("wishlist copy not refreshed: a newer one was saved during the check");
+        return false;
+    }
+    if let Some(p) = prev.as_mut() {
+        p.items.retain(|d| failed_ids.contains(&d.appid));
+    }
+    let failed = u32::try_from(failed_ids.len()).unwrap_or(u32::MAX);
+    let r = build_wishlist(entries, found, failed, prev.as_ref(), saved_at);
+    save_last(db, LAST_WISHLIST_KEY, &r);
+    true
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -522,7 +604,7 @@ pub async fn get_wishlist(
     let fresh = fresh.unwrap_or(false);
     let entries = steam.wishlist_entries(&db, &id, fresh).await?;
     let ids: Vec<u32> = entries.iter().map(|e| e.appid).collect();
-    let mut found = steam
+    let found = steam
         .items_details(
             &db,
             &ids,
@@ -538,13 +620,14 @@ pub async fn get_wishlist(
         )
         .await?;
     crate::sources::steam::record_history(&db, found.items.values());
-    let r = WishlistResult {
-        // Keep the wishlist's own order; an id listed twice shows once.
-        items: ids.iter().filter_map(|id| found.items.remove(id)).collect(),
+    // Keep the wishlist's own order; an id listed twice shows once.
+    let r = build_wishlist(
         entries,
-        failed: found.failed.len() as u32,
-        saved_at: now_secs(),
-    };
+        found.items,
+        found.failed.len() as u32,
+        None,
+        now_secs(),
+    );
     save_last(&db, LAST_WISHLIST_KEY, &r);
     Ok(r)
 }
@@ -1071,5 +1154,166 @@ mod tests {
         db.cache_put(LAST_WISHLIST_KEY, "{not json").unwrap();
         let w: Option<WishlistResult> = load_last(&db, LAST_WISHLIST_KEY).unwrap();
         assert!(w.is_none());
+    }
+
+    fn plain(appid: u32, name: &str) -> AppDetails {
+        AppDetails {
+            appid,
+            name: name.into(),
+            kind: "game".into(),
+            is_free: false,
+            dlc: vec![],
+            price: None,
+            header_image: None,
+            parent: None,
+            region_locked: false,
+            coming_soon: false,
+            release: None,
+        }
+    }
+
+    fn entry(appid: u32, priority: u32) -> crate::sources::steam::WishlistEntry {
+        crate::sources::steam::WishlistEntry {
+            appid,
+            priority,
+            date_added: 0,
+        }
+    }
+
+    fn account(db: &Db) {
+        db.set_setting("steam_id", "76561190000000001").unwrap();
+        db.set_setting("region", "br").unwrap();
+        db.set_setting(watch::LANG_SETTING, "brazilian").unwrap();
+    }
+
+    fn owner() -> WishlistOwner<'static> {
+        WishlistOwner {
+            steam_id: "76561190000000001",
+            region: "br",
+            lang: "brazilian",
+        }
+    }
+
+    fn saved(db: &Db) -> Option<WishlistResult> {
+        load_last(db, LAST_WISHLIST_KEY).unwrap()
+    }
+
+    #[test]
+    fn check_saves_the_wishlist_in_its_own_order_and_keeps_failed_copies() {
+        let db = Db::open_in_memory().unwrap();
+        account(&db);
+        let old = WishlistResult {
+            items: vec![plain(2, "Old two"), plain(9, "Removed")],
+            entries: vec![entry(2, 1), entry(9, 2)],
+            failed: 0,
+            saved_at: 10,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &old);
+        let found: HashMap<u32, AppDetails> = [(3, plain(3, "Three")), (1, plain(1, "One"))].into();
+        let entries = vec![entry(3, 1), entry(2, 2), entry(1, 3), entry(3, 4)];
+        assert!(keep_wishlist_fresh(
+            &db,
+            &owner(),
+            entries,
+            found,
+            &[2].into(),
+            50,
+            99
+        ));
+        let w = saved(&db).unwrap();
+        let names: Vec<&str> = w.items.iter().map(|d| d.name.as_str()).collect();
+        // Order of the wishlist, 2 keeps its old copy, 3 is listed twice but shown once, 9 is gone.
+        assert_eq!(names, ["Three", "Old two", "One"]);
+        assert_eq!((w.failed, w.saved_at, w.entries.len()), (1, 99, 4));
+    }
+
+    #[test]
+    fn check_does_not_save_an_empty_list_or_one_of_another_account() {
+        let db = Db::open_in_memory().unwrap();
+        account(&db);
+        let found: HashMap<u32, AppDetails> = [(1, plain(1, "One"))].into();
+        assert!(!keep_wishlist_fresh(
+            &db,
+            &owner(),
+            vec![],
+            found.clone(),
+            &std::collections::HashSet::new(),
+            1,
+            5
+        ));
+        assert!(saved(&db).is_none());
+        for (k, v) in [
+            ("steam_id", "76561190000000002"),
+            ("region", "us"),
+            (watch::LANG_SETTING, "english"),
+        ] {
+            let db = Db::open_in_memory().unwrap();
+            account(&db);
+            db.set_setting(k, v).unwrap();
+            assert!(!keep_wishlist_fresh(
+                &db,
+                &owner(),
+                vec![entry(1, 1)],
+                found.clone(),
+                &std::collections::HashSet::new(),
+                1,
+                5
+            ));
+            assert!(saved(&db).is_none(), "{k} changed");
+        }
+    }
+
+    #[test]
+    fn check_leaves_a_newer_manual_copy_and_drops_unlisted_items() {
+        let db = Db::open_in_memory().unwrap();
+        account(&db);
+        let manual = WishlistResult {
+            items: vec![plain(1, "Manual")],
+            entries: vec![entry(1, 1)],
+            failed: 0,
+            saved_at: 100,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &manual);
+        let found: HashMap<u32, AppDetails> = [(1, plain(1, "Old read"))].into();
+        let none = std::collections::HashSet::new();
+        // The check started at 90, the manual copy is from 100: kept.
+        assert!(!keep_wishlist_fresh(
+            &db,
+            &owner(),
+            vec![entry(1, 1)],
+            found.clone(),
+            &none,
+            90,
+            120
+        ));
+        assert_eq!(saved(&db).unwrap().items[0].name, "Manual");
+        // Item 7 was not listed (not failed, not found): it does not stay.
+        let old = WishlistResult {
+            items: vec![plain(1, "Old"), plain(7, "Gone")],
+            entries: vec![entry(1, 1), entry(7, 2)],
+            failed: 0,
+            saved_at: 10,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &old);
+        assert!(keep_wishlist_fresh(
+            &db,
+            &owner(),
+            vec![entry(1, 1), entry(7, 2)],
+            found,
+            &none,
+            90,
+            120
+        ));
+        let w = saved(&db).unwrap();
+        assert_eq!(w.items.len(), 1);
+        assert_eq!(w.items[0].name, "Old read");
+    }
+
+    #[test]
+    fn screen_fetch_builds_the_same_shape_without_old_copies() {
+        let found: HashMap<u32, AppDetails> = [(1, plain(1, "One"))].into();
+        let w = build_wishlist(vec![entry(2, 1), entry(1, 2)], found, 1, None, 7);
+        assert_eq!(w.items.len(), 1);
+        assert_eq!((w.failed, w.saved_at), (1, 7));
     }
 }

@@ -1,10 +1,10 @@
-import { Fragment, memo, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type AppDetails, type WishBundle, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
-import { WISH_SORT_KEYS, entryMap, isWishSortKey, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
+import { WISH_SORT_KEYS, entryMap, isWishSortKey, newerSavedList, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
 import { AlertModeSelect, AmountInput, CompareButton, DiscountSelect, FilterBar, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, OpenStoreButton, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
@@ -53,6 +53,9 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [savedAt, setSavedAt] = useState(0);
+  // Read by the watch-updated listener, which is set up once (item 109).
+  const live = useRef({ loading: false, savedAt: 0 });
+  live.current = { loading, savedAt };
   const [view, setView] = useState(() => {
     const v = loadPref(VIEW_KEY, { sort: "discount" as WishSortKey, minDiscount: 0, onlyLow: false, byOutside: false, hideMuted: true, maxPrice: 0, hideComingSoon: false });
     return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey), maxPrice: sanitizeCents(v.maxPrice) };
@@ -68,7 +71,16 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const loadBundles = () => api.wishlistBundles().then(setBundles).catch(() => {});
   useEffect(() => {
     loadBundles();
-    const off = listen("watch-updated", () => { loadBundles(); });
+    // The price check keeps the saved list up to date (item 109): take it when it is newer than
+    // the one shown and nothing is loading. Only items, order and date change: search, filters,
+    // "show more", scroll, the comparison and open panels stay as they are.
+    const off = listen("watch-updated", () => {
+      loadBundles();
+      api.lastWishlist().then((r) => {
+        if (!newerSavedList(r, live.current)) return;
+        setItems(r!.items); setEntries(r!.entries ?? []); setFailed(r!.failed); setSavedAt(r!.savedAt);
+      }).catch(() => {});
+    });
     return () => { off.then((f) => f()); };
   }, []);
   const inBundle = useMemo(() => bundleByItem(bundles), [bundles]);

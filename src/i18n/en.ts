@@ -374,6 +374,8 @@ export const en = {
   "watch.next": "next: {when}",
   "watch.uncheckedLowsOne": "1 sale not checked against its lowest price this round (it is next in line).",
   "watch.uncheckedLows": "{n} sales not checked against their lowest price this round (they are next in line).",
+  "watch.uncheckedWishesOne": "1 wishlist item waiting to be compared with other stores (they take turns at each check).",
+  "watch.uncheckedWishes": "{n} wishlist items waiting to be compared with other stores (they take turns at each check).",
   "watch.failed": "{n} items could not be checked in the last run.",
   "search.label": "Search",
   "search.clear": "Clear search",

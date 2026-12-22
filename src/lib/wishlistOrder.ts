@@ -30,3 +30,13 @@ export function sortWishlist<T extends AppDetails>(items: T[], entries: Readonly
   return [...items].sort((a, b) =>
     zeroLast(entries.get(a.appid)?.[field] ?? 0, entries.get(b.appid)?.[field] ?? 0) || a.name.localeCompare(b.name, locale));
 }
+
+/** Whether the saved wishlist (re-read after a price check, item 109) should replace the one on
+ * screen: it exists, is newer than the shown one and no load is running (that one will bring a
+ * list of its own). */
+export function newerSavedList(
+  saved: { savedAt: number } | null | undefined,
+  shown: { loading: boolean; savedAt: number },
+): boolean {
+  return !!saved && !shown.loading && saved.savedAt > shown.savedAt;
+}
