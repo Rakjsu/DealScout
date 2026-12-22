@@ -38,6 +38,23 @@ describe("trayTooltip", () => {
   });
 });
 
+describe("trayTooltip lowest-price count (item 99)", () => {
+  it("says 'at least' when some on-sale items were never looked up", () => {
+    expect(trayTooltip(sum({ lowUnknown: 4 }), pt, "pt-BR", NOW)).toBe("DealScout — 12 em promoção · pelo menos 3 no menor preço · checagem: 14:30");
+    expect(trayTooltip(sum({ lowUnknown: 4 }), en, "en", NOW)).toMatch(/12 on sale · at least 3 at lowest price/);
+  });
+  it("keeps the exact count when nothing is unknown", () => {
+    expect(trayTooltip(sum({ lowUnknown: 0 }), pt, "pt-BR", NOW)).toContain("12 em promoção · 3 no menor preço");
+  });
+  it("leaves the lowest-price part out when nothing is known", () => {
+    expect(trayTooltip(sum({ atLow: 0, lowUnknown: 12 }), pt, "pt-BR", NOW)).toBe("DealScout — 12 em promoção · checagem: 14:30");
+    expect(trayTooltip(sum({ atLow: 0, lowUnknown: 5 }), pt, "pt-BR", NOW)).toBe("DealScout — 12 em promoção · checagem: 14:30");
+  });
+  it("stays within the tooltip limit", () => {
+    expect(trayTooltip(sum({ onSale: 1234, atLow: 567, lowUnknown: 89 }), pt, "pt-BR", NOW).length).toBeLessThanOrEqual(TOOLTIP_MAX);
+  });
+});
+
 describe("truncateTooltip", () => {
   it("keeps short text", () => expect(truncateTooltip("  DealScout ")).toBe("DealScout"));
   it("cuts to the limit with an ellipsis", () => {

@@ -31,9 +31,6 @@ export function isExtraApp(d: AppDetails): boolean {
   return d.kind === "game" || d.kind === "demo" || d.kind === "edition";
 }
 
-/** Groups with more items than this start collapsed. */
-export const COLLAPSE_OVER = 20;
-
 export function discountOf(d: AppDetails): number {
   return d.price?.discountPercent ?? 0;
 }
@@ -118,8 +115,6 @@ export type GameGroup = {
   savings: number;
   /** Lowest price among visible items (free = 0); Infinity when none has a price. */
   cheapest: number;
-  /** Items of this game before filters (deduplicated): a stable size for the collapse default. */
-  size: number;
   /** Sum of the savings outside Steam of the shown items (cents); 0 without the outside view. */
   outsideSaving: number;
 };
@@ -152,7 +147,6 @@ export function buildDlcView(
   outside: ReadonlyMap<number, number> | null = null,
 ): DlcView {
   const byGame = new Map<number, { name: string; items: Map<number, AppDetails>; covered: Map<number, string[]> }>();
-  const sizes = new Map<number, number>();
   // Every scanned item of a visible game, filtered or not: pass sums do not depend on the filters.
   const full = new Map<number, Map<number, MissingDlc>>();
   const hiddenSeen = new Set<number>();
@@ -166,7 +160,6 @@ export function buildDlcView(
     if (seen.has(k)) continue;
     seen.add(k);
     if (hiddenGames.has(m.gameAppid)) { inHiddenGames++; hiddenSeen.add(m.gameAppid); continue; }
-    sizes.set(m.gameAppid, (sizes.get(m.gameAppid) ?? 0) + 1);
     const all = full.get(m.gameAppid) ?? new Map<number, MissingDlc>();
     all.set(m.dlc.appid, m);
     full.set(m.gameAppid, all);
@@ -210,7 +203,6 @@ export function buildDlcView(
       bestDiscount: Math.max(0, ...counted.map(discountOf)),
       savings: counted.reduce((s, d) => s + savingsOf(d), 0),
       cheapest: Math.min(...counted.map(priceKey)),
-      size: sizes.get(appid) ?? items.length,
       outsideSaving: outside ? items.reduce((s, d) => s + (outside.get(d.appid) ?? 0), 0) : 0,
     };
   });

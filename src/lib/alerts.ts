@@ -20,10 +20,14 @@ export type CheckSummary = {
   empty?: "noAccount" | "nothingToWatch" | null;
   /** Priced, non-muted items on sale in this check, and how many of them are at their lowest price ever (absent in old saves). */
   onSale?: number | null; atLow?: number | null;
+  /** On-sale items with no known lowest price (never looked up): `atLow` is then "at least"; absent in old saves. */
+  lowUnknown?: number | null;
   /** When prices were last fetched (a failed attempt does not move it); absent in old saves. */
   priceAt?: number | null;
   /** Non-muted wishlist items on sale in this check (not missing DLCs); null when the wishlist was not read, absent in old saves. */
   wishlistOnSale?: number | null;
+  /** Of those, the ones at their lowest price ever and the ones with no known lowest price; null when the wishlist was not read, absent in old saves. */
+  wishlistAtLow?: number | null; wishlistLowUnknown?: number | null;
 };
 export type WatchInfo = {
   intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; minDlcAlertDiscount: number | null; topPriorityAlways: number; running: boolean;

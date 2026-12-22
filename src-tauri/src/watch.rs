@@ -158,10 +158,16 @@ pub struct CheckSummary {
     /// summaries saved before this field existed, so the tooltip says nothing instead of "0".
     #[serde(default)]
     pub on_sale: Option<u32>,
-    /// Of those, the ones at or below their lowest price ever. Only items whose history was looked up
-    /// in this check can be counted (GG.deals key and quota), so it is a lower bound.
+    /// Of those, the ones at or below their lowest price ever (item 99): the lowest price the app
+    /// knows (the same one the lists' "Lowest price ever" tag uses: the stored GG.deals / Augmented
+    /// Steam answers) plus the lookups of this check, same rule as the tag (same currency, on sale).
+    /// Items never looked up are in `low_unknown`, so this is a lower bound.
     #[serde(default)]
     pub at_low: Option<u32>,
+    /// On-sale items with no known lowest price: never looked up (no stored answer at all). "Looked
+    /// up and the source does not know it" is not unknown. None in older summaries.
+    #[serde(default)]
+    pub low_unknown: Option<u32>,
     /// When prices were last fetched: this check's `at` if it priced anything, else carried over from
     /// the previous summary (so a failed attempt does not look like fresh prices). None until a check
     /// priced something.
@@ -172,10 +178,16 @@ pub struct CheckSummary {
     pub throttled_in_a_row: u32,
     /// Priced, non-muted WISHLIST items with a discount in this check (item 94; `on_sale` also counts
     /// missing DLCs). None when the wishlist could not be read, and in summaries saved before this
-    /// field existed. There is no wishlist "lowest price" count: the history is only looked up for
-    /// items that have not alerted it yet (and within the budget), so such a count would be wrong.
+    /// field existed.
     #[serde(default)]
     pub wishlist_on_sale: Option<u32>,
+    /// Of the wishlist items on sale, the ones at their lowest price ever (same rule as `at_low`).
+    /// None when the wishlist could not be read, and in older summaries.
+    #[serde(default)]
+    pub wishlist_at_low: Option<u32>,
+    /// Wishlist items on sale with no known lowest price (same rule as `low_unknown`).
+    #[serde(default)]
+    pub wishlist_low_unknown: Option<u32>,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -1554,11 +1566,61 @@ async fn check(app: AppHandle, fresh: bool) -> CheckSummary {
     s
 }
 
-/// What one priced item adds to the summary counts: (on sale now, at or below its lowest price ever).
-/// The second needs the history looked up in this check, so an item without it never counts as low.
-pub fn sale_flags(discount: u32, final_: i64, history_low: Option<i64>) -> (bool, bool) {
+/// What one priced item adds to the summary counts (item 99).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaleFlags {
+    /// On sale now.
+    pub on_sale: bool,
+    /// On sale and at or below the lowest price known (same rule as the lists' tag).
+    pub at_low: bool,
+    /// On sale and never looked up: no known lowest price and no stored answer either.
+    pub unknown: bool,
+}
+
+/// The lowest price the app knows for one item: the stored one (`cached`, any age) and the one
+/// looked up in this check (`fresh`, already in the item's currency), the lower wins. Only amounts
+/// in the item's own `currency` count, like the lists' tag.
+pub fn known_low(
+    currency: &str,
+    cached: Option<&crate::sources::ggdeals::HistoryLow>,
+    fresh: Option<i64>,
+) -> Option<i64> {
+    let stored = cached.filter(|c| c.currency == currency).map(|c| c.amount);
+    [stored, fresh]
+        .into_iter()
+        .flatten()
+        .filter(|&a| a > 0)
+        .min()
+}
+
+/// `consulted`: the item has a stored or fresh answer (even "no low known"), so it is not unknown.
+pub fn sale_flags(discount: u32, final_: i64, low: Option<i64>, consulted: bool) -> SaleFlags {
     let on_sale = discount > 0;
-    (on_sale, on_sale && history_low.is_some_and(|h| final_ <= h))
+    SaleFlags {
+        on_sale,
+        at_low: on_sale && low.is_some_and(|h| final_ <= h),
+        unknown: on_sale && low.is_none() && !consulted,
+    }
+}
+
+/// The stored lowest prices for the region and the ids that have any stored answer, the same
+/// sources and merge as the `history_lows` command (no network). A read failure counts as "nothing
+/// stored": the counts then say "at least".
+fn stored_lows(
+    db: &Db,
+    region: &str,
+) -> (
+    HashMap<u32, crate::sources::ggdeals::HistoryLow>,
+    HashSet<u32>,
+) {
+    use crate::sources::{augmented, ggdeals};
+    let (mut lows, mut seen) = ggdeals::cached_known(db, region).unwrap_or_default();
+    if augmented::enabled(db) && matches!(secrets::get(secrets::ITAD_KEY), Ok(None)) {
+        let (l, ids) = augmented::cached_known(db, region).unwrap_or_default();
+        augmented::merge_lows(&mut lows, l);
+        seen.extend(ids);
+    }
+    (lows, seen)
 }
 
 /// Sets `price_at`: this check's time when it priced something, else the previous one's (an old save
@@ -1752,8 +1814,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let mut no_new_alerts = NewBudget::new(false, 0);
     let mut fresh = fresh;
     fresh.sort_by(|a, b| new_alert_order(a, b));
-    (s.on_sale, s.at_low) = (Some(0), Some(0));
+    (s.on_sale, s.at_low, s.low_unknown) = (Some(0), Some(0), Some(0));
     s.wishlist_on_sale = wishlist_read.then_some(0);
+    s.wishlist_at_low = wishlist_read.then_some(0);
+    s.wishlist_low_unknown = wishlist_read.then_some(0);
+    // The stored lowest prices, read once per check (item 99): what the lists' tag shows.
+    let (cached, consulted_ids) = stored_lows(db, &cc);
     for d in fresh {
         let Some(p) = &d.price else { continue };
         s.checked += 1;
@@ -1764,13 +1830,22 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             .and_then(|g| g.historical_retail);
         let silent = is_muted(&muted, d);
         if !silent {
-            let (on_sale, at_low) = sale_flags(p.discount_percent, p.final_, low);
-            *s.on_sale.get_or_insert(0) += u32::from(on_sale);
-            *s.at_low.get_or_insert(0) += u32::from(at_low);
-            if wishlist.contains(&d.appid)
-                && let Some(n) = s.wishlist_on_sale.as_mut()
-            {
-                *n += u32::from(on_sale);
+            let known = known_low(&p.currency, cached.get(&d.appid), low);
+            let consulted = consulted_ids.contains(&d.appid) || looked.contains(&d.appid);
+            let f = sale_flags(p.discount_percent, p.final_, known, consulted);
+            *s.on_sale.get_or_insert(0) += u32::from(f.on_sale);
+            *s.at_low.get_or_insert(0) += u32::from(f.at_low);
+            *s.low_unknown.get_or_insert(0) += u32::from(f.unknown);
+            if wishlist.contains(&d.appid) {
+                if let Some(n) = s.wishlist_on_sale.as_mut() {
+                    *n += u32::from(f.on_sale);
+                }
+                if let Some(n) = s.wishlist_at_low.as_mut() {
+                    *n += u32::from(f.at_low);
+                }
+                if let Some(n) = s.wishlist_low_unknown.as_mut() {
+                    *n += u32::from(f.unknown);
+                }
             }
         }
         let budget = if seen.contains(&d.appid) && !prev.contains_key(&d.appid) {
@@ -3273,13 +3348,103 @@ mod tests {
         assert_eq!(s.more_errors, 2);
     }
 
+    fn hl(amount: i64, currency: &str) -> crate::sources::ggdeals::HistoryLow {
+        crate::sources::ggdeals::HistoryLow {
+            amount,
+            currency: currency.into(),
+        }
+    }
+
+    fn flags(
+        discount: u32,
+        final_: i64,
+        cur: &str,
+        cached: Option<i64>,
+        fresh: Option<i64>,
+        consulted: bool,
+    ) -> (bool, bool, bool) {
+        let c = cached.map(|a| hl(a, "BRL"));
+        let f = sale_flags(
+            discount,
+            final_,
+            known_low(cur, c.as_ref(), fresh),
+            consulted,
+        );
+        (f.on_sale, f.at_low, f.unknown)
+    }
+
     #[test]
     fn counts_on_sale_and_lowest() {
-        assert_eq!(sale_flags(0, 1000, Some(1000)), (false, false));
-        assert_eq!(sale_flags(50, 1000, None), (true, false));
-        assert_eq!(sale_flags(50, 1000, Some(900)), (true, false));
-        assert_eq!(sale_flags(50, 1000, Some(1000)), (true, true));
-        assert_eq!(sale_flags(50, 800, Some(1000)), (true, true));
+        // Not on sale: never low, never unknown.
+        assert_eq!(
+            flags(0, 1000, "BRL", Some(1000), None, true),
+            (false, false, false)
+        );
+        // Stored low (an item already notified is not looked up again) still counts.
+        assert_eq!(
+            flags(50, 1000, "BRL", Some(1000), None, true),
+            (true, true, false)
+        );
+        assert_eq!(
+            flags(50, 800, "BRL", Some(1000), None, true),
+            (true, true, false)
+        );
+        // Above the low does not count, whatever low_notified said.
+        assert_eq!(
+            flags(50, 1001, "BRL", Some(1000), None, true),
+            (true, false, false)
+        );
+        // Different currency: stored low ignored; consulted, so not unknown.
+        assert_eq!(
+            flags(50, 500, "USD", Some(1000), None, true),
+            (true, false, false)
+        );
+        // Never consulted: unknown. Consulted with no data: not unknown, not low.
+        assert_eq!(
+            flags(50, 1000, "BRL", None, None, false),
+            (true, false, true)
+        );
+        assert_eq!(
+            flags(50, 1000, "BRL", None, None, true),
+            (true, false, false)
+        );
+        // This check's lookup alone, and the lower of stored and fresh.
+        assert_eq!(
+            flags(50, 900, "BRL", None, Some(900), true),
+            (true, true, false)
+        );
+        assert_eq!(
+            flags(50, 900, "BRL", Some(1000), Some(800), true),
+            (true, false, false)
+        );
+        assert_eq!(
+            flags(50, 800, "BRL", Some(1000), Some(800), true),
+            (true, true, false)
+        );
+        // A zero low is not a low (same as the lists).
+        assert_eq!(
+            flags(50, 0, "BRL", Some(0), None, true),
+            (true, false, false)
+        );
+    }
+
+    #[test]
+    fn old_summaries_have_no_low_counts() {
+        let old =
+            r#"{"at":5,"checked":1,"failed":0,"alerts":[],"error":null,"onSale":3,"atLow":1}"#;
+        let s: CheckSummary = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            (s.low_unknown, s.wishlist_at_low, s.wishlist_low_unknown),
+            (None, None, None)
+        );
+        let json = serde_json::to_string(&CheckSummary {
+            low_unknown: Some(2),
+            wishlist_at_low: Some(1),
+            wishlist_low_unknown: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(json.contains("\"lowUnknown\":2") && json.contains("\"wishlistAtLow\":1"));
     }
 
     #[test]

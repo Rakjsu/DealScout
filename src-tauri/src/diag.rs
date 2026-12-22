@@ -805,9 +805,12 @@ mod tests {
                 unchecked_lows: 0,
                 on_sale: None,
                 at_low: None,
+                low_unknown: None,
                 price_at: None,
                 throttled_in_a_row: 0,
                 wishlist_on_sale: None,
+                wishlist_at_low: None,
+                wishlist_low_unknown: None,
             }),
             last_scan: Some(ScanBrief {
                 at: 1_797_000_000,

@@ -17,13 +17,23 @@ const DAY_MS = 86_400_000;
  * Wishlist items on sale for the "ending" notice, from the last check: only when that check read the
  * list, priced something less than 24 h ago, finished without failures or an error (a partial check
  * counts only the items it priced, so the number would be too low) and the count is above zero (else the line is left out).
- * There is no "at lowest price" number on purpose: the history is only looked up for items that have
- * not alerted it yet, so such a count would be wrong.
  */
 export function endingWishlistOnSale(last: CheckSummary | null | undefined, now: number): number | null {
   if (!last || last.checked <= 0 || last.failed > 0 || last.error != null || !(last.at > 0) || now - last.at * 1000 > DAY_MS) return null;
   const n = last.wishlistOnSale;
   return typeof n === "number" && n > 0 ? n : null;
+}
+
+/**
+ * How many of those wishlist items are at their lowest price ever (item 99), under the same trust
+ * conditions as `endingWishlistOnSale`. `atLeast` when some on-sale wishlist items have no known
+ * lowest price. Null (line left out) when zero or not known.
+ */
+export function endingWishlistLow(last: CheckSummary | null | undefined, now: number): { n: number; atLeast: boolean } | null {
+  if (endingWishlistOnSale(last, now) == null) return null;
+  const n = last?.wishlistAtLow;
+  if (typeof n !== "number" || n <= 0) return null;
+  return { n, atLeast: (last?.wishlistLowUnknown ?? 0) > 0 };
 }
 
 /**
@@ -33,6 +43,7 @@ export function endingWishlistOnSale(last: CheckSummary | null | undefined, now:
  */
 export function reminderNotification(
   r: Reminder, t: T, lang: string, wishlistOnSale: number | null = null,
+  wishlistLow: { n: number; atLeast: boolean } | null = null,
 ): { title: string; body: string } {
   const name = t(r.sale.nameKey);
   if (r.kind === "ending") {
@@ -40,7 +51,9 @@ export function reminderNotification(
     const base = t("saleReminder.ending", { name, when });
     const extra = wishlistOnSale == null ? ""
       : ` ${t(wishlistOnSale === 1 ? "saleReminder.endingWishlistOne" : "saleReminder.endingWishlistMany", { n: wishlistOnSale })}`;
-    return { title: "DealScout", body: base + extra };
+    const low = wishlistOnSale == null || wishlistLow == null ? ""
+      : ` ${t(`saleReminder.endingLow${wishlistLow.atLeast ? "AtLeast" : ""}${wishlistLow.n === 1 ? "One" : "Many"}` as TranslationKey, { n: wishlistLow.n })}`;
+    return { title: "DealScout", body: base + extra + low };
   }
   const date = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "America/Los_Angeles" }).format(saleEnd(r.sale));
   const body = r.kind === "tomorrow" ? t("saleReminder.tomorrow", { name })
@@ -72,7 +85,8 @@ export function useSaleReminders(t: T, lang: string) {
         if (due.length === 0) return;
         for (const r of due) {
           const wl = r.kind === "ending" ? endingWishlistOnSale(w.last, Date.now()) : null;
-          const n = reminderNotification(r, tr.current.t, tr.current.lang, wl);
+          const wlow = r.kind === "ending" ? endingWishlistLow(w.last, Date.now()) : null;
+          const n = reminderNotification(r, tr.current.t, tr.current.lang, wl, wlow);
           sendNotification({ ...n, extra: { tab: "deals" } });
         }
         saveNotified(markNotified(loadNotified(), due));

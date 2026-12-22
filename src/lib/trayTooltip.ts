@@ -18,6 +18,18 @@ export function truncateTooltip(text: string, max = TOOLTIP_MAX): string {
 }
 
 /**
+ * "N on sale · [at least] M at lowest price". The low count uses every lowest price the app knows;
+ * items never looked up (`lowUnknown`) make it "at least", and when none is known to be at its low (a
+ * "at least 0" would only be awkward) the part is left out instead of showing a misleading 0. A summary from
+ * before `lowUnknown` existed keeps the plain count.
+ */
+function lowPart(last: CheckSummary, t: T, when: string): string {
+  const sale = last.onSale ?? 0, low = last.atLow ?? 0, unknown = last.lowUnknown ?? 0;
+  if (unknown > 0 && low === 0) return t("tray.tip.countsNoLow", { sale, when });
+  return t(unknown > 0 ? "tray.tip.countsAtLeast" : "tray.tip.counts", { sale, low, when });
+}
+
+/**
  * The tray icon's tooltip from the last check: counts and time of the last check, "not checked yet"
  * when there is none, and a discreet note when it failed. Counts are left out for a summary saved
  * before they existed.
@@ -28,6 +40,6 @@ export function trayTooltip(last: CheckSummary | null | undefined, t: T, locale:
   if (last.error && last.checked === 0) return truncateTooltip(t("tray.tip.failed", { when }));
   const base = last.onSale == null
     ? t("tray.tip.time", { when })
-    : t("tray.tip.counts", { sale: last.onSale, low: last.atLow ?? 0, when });
+    : lowPart(last, t, when);
   return truncateTooltip(last.error ? `${base} · ${t("tray.tip.partial")}` : base);
 }

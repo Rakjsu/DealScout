@@ -138,12 +138,6 @@ describe("group details", () => {
     const v = buildDlcView(list, all, "price", new Set(), "en");
     expect(v.groups.map((g) => g.appid)).toEqual([3, 4, 2, 1]);
   });
-  it("keeps the unfiltered size for the collapse default", () => {
-    const list = [m(1, "G", paid), m(1, "G", music), m(1, "G", noPrice)];
-    const g = buildDlcView(list, DEFAULT_FILTERS, "name", new Set(), "en").groups[0];
-    expect(g.items.length).toBe(1);
-    expect(g.size).toBe(3);
-  });
   it("counts only hidden games present in the list", () => {
     const v = buildDlcView([m(1, "G", paid)], DEFAULT_FILTERS, "name", new Set([1, 999]), "en");
     expect(v.hiddenPresent).toBe(1);

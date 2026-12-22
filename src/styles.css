@@ -270,11 +270,24 @@ td.num.price { padding-right: var(--space-4); }
 
 /* ---- game groups (missing DLCs) -------------------------------------------- */
 .group { content-visibility: auto; contain-intrinsic-size: auto 360px; margin: var(--space-3) 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow); overflow: clip; }
-.group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3); background: var(--surface-2); border-bottom: 1px solid var(--border); }
+/* A closed game is one row (about 54px): the size hint matches it so scrolling does not jump, and the gap is small. */
+.group.closed { contain-intrinsic-size: auto 54px; margin: 6px 0; }
+/* Columns line up across rows: cover, name (+ seals), count, best discount, total, the "..." button. */
+.group-head { display: grid; grid-template-columns: 64px minmax(0, 1fr) 7rem 6.5rem 8rem 2rem; align-items: center; gap: var(--space-1) var(--space-3); padding: 10px var(--space-3); background: var(--surface-2); border-bottom: 1px solid var(--border); cursor: pointer; }
+.group.closed > .group-head { border-bottom: none; }
+.group-name { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-1) var(--space-2); min-width: 0; }
+.group-name .badge { margin-left: 0; flex: none; white-space: nowrap; }
+.g-count, .g-total { text-align: right; white-space: nowrap; }
+.g-disc { text-align: right; white-space: nowrap; }
+.g-more { text-align: center; }
+.g-more button { padding: 0 var(--space-2); font-size: 1.2rem; line-height: 1; }
+.expand-all { margin: 2px 0; }
 .group-head .spacer { flex: 1; }
-.group-title { margin: 0; font-size: inherit; font-weight: inherit; letter-spacing: inherit; display: flex; min-width: 0; }
+.group-title { margin: 0; font-size: inherit; font-weight: inherit; letter-spacing: inherit; display: flex; min-width: 0; max-width: 100%; flex: 0 1 auto; }
+.group-title button { min-width: 0; max-width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-head .cover { width: 64px; height: 30px; }
-.group-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1) var(--space-3); margin-left: auto; min-width: 0; }
+.group-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-deep); border-bottom: 1px solid var(--border); min-width: 0; }
+.group.closed > .group-actions { border-bottom: none; border-top: 1px solid var(--border); }
 .group-head strong { font-size: 1.05rem; }
 .group > .help, .group > div.help { margin: 0; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); background: var(--bg-deep); }
 .group > div.help div { margin: 2px 0; }

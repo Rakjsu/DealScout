@@ -447,26 +447,39 @@ pub fn fetched_at(db: &Db, appid: u32, country: &str) -> AppResult<Option<i64>> 
 
 /// All-time lows already cached for `country` (no network, any age: a historical low only moves down).
 pub fn cached_lows(db: &Db, country: &str) -> AppResult<HashMap<u32, HistoryLow>> {
+    Ok(cached_known(db, country)?.0)
+}
+
+/// Like `cached_lows`, plus every id with a stored answer (even one without a low): consulted.
+pub fn cached_known(
+    db: &Db,
+    country: &str,
+) -> AppResult<(HashMap<u32, HistoryLow>, std::collections::HashSet<u32>)> {
     let suffix = format!(":{}", country.to_uppercase());
-    Ok(db
-        .cache_scan("aug:")?
-        .into_iter()
-        .filter_map(|(k, v)| {
-            let id: u32 = k
-                .strip_prefix("aug:")?
-                .strip_suffix(&suffix)?
-                .parse()
-                .ok()?;
-            let low = serde_json::from_str::<AugItem>(&v).ok()?.low?;
-            Some((
+    let mut lows = HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for (k, v) in db.cache_scan("aug:")? {
+        let Some(id) = k
+            .strip_prefix("aug:")
+            .and_then(|r| r.strip_suffix(&suffix))
+            .and_then(|r| r.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        seen.insert(id);
+        if let Ok(item) = serde_json::from_str::<AugItem>(&v)
+            && let Some(low) = item.low
+        {
+            lows.insert(
                 id,
                 HistoryLow {
                     amount: low.final_,
                     currency: low.currency,
                 },
-            ))
-        })
-        .collect())
+            );
+        }
+    }
+    Ok((lows, seen))
 }
 
 /// Adds `extra` lows to `base`, conservatively: an item without a known low takes it; otherwise

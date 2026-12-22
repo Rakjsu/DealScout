@@ -13,13 +13,12 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 4º | **85** | Ver o aviso "A Steam limitou as consultas; retomo às HH:MM" num caso real | Já está pronto; só aparece se a Steam limitar as consultas. |
 | 5º | **88 + 89** | Ver no app: "a R$ X do menor preço" num aviso de promoção, e o aviso de checagem parada (só num caso real: sem rede ou chave inválida por um tempo) | Já instalado: a v0.2.6 atualizou e abriu bem em 21/12/2026. Falta ver o 88 no próximo aviso de promoção de item com dado do GG.deals; o 89 só quando a checagem quebrar. |
 | 6º | **94 + 97 + 98** | Ver o aviso "Última chamada" da Promoção de Inverno em 03/01/2027; a checagem na virada, na Promoção de Primavera (18/03/2027); e as linhas `update:` no log na próxima atualização | Já está pronto; cada parte aparece sozinha na sua data. O 97 é um caso raro, sem o que testar. |
-| 7º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 8º | **99** | Contagem certa de "no menor preço" na bandeja | Número errado na tela; esforço pequeno e sem consulta extra. |
-| 9º | **105** | DLCs com os jogos recolhidos | Muda o padrão da tela: decidir depois de usar o 100 a 103. |
-| 10º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
-| 11º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
-| 12º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
-| 13º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 7º | **99 + 105** | Ver no app: DLCs que faltam com um jogo por linha, e a dica do ícone com a contagem nova de "no menor preço" | Já está pronto. O 105 aparece logo depois de atualizar; o 99, depois da primeira checagem de preços. |
+| 8º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 9º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
+| 10º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
+| 11º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
+| 12º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -42,6 +41,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 94 | 🟡 | (a) Quando uma promoção sazonal começa, a checagem automática roda uns 12 min depois do início, com preços novos, em vez de esperar o intervalo normal; respeita a pausa da Steam (85) e aparece em "próxima checagem". (b) Nas últimas 24 h sai um aviso único: "Última chamada: {promoção} acaba em {data e hora}", com quantos itens da lista de desejos estão em promoção (só se a última checagem foi completa e tem menos de 24 h). Segue o mesmo interruptor do aviso de início. | O início e o fim das grandes promoções são quando você mais ganha. |
 | 97 | 🟡 | O clique numa notificação vale por 1 minuto. Se o jogo não aparecer em Ofertas encontradas nesse prazo, o pedido é descartado, em vez de limpar os filtros e rolar a tela muito depois. | A tela não muda sem você ter clicado. |
 | 98 | 🟡 | O log do app registra a atualização: versão encontrada, clique, backup, início da instalação e o motivo de cada falha, sem pastas, SteamID nem chaves. Uma falha repetida (sem internet) aparece uma vez só. | Quando uma atualização não acontece, dá para saber o motivo pelo log. |
+| 99 | 🟡 | A dica do ícone conta os itens no menor preço com a mesma fonte da etiqueta "Menor preço da história" das listas (o menor preço que o app já guardou de cada jogo), sem consulta a mais e sem mudar nenhum aviso. Se há itens em promoção nunca consultados, diz "pelo menos N". A "Última chamada" (94) também ganhou esse número, só da lista de desejos. | Num backup real a conta antiga dava 1 e a nova dá 256, de 815 em promoção. |
+| 105 | 🟡 | DLCs que faltam mostra um jogo por linha (quantas faltam, maior desconto, total); clicar abre ou fecha. "Expandir todos" e "Recolher todos" com a escolha guardada; a busca abre os jogos encontrados; as ações do jogo ficam no botão "⋯" da linha fechada. | 8 jogos por tela, em vez de 1. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -56,9 +57,7 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 ## C. Avisos e checagem
 
-| Nº | ✓ | O que faz | O que melhora | Esforço |
-|---|---|---|---|---|
-| 99 | ⬜ | Contar certo os itens "no menor preço" na dica da bandeja (83). Hoje o número sai baixo: `at_low` só conta item cujo histórico foi consultado naquela checagem, e quem já avisou "menor preço" não é consultado de novo (`src-tauri/src/watch.rs`, `cands` e `sale_flags`). `low_notified` não serve para corrigir, porque também fica ligado sem histórico e não desliga se o preço subir no meio da promoção. Caminho: guardar o menor preço conhecido de cada item (o do GG.deals já vem na consulta) e comparar com ele, sem gastar mais consultas. Com o número certo, ele pode entrar na "Última chamada" (94). | A dica diz "3 no menor preço" quando podem ser mais. | P-M |
+Nada pendente.
 
 ## D. Lista de desejos e telas
 
@@ -66,7 +65,6 @@ Avaliação de layout e velocidade de 21/12/2026, na versão de produção com b
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 105 | ⬜ | DLCs que faltam com os jogos recolhidos em uma linha cada (nome, quantas faltam, maior desconto, total), "Expandir todos" e preferência guardada; ações do grupo num menu. Muda o padrão da tela, por isso depende do dono. | De cerca de 1 para 10 jogos por tela. | M |
 | 107 | ⬜ | Sobras do layout novo em janela estreita (720 a 900 px): nas DLCs comparadas o seletor de avisos fica cortado e a tabela rola de lado dentro do cartão; nomes quebram em 3 ou 4 linhas. No índice de Configurações, Cache e Diagnóstico não ficam marcados ao rolar. | Só aparece com a janela bem menor que a padrão. | P-M |
 
 ## E. Robustez e manutenção

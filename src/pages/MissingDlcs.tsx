@@ -8,7 +8,7 @@ import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { formatPrice, formatWhen } from "../lib/format";
 import { withoutMuted } from "../lib/selection";
 import {
-  buildDlcView, COLLAPSE_OVER, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
+  buildDlcView, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
 import { AlertModeSelect, CompareButton, FilterBar, OnlyLowBadge, OpenStoreButton, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
@@ -28,8 +28,12 @@ import { gameBundleValues, MAX_BUNDLES_SHOWN } from "../lib/bundleValue";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
-/** Games drawn at once; the rest is one click away (hundreds of games with their DLCs make the tab slow). */
-const GAMES_PAGE = 25;
+/** Games drawn at once; the rest is one click away (hundreds of games with their DLCs make the tab slow).
+ * Closed rows are cheap, so they come in bigger batches than open games with their tables. */
+const GAMES_PAGE_CLOSED = 50;
+const GAMES_PAGE_OPEN = 25;
+/** Remembered choice of "Expand all" / "Collapse all" (anything but true means collapsed). */
+const EXPAND_ALL_KEY = "dealscout_dlc_expand_all";
 const HIDDEN_KEY = "dealscout_hidden_games";
 const ONLY_LOW_KEY = "dealscout_dlc_only_low";
 const ONLY_OUTSIDE_KEY = "dealscout_dlc_only_outside";
@@ -60,8 +64,15 @@ function MissingDlcs() {
   const [filters, setFilters] = useState<Filters>(() => loadPref(FILTERS_KEY, DEFAULT_FILTERS));
   const [sort, setSort] = useState<SortKey>(initialSort);
   const [hidden, setHidden] = useState<Set<number>>(initialHidden);
-  // Per-game expand/collapse chosen by the user; otherwise big groups start collapsed.
+  // Every game starts as one closed row, unless "Expand all" was chosen last time (saved).
+  const [allOpen, setAllOpen] = useState(() => loadPref(EXPAND_ALL_KEY, { all: false }).all === true);
+  useEffect(() => savePref(EXPAND_ALL_KEY, { all: allOpen }), [allOpen]);
+  // Per-game open/close done by the user, this session only. While a search is typed the matches are open
+  // and the user's choices go to their own map, so clearing the search goes back to what it was.
   const [open, setOpen] = useState<Map<number, boolean>>(new Map());
+  const [searchOpen, setSearchOpen] = useState<Map<number, boolean>>(new Map());
+  // Closed games whose actions strip ("⋯") is showing.
+  const [actionsOpen, setActionsOpen] = useState<Set<number>>(new Set());
 
   useEffect(() => savePref(FILTERS_KEY, filters), [filters]);
   useEffect(() => savePref(SORT_KEY, { sort }), [sort]);
@@ -76,7 +87,9 @@ function MissingDlcs() {
   const [query, setQuery] = useState("");
   // The list follows the typed text a beat later, so typing stays light on a long list.
   const deferredQuery = useDeferredValue(query);
-  const [gamesLimit, setGamesLimit] = useState(GAMES_PAGE);
+  const searching = deferredQuery.trim() !== "";
+  const pageSize = allOpen || searching ? GAMES_PAGE_OPEN : GAMES_PAGE_CLOSED;
+  const [gamesLimit, setGamesLimit] = useState(pageSize);
   // Columns and the outside filter appear once any answer exists (compare all, one row or a game's cost).
   const hasResults = cmp.results.size > 0;
   // Reloaded when a comparison ends: it may have cached new historical lows.
@@ -161,7 +174,8 @@ function MissingDlcs() {
   const shownGroups = useMemo(() => view.groups.slice(0, gamesLimit), [view, gamesLimit]);
   // A new search, order or filter starts again from the first games. Hiding or muting, collapsing,
   // comparing or reloading the data never does: the list must not shrink under the reader.
-  useEffect(() => setGamesLimit(GAMES_PAGE), [deferredQuery, filters, sort, onlyLow, onlyOutside, hideMuted]);
+  useEffect(() => setGamesLimit(pageSize), [deferredQuery, filters, sort, onlyLow, onlyOutside, hideMuted]);
+  useEffect(() => { if (!searching) setSearchOpen(new Map()); }, [searching]);
   // Bundles per game, from every scanned item of the game (filters do not hide items from the math).
   const bundleLines = useMemo(() => {
     const out = new Map<number, ReturnType<typeof gameBundleValues>>();
@@ -174,8 +188,18 @@ function MissingDlcs() {
   const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
   // Rare switches live under "More filters"; the count says how many differ from the default.
   const moreActive = [onlyLow, hasResults && onlyOutside, filters.showMusic, filters.showNoPrice, filters.hideComingSoon, filters.showApps, filters.showCovered, !hideMuted].filter(Boolean).length;
-  const isOpen = (g: GameGroup) => open.get(g.appid) ?? g.size <= COLLAPSE_OVER;
-  const toggle = (g: GameGroup) => setOpen((m) => new Map(m).set(g.appid, !isOpen(g)));
+  const isOpen = (g: GameGroup) => (searching ? searchOpen : open).get(g.appid) ?? (searching || allOpen);
+  const toggle = (g: GameGroup) => {
+    (searching ? setSearchOpen : setOpen)((m) => new Map(m).set(g.appid, !isOpen(g)));
+    // The "⋯" strip is only for closed rows: it must not come back by itself when the game closes again.
+    setActionsOpen((s) => { if (!s.has(g.appid)) return s; const n = new Set(s); n.delete(g.appid); return n; });
+  };
+  // While a search shows its matches open, "Collapse all" must close those too: the choice goes to every match.
+  const setAll = (on: boolean) => {
+    setAllOpen(on); setOpen(new Map());
+    setSearchOpen(searching ? new Map(view.groups.map((g) => [g.appid, on] as const)) : new Map());
+  };
+  const toggleActions = (g: GameGroup) => setActionsOpen((s) => { const n = new Set(s); if (!n.delete(g.appid)) n.add(g.appid); return n; });
   // Games whose cost to complete was asked for.
   const [costOpen, setCostOpen] = useState<Set<number>>(new Set());
   // Muted DLCs are neither fetched nor counted in the cost line.
@@ -209,7 +233,13 @@ function MissingDlcs() {
     const d = gameDlcs(gameAppid);
     return d.length > 0 && d.every((x) => muted.isMuted(x.appid, gameAppid));
   };
-  const hideGame = (appid: number) => setHidden((h) => new Set(h).add(appid));
+  const hideGame = (g: GameGroup) => {
+    // The game leaves the list: keyboard focus goes to the neighbouring game's header (see the focus effect).
+    const gi = view.groups.findIndex((x) => x.appid === g.appid);
+    const nextGame = (view.groups[gi + 1] ?? view.groups[gi - 1])?.appid ?? null;
+    setHidden((h) => new Set(h).add(g.appid));
+    setFocusReq((r) => ({ dlc: null, game: g.appid, next: nextGame, n: (r?.n ?? 0) + 1 }));
+  };
   // Keyboard focus after a DLC leaves the list because it was muted: the next row's menu, else the
   // previous one, else its game's header, else the header of the neighbouring game (the game itself
   // leaves when that was its last DLC), else the first control (a native select per row, no per-row
@@ -234,9 +264,9 @@ function MissingDlcs() {
   // first game that just came in, and the live region says how many were added.
   const [moreReq, setMoreReq] = useState<{ from: number; added: number } | null>(null);
   function showMoreGames() {
-    const added = Math.min(GAMES_PAGE, view.groups.length - gamesLimit);
+    const added = Math.min(pageSize, view.groups.length - gamesLimit);
     setMoreReq({ from: gamesLimit, added });
-    setGamesLimit((n) => n + GAMES_PAGE);
+    setGamesLimit((n) => n + pageSize);
   }
   useEffect(() => {
     if (!moreReq) return;
@@ -328,6 +358,11 @@ function MissingDlcs() {
                 </>
               )}
             </p>
+            <p className="help expand-all">
+              <button className="link" onClick={() => setAll(true)}>{t("dlc.expandAll")}</button>
+              {" · "}
+              <button className="link" onClick={() => setAll(false)}>{t("dlc.collapseAll")}</button>
+            </p>
           </div>
           <LiveStatus silent text={announce} phase="dlc-muted" />
           {view.shown === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
@@ -335,33 +370,42 @@ function MissingDlcs() {
           {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={runIds} />}
 
-          {shownGroups.map((g) => (
-            <div key={g.appid} className="group">
-              <div className="group-head">
+          {shownGroups.map((g) => {
+            const gOpen = isOpen(g);
+            const showActions = gOpen || actionsOpen.has(g.appid);
+            const bundleSaves = bundleLines.get(g.appid)?.some((x) => x.value.saving > 0) ?? false;
+            return (
+            <div key={g.appid} className={gOpen ? "group" : "group closed"}>
+              {/* A click on free space of the row toggles it; buttons, selects and links inside keep their own job.
+                  The title button stays the keyboard and screen reader control. */}
+              <div className="group-head" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, select, a, input, label")) toggle(g); }}>
                 <Cover appid={g.appid} />
-                <h2 className="group-title">
-                  <button className="link" data-group-head={g.appid} onClick={() => toggle(g)} aria-expanded={isOpen(g)}>
-                    <span aria-hidden="true">{isOpen(g) ? "▾" : "▸"}</span> <strong>{g.name}</strong>
-                  </button>
-                </h2>
-                {muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
-                <OnlyLowBadge show={muted.modeOf(g.appid) === "onlyLow"} />
-                <span className="help">
-                  {t("group.count", { count: g.items.length })}
-                  {g.currency && g.total > 0 && <> · {t("group.total", { total: formatPrice(g.total, g.currency, lang) })}</>}
-                  {g.bestDiscount > 0 && <> · {t("group.bestDiscount", { discount: g.bestDiscount })}</>}
-                </span>
-                <div className="group-actions">
-                <button className="link" onClick={() => askCost(g, false)} disabled={costItems(g).length === 0 || costIds(g).some((id) => cmp.isLoading(id))}>{t("cost.button")}</button>
-                <button className="link" onClick={() => toggle(g)} aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? t("action.collapse") : t("action.expand")}: ${g.name}`}>
-                  {isOpen(g) ? t("action.collapse") : t("action.expand")}
-                </button>
-                <AlertModeSelect prefixed mode={muted.modeOf(g.appid)} name={g.name} hides={hideMuted} onChange={(m) => muted.setMode(g.appid, g.name, m)} />
-                <button className="link" onClick={() => muted.setMany(gameDlcs(g.appid), !allDlcsMuted(g.appid))} aria-label={`${t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}: ${g.name}`}>{t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}</button>
-                <button className="link" onClick={() => hideGame(g.appid)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
+                <div className="group-name">
+                  <h2 className="group-title">
+                    <button className="link" data-group-head={g.appid} title={g.name} onClick={() => toggle(g)} aria-expanded={gOpen}>
+                      <span aria-hidden="true">{gOpen ? "▾" : "▸"}</span> <strong>{g.name}</strong>
+                    </button>
+                  </h2>
+                  {muted.isMuted(g.appid) && <span className="badge">{t("mute.badge")}</span>}
+                  <OnlyLowBadge show={muted.modeOf(g.appid) === "onlyLow"} />
+                  {!gOpen && bundleSaves && <span className="badge" title={t("dlc.bundleSavesHelp")}>{t("dlc.bundleSaves")}</span>}
                 </div>
+                <span className="help g-count">{t("group.count", { count: g.items.length })}</span>
+                <span className="g-disc">{g.bestDiscount > 0 && <span className="disc">{t("group.bestDiscount", { discount: g.bestDiscount })}</span>}</span>
+                <span className="help g-total">{g.currency && g.total > 0 ? t("group.total", { total: formatPrice(g.total, g.currency, lang) }) : ""}</span>
+                <span className="g-more">
+                  {!gOpen && <button className="ghost small" onClick={() => toggleActions(g)} aria-expanded={actionsOpen.has(g.appid)} aria-label={t("dlc.rowActions", { name: g.name })} title={t("dlc.rowActions", { name: g.name })}>⋯</button>}
+                </span>
               </div>
-              {bundleLines.has(g.appid) && (() => {
+              {showActions && (
+                <div className="group-actions">
+                  <button className="link" onClick={() => askCost(g, false)} disabled={costItems(g).length === 0 || costIds(g).some((id) => cmp.isLoading(id))}>{t("cost.button")}</button>
+                  <AlertModeSelect prefixed mode={muted.modeOf(g.appid)} name={g.name} hides={hideMuted} onChange={(m) => muted.setMode(g.appid, g.name, m)} />
+                  <button className="link" onClick={() => muted.setMany(gameDlcs(g.appid), !allDlcsMuted(g.appid))} aria-label={`${t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}: ${g.name}`}>{t(allDlcsMuted(g.appid) ? "mute.unmuteAllDlcs" : "mute.allDlcs")}</button>
+                  <button className="link" onClick={() => hideGame(g)} aria-label={`${t("action.hideGame")}: ${g.name}`}>{t("action.hideGame")}</button>
+                </div>
+              )}
+              {gOpen && bundleLines.has(g.appid) && (() => {
                 const all = bundleLines.get(g.appid)!;
                 return (
                   <div className="help info-row">
@@ -394,7 +438,7 @@ function MissingDlcs() {
                   onRefresh={() => askCost(g, true)}
                 />
               )}
-              {isOpen(g) && (
+              {gOpen && (
                 <table className={hasResults ? "with-compare compared" : undefined}>
                   <thead><tr>
                     <th>{t("col.item")}</th><th className="num c-price">{t("col.price")}</th><th className="num c-disc">{t("col.discount")}</th>
@@ -456,9 +500,10 @@ function MissingDlcs() {
                 </table>
               )}
             </div>
-          ))}
+            );
+          })}
           {view.groups.length > gamesLimit && (
-            <p><button onClick={showMoreGames}>{t("dlc.moreGames", { n: Math.min(GAMES_PAGE, view.groups.length - gamesLimit) })}</button></p>
+            <p><button onClick={showMoreGames}>{t("dlc.moreGames", { n: Math.min(pageSize, view.groups.length - gamesLimit) })}</button></p>
           )}
         </>
       )}

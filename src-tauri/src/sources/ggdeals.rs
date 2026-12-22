@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::{sync::Mutex, time::Instant};
 
@@ -47,22 +47,37 @@ pub struct HistoryLow {
 /// Historical lows already cached for `region` (from Compare or the price check), with no network
 /// call. Any age is fine: a historical low only moves down, and the lists use it as a hint.
 pub fn cached_lows(db: &Db, region: &str) -> AppResult<HashMap<u32, HistoryLow>> {
+    Ok(cached_known(db, region)?.0)
+}
+
+/// Like `cached_lows`, plus every id with a stored answer (even "GG.deals has no page" or no
+/// historical low): those were consulted, so the app knows there is nothing to know about them.
+pub fn cached_known(db: &Db, region: &str) -> AppResult<(HashMap<u32, HistoryLow>, HashSet<u32>)> {
     let suffix = format!(":{region}");
-    Ok(db
-        .cache_scan("gg:")?
-        .into_iter()
-        .filter_map(|(k, v)| {
-            let id: u32 = k.strip_prefix("gg:")?.strip_suffix(&suffix)?.parse().ok()?;
-            let p: GgPrices = serde_json::from_str(&v).ok()?;
-            Some((
+    let mut lows = HashMap::new();
+    let mut seen = HashSet::new();
+    for (k, v) in db.cache_scan("gg:")? {
+        let Some(id) = k
+            .strip_prefix("gg:")
+            .and_then(|r| r.strip_suffix(&suffix))
+            .and_then(|r| r.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        seen.insert(id);
+        if let Ok(p) = serde_json::from_str::<GgPrices>(&v)
+            && let Some(amount) = p.historical_retail
+        {
+            lows.insert(
                 id,
                 HistoryLow {
-                    amount: p.historical_retail?,
+                    amount,
                     currency: p.currency,
                 },
-            ))
-        })
-        .collect())
+            );
+        }
+    }
+    Ok((lows, seen))
 }
 
 /// "9.99" / "12" / 9.99 -> cents. Strings are parsed digit by digit (no float rounding).
@@ -388,5 +403,9 @@ mod tests {
                 currency: p.currency.clone()
             }
         );
+        // "Consulted" ids include the not-found one, but not other regions.
+        let (lows2, seen) = cached_known(&db, "br").unwrap();
+        assert_eq!(lows2, lows);
+        assert_eq!(seen, HashSet::from([220, 5]));
     }
 }

@@ -7,7 +7,7 @@ import type { SteamSale } from "./steamSales";
 vi.mock("@tauri-apps/plugin-notification", () => ({ sendNotification: vi.fn() }));
 vi.mock("./api", () => ({ api: {} }));
 
-import { endingWishlistOnSale, reminderNotification } from "./useSaleReminders";
+import { endingWishlistLow, endingWishlistOnSale, reminderNotification } from "./useSaleReminders";
 
 const sale: SteamSale = { id: "w", nameKey: "sales.name.winter2026", start: "2026-12-17", end: "2027-01-04", kind: "seasonal_sale", confirmed: true, source: "x" };
 const t = (k: keyof typeof en, p?: Record<string, string | number>) =>
@@ -69,5 +69,35 @@ describe("endingWishlistOnSale", () => {
   it("is left out after a partial check (failures or an error): the count would be too low", () => {
     expect(endingWishlistOnSale(sum({ failed: 3 }), NOW)).toBeNull();
     expect(endingWishlistOnSale(sum({ error: { code: "RATE_LIMITED" } as CheckSummary["error"] }), NOW)).toBeNull();
+  });
+});
+
+describe("endingWishlistLow and its text (item 99)", () => {
+  const NOW = 1_800_000_000_000;
+  const sum = (over: Partial<CheckSummary> = {}): CheckSummary =>
+    ({ at: NOW / 1000 - 3600, checked: 20, failed: 0, alerts: [], error: null, wishlistOnSale: 4, wishlistAtLow: 2, wishlistLowUnknown: 0, ...over });
+  const ending = { key: "w:ending", kind: "ending", sale } as const;
+  const tp = (k: keyof typeof ptBR, p?: Record<string, string | number>) =>
+    String(ptBR[k]).replace(/\{(\w+)\}/g, (_, n) => String(p?.[n] ?? `{${n}}`));
+  it("counts, with 'at least' when some are unknown", () => {
+    expect(endingWishlistLow(sum(), NOW)).toEqual({ n: 2, atLeast: false });
+    expect(endingWishlistLow(sum({ wishlistLowUnknown: 3 }), NOW)).toEqual({ n: 2, atLeast: true });
+  });
+  it("is left out at zero, unknown, old summaries or an untrusted check", () => {
+    expect(endingWishlistLow(sum({ wishlistAtLow: 0, wishlistLowUnknown: 3 }), NOW)).toBeNull();
+    expect(endingWishlistLow(sum({ wishlistAtLow: null }), NOW)).toBeNull();
+    expect(endingWishlistLow(sum({ wishlistAtLow: undefined }), NOW)).toBeNull();
+    expect(endingWishlistLow(sum({ failed: 1 }), NOW)).toBeNull();
+    expect(endingWishlistLow(sum({ at: NOW / 1000 - 25 * 3600 }), NOW)).toBeNull();
+  });
+  it("writes natural singular and plural text in both languages", () => {
+    expect(reminderNotification(ending, t, "en", 4, { n: 2, atLeast: false }).body).toContain("4 wishlist items are on sale. 2 are at their lowest price ever.");
+    expect(reminderNotification(ending, t, "en", 1, { n: 1, atLeast: true }).body).toContain("1 wishlist item is on sale. At least 1 is at its lowest price ever.");
+    expect(reminderNotification(ending, tp, "pt-BR", 4, { n: 2, atLeast: true }).body).toContain("Pelo menos 2 estão no menor preço da história.");
+    expect(reminderNotification(ending, tp, "pt-BR", 4, { n: 1, atLeast: false }).body).toContain("1 está no menor preço da história.");
+  });
+  it("adds nothing without the low count or without the on-sale line", () => {
+    expect(reminderNotification(ending, t, "en", 4, null).body).not.toContain("lowest");
+    expect(reminderNotification(ending, t, "en", null, { n: 2, atLeast: false }).body).not.toContain("lowest");
   });
 });
