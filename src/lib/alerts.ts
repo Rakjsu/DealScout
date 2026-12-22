@@ -24,7 +24,7 @@ export type CheckSummary = {
   priceAt?: number | null;
 };
 export type WatchInfo = {
-  intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; topPriorityAlways: number; running: boolean;
+  intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; minDlcAlertDiscount: number | null; topPriorityAlways: number; running: boolean;
   last: CheckSummary | null; nextDue: number;
 };
 type T = (k: TranslationKey, p?: Record<string, string | number>) => string;

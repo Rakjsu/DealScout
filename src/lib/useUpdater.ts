@@ -17,10 +17,15 @@ export type UpdaterState = {
   /** 0..100 while downloading, null when not downloading or the size is unknown. */
   percent: number | null;
   installing: boolean;
-  /** i18n-free error marker; the UI translates it. */
-  error: "check" | "install" | null;
+  /** The database backup that comes before the download is running. */
+  backingUp: boolean;
+  /** i18n-free error marker; the UI translates it. "backup": nothing was installed because the backup failed. */
+  error: "check" | "install" | "backup" | null;
   checkNow: () => Promise<void>;
+  /** Backs up the database, then downloads and installs. Ignores its arguments, so it is safe as an onClick handler. */
   install: () => Promise<void>;
+  /** Installs without a backup (offered after the backup failed). */
+  installAnyway: () => Promise<void>;
 };
 
 /**
@@ -36,6 +41,7 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
   const [upToDate, setUpToDate] = useState(false);
   const [percent, setPercent] = useState<number | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const [error, setError] = useState<UpdaterState["error"]>(null);
   const update = useRef<Update | null>(null);
   const busy = useRef(false);
@@ -91,13 +97,28 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
     return () => { cancelled = true; clearTimeout(first); clearInterval(every); };
   }, [check]);
 
-  const install = useCallback(async () => {
+  // The Windows installer may close the app before relaunch, so the backup must be done before the download starts.
+  const runInstall = useCallback(async (skipBackup: boolean) => {
     const u = update.current;
     if (!u || busy.current) return;
     busy.current = true;
     setInstalling(true);
     setError(null);
     setPercent(null);
+    if (!skipBackup) {
+      setBackingUp(true);
+      try {
+        await api.ensureUpdateBackup();
+      } catch (e) {
+        console.warn("backup before the update failed", e);
+        setError("backup");
+        setInstalling(false);
+        setBackingUp(false);
+        busy.current = false;
+        return;
+      }
+      setBackingUp(false);
+    }
     try {
       let done = 0;
       let total: number | null = null;
@@ -117,5 +138,9 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
     }
   }, []);
 
-  return { enabled, version, checking, available, upToDate, percent, installing, error, checkNow: () => check(true), install };
+  // Never pass the click event on: it would be read as a choice.
+  const install = useCallback(() => runInstall(false), [runInstall]);
+  const installAnyway = useCallback(() => runInstall(true), [runInstall]);
+
+  return { enabled, version, checking, available, upToDate, percent, installing, backingUp, error, checkNow: () => check(true), install, installAnyway };
 }

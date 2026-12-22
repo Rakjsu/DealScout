@@ -41,7 +41,7 @@ Keys are tested when you save them and are kept in the **Windows Credential Mana
 
 ## Updates
 
-Once a signed release is published, the app checks GitHub Releases a few seconds after it starts and once a day, tells you when a new version exists, and updates only when you click **Update and restart** (Settings > Updates). Maintainers: see [docs/release.md](docs/release.md) (Portuguese) for the signing key and the release steps.
+Once a signed release is published, the app checks GitHub Releases a few seconds after it starts and once a day, tells you when a new version exists, and updates only when you click **Update and restart** (Settings > Updates). It backs up the database first (see Database backups). Maintainers: see [docs/release.md](docs/release.md) (Portuguese) for the signing key and the release steps.
 
 ## Build from source
 
@@ -70,9 +70,9 @@ DealScout writes a small rotating log (about 1 MB per file, a few kept) to `%LOC
 
 ### Database backups
 
-Your muted items, alert history and price history live in a local SQLite database (`dealscout.db` in the app data folder, `%APPDATA%\com.dealscout.desktop` on Windows). DealScout copies it once a day to a `backups` folder beside it, as `dealscout-YYYYMMDD-HHMMSS.db` (UTC), and keeps the last 5. **Back up now** in Settings makes `dealscout-YYYYMMDD-HHMMSS-manual.db` copies, kept apart (the last 3), so they never push out the daily ones. Every copy is checked before it is kept. **Open backups folder** in Settings opens it.
+Your muted items, alert history and price history live in a local SQLite database (`dealscout.db` in the app data folder, `%APPDATA%\com.dealscout.desktop` on Windows). DealScout copies it once a day to a `backups` folder beside it, as `dealscout-YYYYMMDD-HHMMSS.db` (UTC), and keeps the last 5. **Back up now** in Settings makes `dealscout-YYYYMMDD-HHMMSS-manual.db` copies, kept apart (the last 3), so they never push out the daily ones. Right before an update is installed (and before the database layout is changed by a new version) it also makes `dealscout-YYYYMMDD-HHMMSS-update.db`, kept apart too (the last 3), unless a valid backup less than an hour old exists; if that backup fails, the update is not installed unless you choose **Update anyway**. Every copy is checked before it is kept. **Open backups folder** in Settings opens it.
 
-On every start the database is checked before use. If it is damaged, it is renamed to `dealscout.db.corrupt-<date>` (kept, not deleted), the newest backup that passes the check is restored, and a notice is shown once. With no good backup, DealScout starts with an empty database.
+On every start the database is checked before use. A database written by a newer DealScout is never touched: this version refuses to open it and asks you to install the newest one. If it is damaged, it is renamed to `dealscout.db.corrupt-<date>` (kept, not deleted), the newest backup that passes the check is restored, and a notice is shown once. With no good backup, DealScout starts with an empty database.
 
 To restore by hand: quit DealScout (also from the tray), delete `dealscout.db-wal` and `dealscout.db-shm` if present, copy the backup you want over `dealscout.db` (or rename it to that), and start the app again.
 

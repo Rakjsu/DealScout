@@ -5,9 +5,10 @@
 //!
 //! * A consistent copy (`VACUUM INTO`, never a file copy of an open WAL database) goes to a
 //!   `backups` folder beside the database, at most one per day (plus the manual button). It is
-//!   written under a temporary name, checked, and renamed when complete. The last `KEEP` automatic
-//!   and the last `KEEP_MANUAL` manual copies are kept (the button can never push out the daily
-//!   ones, and a copy that fails its check is never kept, so it cannot push out good ones).
+//!   written under a temporary name, checked, and renamed when complete. Three groups are kept
+//!   apart: the last `KEEP` automatic, the last `KEEP_MANUAL` manual (the button) and the last
+//!   `KEEP_UPDATE` made right before an update or a schema migration (item 93). One group can never
+//!   push out another, and a copy that fails its check is never kept, so it cannot push out good ones.
 //! * Before the database is opened (before the migrations) `PRAGMA quick_check` runs on it. A
 //!   corrupted file is set aside (renamed, never deleted) and the newest backup that itself passes
 //!   the check is restored; with no good backup the app starts with a fresh database.
@@ -39,6 +40,12 @@ pub const DB_NAME: &str = "dealscout.db";
 pub const KEEP: usize = 5;
 /// How many manual ("Back up now") backups stay, apart from the automatic ones.
 pub const KEEP_MANUAL: usize = 3;
+/// How many copies made before an update or a schema migration stay, apart from the others.
+pub const KEEP_UPDATE: usize = 3;
+/// A backup made less than this long ago is good enough before an update.
+pub const UPDATE_FRESH_SECS: i64 = 3_600;
+/// How long the update backup waits for another backup or a cache cleanup to finish.
+const UPDATE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// A new automatic backup is made when the newest one is older than this.
 pub const MIN_GAP_SECS: i64 = 86_400;
 /// After a failed automatic attempt, wait this long before trying again.
@@ -46,6 +53,7 @@ const RETRY_AFTER_FAILURE: i64 = 3_600;
 const PREFIX: &str = "dealscout-";
 const SUFFIX: &str = ".db";
 const MANUAL_MARK: &str = "-manual";
+const UPDATE_MARK: &str = "-update";
 const TMP_SUFFIX: &str = ".tmp";
 
 pub fn now_secs() -> i64 {
@@ -75,10 +83,38 @@ pub fn backup_name(secs: i64) -> String {
     format!("{PREFIX}{}{SUFFIX}", stamp(secs))
 }
 
-/// "dealscout-20261220-140503-manual.db" for the button, "dealscout-20261220-140503.db" otherwise.
-pub fn backup_name_for(secs: i64, manual: bool) -> String {
-    let mark = if manual { MANUAL_MARK } else { "" };
-    format!("{PREFIX}{}{mark}{SUFFIX}", stamp(secs))
+/// Which group a backup belongs to (each has its own name mark and its own limit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// The daily copy.
+    Auto,
+    /// The "Back up now" button.
+    Manual,
+    /// Right before an update is installed, or before a schema migration.
+    Update,
+}
+
+impl Kind {
+    fn mark(self) -> &'static str {
+        match self {
+            Kind::Auto => "",
+            Kind::Manual => MANUAL_MARK,
+            Kind::Update => UPDATE_MARK,
+        }
+    }
+    fn keep(self) -> usize {
+        match self {
+            Kind::Auto => KEEP,
+            Kind::Manual => KEEP_MANUAL,
+            Kind::Update => KEEP_UPDATE,
+        }
+    }
+}
+
+/// "dealscout-20261220-140503-manual.db" for the button, "...-update.db" before an update,
+/// "dealscout-20261220-140503.db" otherwise.
+pub fn backup_name_for(secs: i64, kind: Kind) -> String {
+    format!("{PREFIX}{}{}{SUFFIX}", stamp(secs), kind.mark())
 }
 
 /// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
@@ -92,13 +128,16 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The Unix seconds and the manual flag in a backup file name, or `None` when the name is not
-/// exactly ours (so other files in the folder are never touched).
-pub fn parse_name(name: &str) -> Option<(i64, bool)> {
+/// The Unix seconds and the kind in a backup file name, or `None` when the name is not exactly
+/// ours (so other files in the folder are never touched).
+pub fn parse_name(name: &str) -> Option<(i64, Kind)> {
     let body = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
-    let (body, manual) = match body.strip_suffix(MANUAL_MARK) {
-        Some(b) => (b, true),
-        None => (body, false),
+    let (body, kind) = if let Some(b) = body.strip_suffix(MANUAL_MARK) {
+        (b, Kind::Manual)
+    } else if let Some(b) = body.strip_suffix(UPDATE_MARK) {
+        (b, Kind::Update)
+    } else {
+        (body, Kind::Auto)
     };
     let b = body.as_bytes();
     if b.len() != 15 || b[8] != b'-' {
@@ -119,7 +158,7 @@ pub fn parse_name(name: &str) -> Option<(i64, bool)> {
     }
     Some((
         days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s,
-        manual,
+        kind,
     ))
 }
 
@@ -135,10 +174,11 @@ pub fn needs_backup(newest: Option<i64>, now: i64) -> bool {
     newest.is_none_or(|t| t > now || now - t > MIN_GAP_SECS)
 }
 
+#[derive(Clone)]
 struct Entry {
     at: i64,
     path: PathBuf,
-    manual: bool,
+    kind: Kind,
 }
 
 /// Our backup files in `dir`, newest name first.
@@ -149,15 +189,15 @@ fn entries(dir: &Path) -> Vec<Entry> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| {
-            let (at, manual) = parse_name(&e.file_name().to_string_lossy())?;
+            let (at, kind) = parse_name(&e.file_name().to_string_lossy())?;
             Some(Entry {
                 at,
                 path: e.path(),
-                manual,
+                kind,
             })
         })
         .collect();
-    v.sort_by_key(|b| std::cmp::Reverse((b.at, b.manual)));
+    v.sort_by_key(|b| std::cmp::Reverse((b.at, b.kind)));
     v
 }
 
@@ -174,12 +214,13 @@ fn by_trust(mut v: Vec<Entry>, now: i64) -> Vec<Entry> {
     v
 }
 
-/// Deletes all but the newest `keep` automatic and `keep_manual` manual backups (backups dated
-/// after `now` count as the oldest) and any leftover temporary file of ours.
-pub fn rotate(dir: &Path, keep: usize, keep_manual: usize, now: i64) {
-    let (manual, auto): (Vec<Entry>, Vec<Entry>) = entries(dir).into_iter().partition(|e| e.manual);
-    for (group, limit) in [(auto, keep), (manual, keep_manual)] {
-        for e in by_trust(group, now).into_iter().skip(limit) {
+/// Deletes, group by group, all but the newest `Kind::keep` backups (backups dated after `now`
+/// count as the oldest) and any leftover temporary file of ours.
+pub fn rotate(dir: &Path, now: i64) {
+    let all = entries(dir);
+    for kind in [Kind::Auto, Kind::Manual, Kind::Update] {
+        let group: Vec<Entry> = all.iter().filter(|e| e.kind == kind).cloned().collect();
+        for e in by_trust(group, now).into_iter().skip(kind.keep()) {
             if let Err(err) = fs::remove_file(&e.path) {
                 log::warn!("could not remove an old backup: {err}");
             }
@@ -202,19 +243,19 @@ pub fn rotate(dir: &Path, keep: usize, keep_manual: usize, now: i64) {
 /// Writes a consistent copy of the open database into `dir` and rotates. Returns the file made.
 /// The copy is built as `<name>.tmp`, checked, and renamed, so no half-written or damaged file ever
 /// has the final name (and so never pushes a good backup out in `rotate`).
-pub fn create(db: &Db, dir: &Path, at: i64, manual: bool) -> AppResult<PathBuf> {
-    create_checked(db, dir, at, manual, &health)
+pub fn create(db: &Db, dir: &Path, at: i64, kind: Kind) -> AppResult<PathBuf> {
+    create_checked(db, dir, at, kind, &health)
 }
 
 fn create_checked(
     db: &Db,
     dir: &Path,
     at: i64,
-    manual: bool,
+    kind: Kind,
     verify: &dyn Fn(&Path) -> Health,
 ) -> AppResult<PathBuf> {
     fs::create_dir_all(dir).map_err(internal)?;
-    let name = backup_name_for(at, manual);
+    let name = backup_name_for(at, kind);
     let target = dir.join(&name);
     if target.exists() {
         return Ok(target); // two backups in the same second: the first one stands
@@ -238,7 +279,7 @@ fn create_checked(
         let _ = fs::remove_file(&tmp);
         return Err(internal(e));
     }
-    rotate(dir, KEEP, KEEP_MANUAL, at);
+    rotate(dir, at);
     Ok(target)
 }
 
@@ -278,6 +319,18 @@ pub fn health(path: &Path) -> Health {
     verdict(conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
 }
 
+/// `PRAGMA user_version` of an existing file, read without writing anything (read-only open).
+/// `None` when it cannot be read (not a database, locked...).
+pub fn file_version(path: &Path) -> Option<i64> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0)).ok()
+}
+
+/// True when the file was written by a newer DealScout (its schema version is above ours).
+pub fn is_from_newer_version(path: &Path) -> bool {
+    file_version(path).is_some_and(|v| v > crate::db::SCHEMA_VERSION)
+}
+
 /// What the UI shows once, after a start that had to deal with a corrupted database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -295,6 +348,11 @@ pub enum Notice {
 pub fn prepare(data_dir: &Path, at: i64) -> Result<Option<Notice>, String> {
     let db_path = data_dir.join(DB_NAME);
     if !db_path.is_file() {
+        return Ok(None);
+    }
+    // A database from a newer DealScout is not damaged: it is neither set aside nor replaced by a
+    // backup. `Db::open` refuses it with a clear message and the file stays as it is.
+    if is_from_newer_version(&db_path) {
         return Ok(None);
     }
     match health(&db_path) {
@@ -357,7 +415,7 @@ fn recover(data_dir: &Path, at: i64) -> Result<Notice, String> {
         if let Err(e) = moved {
             log::error!("could not set the corrupted database aside ({DB_NAME}{ext}): {e}");
             return Err(format!(
-                "The database is damaged and could not be moved out of the way ({e}). Close other programs that may be using DealScout's data folder and start again."
+                "O banco de dados está danificado e não foi possível separá-lo. Feche outros programas que possam estar usando a pasta de dados do DealScout e abra de novo.\n\nThe database is damaged and could not be moved out of the way ({e}). Close other programs that may be using DealScout's data folder and start again."
             ));
         }
     }
@@ -367,7 +425,15 @@ fn recover(data_dir: &Path, at: i64) -> Result<Notice, String> {
         if health(&e.path) != Health::Ok {
             log::warn!(
                 "backup {} is not usable, trying the previous one",
-                backup_name_for(e.at, e.manual)
+                backup_name_for(e.at, e.kind)
+            );
+            continue;
+        }
+        // Never restore a copy written by a newer version than this one understands.
+        if is_from_newer_version(&e.path) {
+            log::warn!(
+                "backup {} is from a newer version, skipped",
+                backup_name_for(e.at, e.kind)
             );
             continue;
         }
@@ -432,11 +498,13 @@ impl BackupState {
         }
     }
 
-    /// Makes a backup (`force`: the manual button; otherwise only when one is due and the last
-    /// failure is not recent). `Ok(false)` = nothing to do, or another backup is running. Only
-    /// automatic attempts set the failure flag and the retry wait: a failed manual click is reported
-    /// to the user by its own error and must not read as "the automatic backup failed".
-    pub fn run(&self, db: &Db, data_dir: &Path, at: i64, force: bool) -> AppResult<bool> {
+    /// Makes a backup. `Kind::Auto` only when one is due and the last failure is not recent; the
+    /// other kinds always. `Ok(false)` = nothing to do, or another backup is running. Only
+    /// automatic attempts set the failure flag and the retry wait: a failed manual or update
+    /// attempt is reported to the user by its own error and must not read as "the automatic backup
+    /// failed".
+    pub fn run(&self, db: &Db, data_dir: &Path, at: i64, kind: Kind) -> AppResult<bool> {
+        let auto = kind == Kind::Auto;
         if self
             .busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -446,11 +514,12 @@ impl BackupState {
         }
         let _busy = BusyGuard(&self.busy);
         let dir = data_dir.join(DIR_NAME);
-        if !force {
-            // Backups dated after `at` (a wrong clock when they were made) do not count.
+        if auto {
+            // Backups dated after `at` (a wrong clock when they were made) do not count; only the
+            // daily ones count (a manual or update copy does not replace the daily one).
             let newest = entries(&dir)
                 .into_iter()
-                .filter(|e| !e.manual && e.at <= at)
+                .filter(|e| e.kind == Kind::Auto && e.at <= at)
                 .map(|e| e.at)
                 .max();
             let retry_at = self.last_attempt.load(Ordering::Acquire) + RETRY_AFTER_FAILURE;
@@ -458,19 +527,21 @@ impl BackupState {
                 return Ok(false);
             }
         }
-        if !force {
+        if auto {
             self.last_attempt.store(at, Ordering::Release);
         }
-        match create(db, &dir, at, force) {
+        match create(db, &dir, at, kind) {
             Ok(_) => {
-                self.failed.store(false, Ordering::Release);
+                if auto {
+                    self.failed.store(false, Ordering::Release);
+                }
                 log::info!(
-                    "database backup made ({KEEP} automatic and {KEEP_MANUAL} manual kept at most)"
+                    "database backup made ({KEEP} automatic, {KEEP_MANUAL} manual and {KEEP_UPDATE} update kept at most)"
                 );
                 Ok(true)
             }
             Err(e) => {
-                if !force {
+                if auto {
                     self.failed.store(true, Ordering::Release);
                 }
                 log::warn!("database backup failed: {e}");
@@ -527,7 +598,7 @@ pub fn auto_blocking(app: &AppHandle) {
         return;
     };
     let Ok(dir) = data_dir(app) else { return };
-    let _ = state.run(&db, &dir, now_secs(), false);
+    let _ = state.run(&db, &dir, now_secs(), Kind::Auto);
 }
 
 /// `auto_blocking` on the blocking pool, for async callers.
@@ -571,12 +642,64 @@ pub async fn backup_now(app: AppHandle) -> AppResult<BackupNow> {
         let state = app.state::<BackupState>();
         let dir = data_dir(&app)?;
         let at = now_secs();
-        let made = state.run(&app.state::<Db>(), &dir, at, true)?;
+        let made = state.run(&app.state::<Db>(), &dir, at, Kind::Manual)?;
         Ok(BackupNow {
             made,
             cleaning: !made && state.is_cleaning(),
             status: state.status(&dir, at),
         })
+    })
+    .await
+}
+
+/// Whether a valid backup of ours, made less than `UPDATE_FRESH_SECS` ago, exists. One dated after
+/// `now` (wrong clock) does not count.
+fn has_fresh_backup(dir: &Path, now: i64) -> bool {
+    entries(dir)
+        .into_iter()
+        .filter(|e| e.at <= now && now - e.at < UPDATE_FRESH_SECS)
+        .any(|e| health(&e.path) == Health::Ok)
+}
+
+impl BackupState {
+    /// Makes sure a recent backup exists before an update is installed (item 93): none is made
+    /// when a valid one is less than an hour old. When another backup or a cache cleanup holds the
+    /// busy flag, waits up to `wait` for it and looks again (the one that finished may already be
+    /// the recent backup); "busy" is never taken as success. Blocking: call it off the async threads.
+    pub fn ensure_recent(
+        &self,
+        db: &Db,
+        data_dir: &Path,
+        clock: &dyn Fn() -> i64,
+        wait: std::time::Duration,
+    ) -> AppResult<()> {
+        let dir = data_dir.join(DIR_NAME);
+        let start = std::time::Instant::now();
+        loop {
+            if has_fresh_backup(&dir, clock()) {
+                return Ok(());
+            }
+            if self.run(db, data_dir, clock(), Kind::Update)? {
+                return Ok(());
+            }
+            if start.elapsed() >= wait {
+                return Err(internal(
+                    "another backup or cleanup is still running; no backup was made",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+
+/// Backs up the database before an update is installed, unless a recent valid backup exists.
+/// The front end installs only after this succeeds (or the user chose "update anyway").
+#[tauri::command]
+pub async fn ensure_update_backup(app: AppHandle) -> AppResult<()> {
+    blocking(move || {
+        let state = app.state::<BackupState>();
+        let dir = data_dir(&app)?;
+        state.ensure_recent(&app.state::<Db>(), &dir, &now_secs, UPDATE_WAIT)
     })
     .await
 }
@@ -696,7 +819,7 @@ mod tests {
         fs::write(dir.join("notes.txt"), "mine").unwrap();
         fs::write(dir.join(format!("{}.tmp", backup_name(T0 - 5))), "half").unwrap();
         for i in 0..8 {
-            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+            create(&db, &dir, T0 + i * 86_400, Kind::Auto).unwrap();
         }
         let all = list(&dir);
         assert_eq!(all.len(), KEEP);
@@ -719,9 +842,9 @@ mod tests {
         let t = Tmp::new();
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let dir = t.0.join(DIR_NAME);
-        create(&db, &dir, T0, false).unwrap();
+        create(&db, &dir, T0, Kind::Auto).unwrap();
         db.set_setting("marker", "v2").unwrap();
-        create(&db, &dir, T0, false).unwrap();
+        create(&db, &dir, T0, Kind::Auto).unwrap();
         assert_eq!(list(&dir).len(), 1);
         assert_eq!(marker(&list(&dir)[0].1).as_deref(), Some("v1"));
     }
@@ -733,7 +856,7 @@ mod tests {
         // The "folder" is a file, so nothing can be created in it.
         let blocker = t.0.join(DIR_NAME);
         fs::write(&blocker, "x").unwrap();
-        assert!(create(&db, &blocker, T0, false).is_err());
+        assert!(create(&db, &blocker, T0, Kind::Auto).is_err());
         assert!(list(&t.0).is_empty());
     }
 
@@ -766,9 +889,9 @@ mod tests {
         let path = t.0.join(DB_NAME);
         let dir = t.0.join(DIR_NAME);
         let db = db_with(&path, "old");
-        create(&db, &dir, T0, false).unwrap();
+        create(&db, &dir, T0, Kind::Auto).unwrap();
         db.set_setting("marker", "newer").unwrap();
-        create(&db, &dir, T0 + 86_400, false).unwrap();
+        create(&db, &dir, T0 + 86_400, Kind::Auto).unwrap();
         drop(db);
         garbage(&path);
         fs::write(t.0.join("dealscout.db-wal"), "stale journal").unwrap();
@@ -805,7 +928,7 @@ mod tests {
         let path = t.0.join(DB_NAME);
         let dir = t.0.join(DIR_NAME);
         let db = db_with(&path, "good");
-        create(&db, &dir, T0, false).unwrap();
+        create(&db, &dir, T0, Kind::Auto).unwrap();
         drop(db);
         // A newer backup that is itself damaged.
         garbage(&dir.join(backup_name(T0 + 86_400)));
@@ -849,19 +972,25 @@ mod tests {
         let t = Tmp::new();
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let st = BackupState::new(None);
-        assert!(st.run(&db, &t.0, T0, false).unwrap());
-        assert!(!st.run(&db, &t.0, T0 + 3600, false).unwrap(), "not due yet");
+        assert!(st.run(&db, &t.0, T0, Kind::Auto).unwrap());
         assert!(
-            st.run(&db, &t.0, T0 + 3600, true).unwrap(),
+            !st.run(&db, &t.0, T0 + 3600, Kind::Auto).unwrap(),
+            "not due yet"
+        );
+        assert!(
+            st.run(&db, &t.0, T0 + 3600, Kind::Manual).unwrap(),
             "the button always works"
         );
-        assert!(st.run(&db, &t.0, T0 + MIN_GAP_SECS + 7200, false).unwrap());
+        assert!(
+            st.run(&db, &t.0, T0 + MIN_GAP_SECS + 7200, Kind::Auto)
+                .unwrap()
+        );
         assert_eq!(st.status(&t.0, NOW).count, 3);
         // Another backup in progress: skipped, and the flag is released afterwards.
         st.busy.store(true, Ordering::Release);
-        assert!(!st.run(&db, &t.0, T0 + 9 * 86_400, true).unwrap());
+        assert!(!st.run(&db, &t.0, T0 + 9 * 86_400, Kind::Manual).unwrap());
         st.busy.store(false, Ordering::Release);
-        assert!(st.run(&db, &t.0, T0 + 9 * 86_400, true).unwrap());
+        assert!(st.run(&db, &t.0, T0 + 9 * 86_400, Kind::Manual).unwrap());
         assert!(!st.busy.load(Ordering::Acquire));
     }
 
@@ -871,14 +1000,14 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         fs::write(t.0.join(DIR_NAME), "x").unwrap(); // a file where the folder should be
         let st = BackupState::new(None);
-        assert!(st.run(&db, &t.0, T0, false).is_err());
+        assert!(st.run(&db, &t.0, T0, Kind::Auto).is_err());
         assert!(st.status(&t.0, NOW).failed);
         assert!(
-            !st.run(&db, &t.0, T0 + 60, false).unwrap(),
+            !st.run(&db, &t.0, T0 + 60, Kind::Auto).unwrap(),
             "too soon to retry"
         );
         assert!(
-            st.run(&db, &t.0, T0 + RETRY_AFTER_FAILURE + 1, false)
+            st.run(&db, &t.0, T0 + RETRY_AFTER_FAILURE + 1, Kind::Auto)
                 .is_err()
         );
     }
@@ -899,11 +1028,28 @@ mod tests {
     }
 
     #[test]
+    fn only_an_automatic_success_clears_the_automatic_failure() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let blocker = t.0.join(DIR_NAME);
+        fs::write(&blocker, "x").unwrap(); // a file where the folder should be
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, Kind::Auto).is_err());
+        fs::remove_file(&blocker).unwrap();
+        assert!(st.run(&db, &t.0, T0 + 1, Kind::Update).unwrap());
+        assert!(st.run(&db, &t.0, T0 + 2, Kind::Manual).unwrap());
+        assert!(st.status(&t.0, NOW).failed, "the daily one is still due");
+        let later = T0 + RETRY_AFTER_FAILURE + 1;
+        assert!(st.run(&db, &t.0, later, Kind::Auto).unwrap());
+        assert!(!st.status(&t.0, NOW).failed);
+    }
+
+    #[test]
     fn manual_names_parse_and_are_told_apart() {
-        let n = backup_name_for(T0, true);
+        let n = backup_name_for(T0, Kind::Manual);
         assert_eq!(n, "dealscout-20261220-140503-manual.db");
-        assert_eq!(parse_name(&n), Some((T0, true)));
-        assert_eq!(parse_name(&backup_name(T0)), Some((T0, false)));
+        assert_eq!(parse_name(&n), Some((T0, Kind::Manual)));
+        assert_eq!(parse_name(&backup_name(T0)), Some((T0, Kind::Auto)));
         assert_eq!(parse_name("dealscout-20261220-140503-other.db"), None);
     }
 
@@ -913,11 +1059,11 @@ mod tests {
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let dir = t.0.join(DIR_NAME);
         for i in 0..KEEP as i64 {
-            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+            create(&db, &dir, T0 + i * 86_400, Kind::Auto).unwrap();
         }
         let before = list(&dir);
         for i in 0..8 {
-            let r = create_checked(&db, &dir, T0 + (10 + i) * 86_400, false, &|_| {
+            let r = create_checked(&db, &dir, T0 + (10 + i) * 86_400, Kind::Auto, &|_| {
                 Health::Corrupt
             });
             assert!(r.is_err());
@@ -938,16 +1084,22 @@ mod tests {
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let dir = t.0.join(DIR_NAME);
         for i in 0..KEEP as i64 {
-            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+            create(&db, &dir, T0 + i * 86_400, Kind::Auto).unwrap();
         }
         for i in 0..10 {
-            create(&db, &dir, T0 + 10 * 86_400 + i, true).unwrap();
+            create(&db, &dir, T0 + 10 * 86_400 + i, Kind::Manual).unwrap();
         }
         let all = entries(&dir);
-        assert_eq!(all.iter().filter(|e| !e.manual).count(), KEEP);
-        assert_eq!(all.iter().filter(|e| e.manual).count(), KEEP_MANUAL);
+        assert_eq!(all.iter().filter(|e| e.kind == Kind::Auto).count(), KEEP);
         assert_eq!(
-            all.iter().filter(|e| !e.manual).map(|e| e.at).min(),
+            all.iter().filter(|e| e.kind == Kind::Manual).count(),
+            KEEP_MANUAL
+        );
+        assert_eq!(
+            all.iter()
+                .filter(|e| e.kind == Kind::Auto)
+                .map(|e| e.at)
+                .min(),
             Some(T0),
             "the oldest daily copy is still there"
         );
@@ -958,9 +1110,9 @@ mod tests {
         let t = Tmp::new();
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let st = BackupState::new(None);
-        assert!(st.run(&db, &t.0, T0, true).unwrap());
+        assert!(st.run(&db, &t.0, T0, Kind::Manual).unwrap());
         assert!(
-            st.run(&db, &t.0, T0 + 60, false).unwrap(),
+            st.run(&db, &t.0, T0 + 60, Kind::Auto).unwrap(),
             "no automatic one yet, so one is due"
         );
     }
@@ -973,18 +1125,18 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let future = T0 + 3 * 365 * 86_400;
         fs::copy(
-            create(&db, &dir, T0 - 10 * 86_400, false).unwrap(),
+            create(&db, &dir, T0 - 10 * 86_400, Kind::Auto).unwrap(),
             dir.join(backup_name(future)),
         )
         .unwrap();
         let st = BackupState::new(None);
         assert!(
-            st.run(&db, &t.0, T0, false).unwrap(),
+            st.run(&db, &t.0, T0, Kind::Auto).unwrap(),
             "the one from the future does not count"
         );
         // Filling the folder with real ones rotates the future one out first.
         for i in 1..=KEEP as i64 {
-            create(&db, &dir, T0 + i * 86_400, false).unwrap();
+            create(&db, &dir, T0 + i * 86_400, Kind::Auto).unwrap();
         }
         assert!(!dir.join(backup_name(future)).exists());
         assert_eq!(entries(&dir).len(), KEEP);
@@ -994,12 +1146,12 @@ mod tests {
                 Entry {
                     at: future,
                     path: PathBuf::from("f"),
-                    manual: false,
+                    kind: Kind::Auto,
                 },
                 Entry {
                     at: T0,
                     path: PathBuf::from("a"),
-                    manual: false,
+                    kind: Kind::Auto,
                 },
             ],
             T0 + 10,
@@ -1013,10 +1165,10 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         fs::write(t.0.join(DIR_NAME), "x").unwrap();
         let st = BackupState::new(None);
-        assert!(st.run(&db, &t.0, T0, true).is_err());
+        assert!(st.run(&db, &t.0, T0, Kind::Manual).is_err());
         assert!(!st.status(&t.0, NOW).failed);
         // Nor does it hold back the automatic one.
-        assert!(st.run(&db, &t.0, T0 + 1, false).is_err());
+        assert!(st.run(&db, &t.0, T0 + 1, Kind::Auto).is_err());
     }
 
     #[test]
@@ -1025,7 +1177,7 @@ mod tests {
         let db = db_with(&t.0.join(DB_NAME), "v1");
         let st = BackupState::new(None);
         st.busy.store(true, Ordering::Release);
-        assert!(!st.run(&db, &t.0, T0, true).unwrap());
+        assert!(!st.run(&db, &t.0, T0, Kind::Manual).unwrap());
         assert_eq!(st.status(&t.0, NOW).count, 0);
     }
 
@@ -1078,7 +1230,7 @@ mod tests {
         let path = t.0.join(DB_NAME);
         let dir = t.0.join(DIR_NAME);
         big_db(&path);
-        create(&Db::open(&path).unwrap(), &dir, T0, false).unwrap();
+        create(&Db::open(&path).unwrap(), &dir, T0, Kind::Auto).unwrap();
         damage_a_page(&path);
         assert_eq!(
             prepare(&t.0, T0 + 86_400),
@@ -1094,7 +1246,7 @@ mod tests {
         let path = t.0.join(DB_NAME);
         let dir = t.0.join(DIR_NAME);
         let db = db_with(&path, "good");
-        create(&db, &dir, T0, false).unwrap();
+        create(&db, &dir, T0, Kind::Auto).unwrap();
         drop(db);
         garbage(&path);
         for ext in ["-wal", "-shm", "-journal"] {
@@ -1119,5 +1271,187 @@ mod tests {
         let r = prepare(&t.0, T0);
         assert!(r.is_err(), "{r:?}");
         assert!(path.is_file(), "the damaged file is left where it was");
+    }
+
+    #[test]
+    fn update_names_parse_and_have_their_own_group() {
+        let n = backup_name_for(T0, Kind::Update);
+        assert_eq!(n, "dealscout-20261220-140503-update.db");
+        assert_eq!(parse_name(&n), Some((T0, Kind::Update)));
+        assert_eq!(parse_name("dealscout-20261220-140503-update-x.db"), None);
+    }
+
+    #[test]
+    fn update_backups_keep_their_own_count_and_evict_nobody_else() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        for i in 0..KEEP as i64 {
+            create(&db, &dir, T0 + i * 86_400, Kind::Auto).unwrap();
+        }
+        for i in 0..KEEP_MANUAL as i64 {
+            create(&db, &dir, T0 + 20 * 86_400 + i, Kind::Manual).unwrap();
+        }
+        for i in 0..10 {
+            create(&db, &dir, T0 + 30 * 86_400 + i, Kind::Update).unwrap();
+        }
+        let all = entries(&dir);
+        let n = |k| all.iter().filter(|e| e.kind == k).count();
+        assert_eq!(
+            (n(Kind::Auto), n(Kind::Manual), n(Kind::Update)),
+            (KEEP, KEEP_MANUAL, KEEP_UPDATE)
+        );
+    }
+
+    #[test]
+    fn an_update_backup_is_not_the_daily_one_but_counts_for_status_and_restore() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, Kind::Update).unwrap());
+        assert!(
+            st.run(&db, &t.0, T0 + 60, Kind::Auto).unwrap(),
+            "no daily one yet, so one is due"
+        );
+        // Only an update copy in the folder: it is what a restore uses.
+        let t2 = Tmp::new();
+        let db2 = db_with(&t2.0.join("src.db"), "kept");
+        create(&db2, &t2.0.join(DIR_NAME), T0, Kind::Update).unwrap();
+        garbage(&t2.0.join(DB_NAME));
+        assert_eq!(
+            prepare(&t2.0, NOW).unwrap(),
+            Some(Notice::Restored { at: T0 })
+        );
+        assert_eq!(marker(&t2.0.join(DB_NAME)).as_deref(), Some("kept"));
+        assert_eq!(st.status(&t.0, NOW).count, 2);
+    }
+
+    #[test]
+    fn a_failed_update_backup_is_not_an_automatic_failure() {
+        let t = Tmp::new();
+        let db = Db::open_in_memory().unwrap();
+        fs::write(t.0.join(DIR_NAME), "x").unwrap();
+        let st = BackupState::new(None);
+        assert!(st.run(&db, &t.0, T0, Kind::Update).is_err());
+        assert!(!st.status(&t.0, NOW).failed);
+    }
+
+    const NO_WAIT: std::time::Duration = std::time::Duration::from_millis(0);
+
+    #[test]
+    fn ensure_recent_makes_one_then_reuses_it_for_an_hour() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = BackupState::new(None);
+        st.ensure_recent(&db, &t.0, &|| T0, NO_WAIT).unwrap();
+        let dir = t.0.join(DIR_NAME);
+        assert_eq!(entries(&dir).len(), 1);
+        assert_eq!(entries(&dir)[0].kind, Kind::Update);
+        st.ensure_recent(&db, &t.0, &|| T0 + 3_000, NO_WAIT)
+            .unwrap();
+        assert_eq!(entries(&dir).len(), 1, "less than an hour: no new one");
+        st.ensure_recent(&db, &t.0, &|| T0 + UPDATE_FRESH_SECS + 5, NO_WAIT)
+            .unwrap();
+        assert_eq!(entries(&dir).len(), 2, "older than an hour: a new one");
+    }
+
+    #[test]
+    fn ensure_recent_accepts_a_recent_manual_or_daily_backup_but_not_a_damaged_one() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        let st = BackupState::new(None);
+        create(&db, &dir, T0, Kind::Manual).unwrap();
+        st.ensure_recent(&db, &t.0, &|| T0 + 60, NO_WAIT).unwrap();
+        assert_eq!(entries(&dir).len(), 1, "the manual one is recent enough");
+        // A recent file with our name that is not a database does not count.
+        let t2 = Tmp::new();
+        let db2 = db_with(&t2.0.join(DB_NAME), "v1");
+        fs::create_dir_all(t2.0.join(DIR_NAME)).unwrap();
+        garbage(&t2.0.join(DIR_NAME).join(backup_name(T0)));
+        st.ensure_recent(&db2, &t2.0, &|| T0 + 60, NO_WAIT).unwrap();
+        assert!(
+            entries(&t2.0.join(DIR_NAME))
+                .iter()
+                .any(|e| e.kind == Kind::Update)
+        );
+    }
+
+    #[test]
+    fn ensure_recent_ignores_a_backup_dated_in_the_future() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let dir = t.0.join(DIR_NAME);
+        create(&db, &dir, T0 + 1_000, Kind::Auto).unwrap();
+        BackupState::new(None)
+            .ensure_recent(&db, &t.0, &|| T0, NO_WAIT)
+            .unwrap();
+        assert!(entries(&dir).iter().any(|e| e.kind == Kind::Update));
+    }
+
+    #[test]
+    fn ensure_recent_waits_for_a_busy_backup_and_does_not_take_busy_as_success() {
+        let t = Tmp::new();
+        let db = db_with(&t.0.join(DB_NAME), "v1");
+        let st = std::sync::Arc::new(BackupState::new(None));
+        // Stays busy: it gives up with an error and nothing was made.
+        st.busy.store(true, Ordering::Release);
+        let r = st.ensure_recent(&db, &t.0, &|| T0, std::time::Duration::from_millis(300));
+        assert!(r.is_err());
+        assert!(entries(&t.0.join(DIR_NAME)).is_empty());
+        // Frees up while waiting: the backup is made.
+        let st2 = std::sync::Arc::clone(&st);
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            st2.busy.store(false, Ordering::Release);
+        });
+        st.ensure_recent(&db, &t.0, &|| T0, std::time::Duration::from_secs(10))
+            .unwrap();
+        h.join().unwrap();
+        assert_eq!(entries(&t.0.join(DIR_NAME)).len(), 1);
+    }
+
+    /// Stamps a user_version into a file (as a newer DealScout would have).
+    fn set_version(path: &Path, v: i64) {
+        Connection::open(path)
+            .unwrap()
+            .pragma_update(None, "user_version", v)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_is_not_touched_by_prepare() {
+        let t = Tmp::new();
+        let path = t.0.join(DB_NAME);
+        drop(db_with(&path, "new"));
+        set_version(&path, crate::db::SCHEMA_VERSION + 1);
+        let before = fs::read(&path).unwrap();
+        // A good backup exists; it must not be restored over the newer file.
+        let other = db_with(&t.0.join("o.db"), "old");
+        create(&other, &t.0.join(DIR_NAME), T0, Kind::Auto).unwrap();
+        assert_eq!(prepare(&t.0, NOW).unwrap(), None);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(
+            fs::read_dir(&t.0).unwrap().flatten().count(),
+            3,
+            "no .corrupt file"
+        );
+    }
+
+    #[test]
+    fn recover_skips_backups_from_a_newer_version() {
+        let t = Tmp::new();
+        let src = t.0.join("src.db");
+        let a = db_with(&src, "older-schema");
+        let dir = t.0.join(DIR_NAME);
+        let good = create(&a, &dir, T0, Kind::Auto).unwrap();
+        let newer = create(&a, &dir, T0 + 86_400, Kind::Auto).unwrap();
+        set_version(&newer, crate::db::SCHEMA_VERSION + 1);
+        let _ = good;
+        garbage(&t.0.join(DB_NAME));
+        assert_eq!(
+            prepare(&t.0, NOW).unwrap(),
+            Some(Notice::Restored { at: T0 })
+        );
     }
 }

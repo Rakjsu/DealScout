@@ -1,4 +1,4 @@
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::Path,
@@ -13,6 +13,12 @@ const HISTORY_SHOWN_DAYS: i64 = 365;
 
 /// Currency and `(day, final, discount)` points of one item's stored history.
 pub type StoredHistory = (String, Vec<(i64, i64, u32)>);
+
+/// Version of the database layout, kept in `PRAGMA user_version` (item 93). Raise it whenever the
+/// schema changes (a table, a column, a rewrite of data): the test `the_schema_matches_its_version`
+/// fails until the frozen list in it is updated too. A database with a higher version was used by a
+/// newer DealScout and is refused untouched. Version 0 is every database made before this existed.
+pub const SCHEMA_VERSION: i64 = 1;
 
 pub struct Db {
     pub(crate) conn: Mutex<Connection>,
@@ -55,7 +61,9 @@ const ADDED_COLUMNS: [(&str, &str, &str); 5] = [
     ("alert_log", "low_price", "INTEGER"),
 ];
 
-fn migrate(conn: &Connection) -> AppResult<()> {
+/// Adds the columns that are missing (idempotent; runs on every open, so forgetting to raise
+/// `SCHEMA_VERSION` never leaves a column absent).
+fn add_columns(conn: &Connection) -> AppResult<()> {
     for (table, column, ty) in ADDED_COLUMNS {
         let has: bool = conn.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
@@ -69,24 +77,75 @@ fn migrate(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+fn user_version(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Whether the database already holds any table (a brand-new or empty file has none).
+fn has_tables(conn: &Connection) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 impl Db {
     pub fn open(path: &Path) -> AppResult<Db> {
-        Self::init(Connection::open(path)?)
+        Self::init(Connection::open(path)?, path.parent())
     }
     #[cfg(test)]
     pub fn open_in_memory() -> AppResult<Db> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
     /// The connection, even after a panic poisoned the lock (see `guard`).
     pub(crate) fn lock_conn(&self) -> MutexGuard<'_, Connection> {
         crate::guard::lock(&self.conn)
     }
-    fn init(conn: Connection) -> AppResult<Db> {
-        conn.execute_batch(SCHEMA)?;
-        migrate(&conn)?;
-        Ok(Db {
+    /// `data_dir`: where the `backups` folder lives (None: in memory, no safety copy).
+    fn init(conn: Connection, data_dir: Option<&Path>) -> AppResult<Db> {
+        // Read before anything is written: a newer database must stay byte for byte as it is.
+        let version = user_version(&conn)?;
+        if version > SCHEMA_VERSION {
+            log::error!(
+                "the database has schema version {version}, this DealScout knows up to {SCHEMA_VERSION}"
+            );
+            return Err(AppError::Other(format!(
+                "Este banco de dados foi usado por uma versão mais nova do DealScout. Instale a versão mais nova; seus dados não foram alterados.\n\nThis database was used by a newer version of DealScout (schema {version}, this version understands up to {SCHEMA_VERSION}). Install the newest DealScout; your data was not changed."
+            )));
+        }
+        let must_migrate = version < SCHEMA_VERSION;
+        let had_data = must_migrate && has_tables(&conn)?;
+        let db = Db {
             conn: Mutex::new(conn),
-        })
+        };
+        if had_data && let Some(dir) = data_dir {
+            // A safety copy before the layout changes (goes into the "-update" group). If it fails
+            // the migration still runs: version 0 -> 1 only creates tables and columns and never
+            // deletes user data. WHOEVER ADDS A DESTRUCTIVE MIGRATION (dropping or rewriting user
+            // data) MUST make this failure stop the start instead.
+            if let Err(e) = crate::backup::create(
+                &db,
+                &dir.join(crate::backup::DIR_NAME),
+                crate::backup::now_secs(),
+                crate::backup::Kind::Update,
+            ) {
+                log::warn!("could not back up the database before the migration: {e}");
+            }
+        }
+        {
+            // The layout and the version number change together or not at all. SCHEMA and
+            // ADDED_COLUMNS are idempotent and run every time.
+            let mut conn = db.lock_conn();
+            let tx = conn.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            add_columns(&tx)?;
+            if must_migrate {
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
+        }
+        Ok(db)
     }
 
     pub fn get_setting(&self, key: &str) -> AppResult<Option<String>> {
@@ -255,7 +314,7 @@ mod tests {
              INSERT INTO watch_state VALUES(1, 10, 900, 'USD', 0);",
         )
         .unwrap();
-        let db = Db::init(conn).unwrap();
+        let db = Db::init(conn, None).unwrap();
         let c = db.lock_conn();
         let cheaper: Option<i64> = c
             .query_row(
@@ -278,7 +337,7 @@ mod tests {
         )
         .unwrap();
         // Running it again on a migrated database changes nothing.
-        migrate(&c).unwrap();
+        add_columns(&c).unwrap();
     }
     #[test]
     fn the_database_survives_a_panic_while_it_is_locked() {
@@ -407,5 +466,204 @@ mod tests {
         let (cur, pts) = db.price_history(1, t).unwrap().unwrap();
         assert_eq!(cur, "BRL");
         assert_eq!(pts.len(), 1);
+    }
+
+    /// A unique empty folder, removed on drop.
+    struct Tmp(std::path::PathBuf);
+    impl Tmp {
+        fn new() -> Tmp {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "dealscout-dbtest-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn version_of(path: &Path) -> i64 {
+        user_version(&Connection::open(path).unwrap()).unwrap()
+    }
+    fn update_copies(dir: &Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir.join(crate::backup::DIR_NAME))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("-update.db"))
+            .collect()
+    }
+
+    /// A database as the first releases made it: version 0, old columns only, with data.
+    fn old_db(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE watch_state (appid INTEGER PRIMARY KEY, discount INTEGER NOT NULL,
+               final INTEGER NOT NULL, currency TEXT NOT NULL, low_notified INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE alert_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+               appid INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+               discount INTEGER NOT NULL, price INTEGER NOT NULL, currency TEXT NOT NULL);
+             INSERT INTO settings VALUES('muted','1,2,3');
+             INSERT INTO watch_state VALUES(1, 10, 900, 'USD', 0);
+             INSERT INTO watch_state VALUES(2, 20, 800, 'USD', 1);
+             INSERT INTO alert_log(at,appid,name,kind,discount,price,currency) VALUES(5,1,'g','sale',10,900,'USD');",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_old_database_becomes_version_one_keeps_its_rows_and_gets_one_copy() {
+        let t = Tmp::new();
+        let path = t.0.join("dealscout.db");
+        old_db(&path);
+        assert_eq!(version_of(&path), 0);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db.lock_conn()).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.get_setting("muted").unwrap().as_deref(), Some("1,2,3"));
+        let n: i64 = db
+            .lock_conn()
+            .query_row("SELECT COUNT(*) FROM watch_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        let copies = update_copies(&t.0);
+        assert_eq!(copies.len(), 1, "one safety copy before the migration");
+        assert_eq!(version_of(&copies[0]), 0, "the copy is the old database");
+        drop(db);
+        // A second open: already at the current version, so no new copy.
+        let again = Db::open(&path).unwrap();
+        drop(again);
+        assert_eq!(update_copies(&t.0).len(), 1);
+        assert_eq!(version_of(&path), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_new_database_is_born_at_the_current_version_without_a_copy() {
+        let t = Tmp::new();
+        let path = t.0.join("dealscout.db");
+        drop(Db::open(&path).unwrap());
+        assert_eq!(version_of(&path), SCHEMA_VERSION);
+        assert!(!t.0.join(crate::backup::DIR_NAME).exists());
+        // An empty file that already exists counts as new too.
+        let empty = t.0.join("empty.db");
+        std::fs::write(&empty, b"").unwrap();
+        drop(Db::open(&empty).unwrap());
+        assert_eq!(version_of(&empty), SCHEMA_VERSION);
+        assert!(!t.0.join(crate::backup::DIR_NAME).exists());
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_is_refused_and_left_byte_for_byte() {
+        let t = Tmp::new();
+        let path = t.0.join("dealscout.db");
+        old_db(&path);
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let err = Db::open(&path).err().expect("must refuse");
+        assert!(
+            err.to_string().contains("newer version of DealScout"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!t.0.join(crate::backup::DIR_NAME).exists());
+        assert_eq!(
+            std::fs::read_dir(&t.0).unwrap().flatten().count(),
+            1,
+            "no side files"
+        );
+    }
+
+    #[test]
+    fn a_failed_safety_copy_does_not_stop_the_migration() {
+        let t = Tmp::new();
+        let path = t.0.join("dealscout.db");
+        old_db(&path);
+        // "backups" is a file, so no copy can be made.
+        std::fs::write(t.0.join(crate::backup::DIR_NAME), "x").unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db.lock_conn()).unwrap(), SCHEMA_VERSION);
+        assert_eq!(db.get_setting("muted").unwrap().as_deref(), Some("1,2,3"));
+    }
+
+    #[test]
+    fn vacuum_into_keeps_the_schema_version_in_the_copy() {
+        let t = Tmp::new();
+        let db = Db::open(&t.0.join("dealscout.db")).unwrap();
+        let copy = crate::backup::create(
+            &db,
+            &t.0.join(crate::backup::DIR_NAME),
+            1_797_775_503,
+            crate::backup::Kind::Manual,
+        )
+        .unwrap();
+        assert_eq!(version_of(&copy), SCHEMA_VERSION);
+    }
+
+    /// Every table with its columns, as `table(col TYPE, ...)`, sorted.
+    fn describe(conn: &Connection) -> Vec<String> {
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        tables
+            .into_iter()
+            .map(|t| {
+                let cols: Vec<String> = conn
+                    .prepare("SELECT name, type FROM pragma_table_info(?1) ORDER BY name")
+                    .unwrap()
+                    .query_map([&t], |r| {
+                        Ok(format!(
+                            "{} {}",
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?
+                        ))
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                format!("{t}({})", cols.join(", "))
+            })
+            .collect()
+    }
+
+    /// The layout of `SCHEMA_VERSION` 1. When this test fails the schema changed: raise
+    /// `SCHEMA_VERSION`, write the migration if data must change, and update this list.
+    const FROZEN_V1: &[&str] = &[
+        "alert_log(appid INTEGER, at INTEGER, bundle_name TEXT, currency TEXT, discount INTEGER, id INTEGER, kind TEXT, low_price INTEGER, name TEXT, price INTEGER, steam_price INTEGER, url TEXT)",
+        "bundle_state(bundleid INTEGER, game_appid INTEGER, saving_pct INTEGER)",
+        "cache(key TEXT, stored_at INTEGER, value TEXT)",
+        "price_history(appid INTEGER, currency TEXT, day INTEGER, discount INTEGER, final INTEGER)",
+        "release_state(appid INTEGER, coming_soon INTEGER)",
+        "settings(key TEXT, value TEXT)",
+        "watch_state(appid INTEGER, cheaper_pct INTEGER, currency TEXT, discount INTEGER, final INTEGER, low_notified INTEGER)",
+    ];
+
+    #[test]
+    fn the_schema_matches_its_version() {
+        let db = Db::open_in_memory().unwrap();
+        let now = describe(&db.lock_conn());
+        assert_eq!(
+            SCHEMA_VERSION, 1,
+            "FROZEN_V1 describes version 1: add a FROZEN_V{SCHEMA_VERSION} list for the new version"
+        );
+        assert_eq!(
+            now, FROZEN_V1,
+            "the database schema changed: raise SCHEMA_VERSION in db.rs (and add a migration if data must change), then update FROZEN_V1"
+        );
     }
 }

@@ -392,6 +392,15 @@ fn wishlist_age(fresh: bool) -> i64 {
     if fresh { 0 } else { 3600 }
 }
 
+/// Appids of the last wishlist kept in cache, however old (None: nothing usable). Only for
+/// classifying items when a fresh read failed.
+pub fn cached_wishlist_ids(db: &Db, steamid: &str) -> Option<Vec<u32>> {
+    let (c, _) = db.cache_get_aged(&format!("wishlist:{steamid}")).ok()??;
+    parse_wishlist(&c)
+        .ok()
+        .map(|w| w.iter().map(|e| e.appid).collect())
+}
+
 pub(crate) fn cache_get_unless(db: &Db, key: &str, max_age_secs: i64) -> AppResult<Option<String>> {
     if max_age_secs <= 0 {
         return Ok(None);

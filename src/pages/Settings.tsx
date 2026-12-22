@@ -68,11 +68,11 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
     } catch (e) { setErr(errorText(e, t)); }
   }
 
-  async function saveRules(next: { minAlertDiscount?: number; topPriorityAlways?: number }) {
+  async function saveRules(next: { minAlertDiscount?: number; topPriorityAlways?: number; minDlcAlertDiscount?: number | null }) {
     if (!watch) return;
     const w = { ...watch, ...next };
     setErr(""); setMsg("");
-    try { await api.saveAlertRules(w.minAlertDiscount, w.topPriorityAlways); await loadWatch(); } catch (e) { setErr(errorText(e, t)); }
+    try { await api.saveAlertRules(w.minAlertDiscount, w.topPriorityAlways, w.minDlcAlertDiscount); await loadWatch(); } catch (e) { setErr(errorText(e, t)); }
   }
 
   async function saveWatchSales(on: boolean) {
@@ -316,6 +316,15 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
           </label>
           <p className="help">{t("watch.minDiscountHelp")}</p>
           <label>
+            {t("watch.minDlcDiscount")}
+            <select value={watch.minDlcAlertDiscount ?? "same"} onChange={(e) => saveRules({ minDlcAlertDiscount: e.target.value === "same" ? null : Number(e.target.value) })}>
+              <option value="same">{t("watch.minDlcDiscountSame")}</option>
+              {[0, 25, 50, 75].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.minDiscountOff") : t("watch.minDiscountOption", { n })}</option>)}
+              {watch.minDlcAlertDiscount !== null && ![0, 25, 50, 75].includes(watch.minDlcAlertDiscount) && <option value={watch.minDlcAlertDiscount}>{t("watch.minDiscountOption", { n: watch.minDlcAlertDiscount })}</option>}
+            </select>
+          </label>
+          <p className="help">{t("watch.minDlcDiscountHelp")}</p>
+          <label>
             {t("watch.topPriority")}
             <select value={watch.topPriorityAlways} onChange={(e) => saveRules({ topPriorityAlways: Number(e.target.value) })}>
               {[0, 10, 25, 50, 100].map((n) => <option key={n} value={n}>{n === 0 ? t("watch.topPriorityOff") : t("watch.topPriorityOption", { n })}</option>)}
@@ -420,8 +429,11 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
             <progress max={100} value={updater.percent ?? undefined} aria-label={t("update.installing")} />
           )}
           <LiveStatus block className="ok" phase={updater.installing ? "install" : "check"}
-            text={updater.installing ? (updater.percent === null ? t("update.downloadingUnknown") : t("update.downloading", { percent: updater.percent })) : updater.available ? t("update.found", { version: updater.available.version }) : updater.upToDate ? t("update.upToDate") : ""} />
-          {updater.error && <p className="error" role="alert">{updater.error === "check" ? t("update.checkFailed") : t("update.installFailed")}</p>}
+            text={updater.backingUp ? t("update.backingUp") : updater.installing ? (updater.percent === null ? t("update.downloadingUnknown") : t("update.downloading", { percent: updater.percent })) : updater.available ? t("update.found", { version: updater.available.version }) : updater.upToDate ? t("update.upToDate") : ""} />
+          {updater.error && <p className="error" role="alert">{updater.error === "check" ? t("update.checkFailed") : updater.error === "backup" ? t("update.backupFailed") : t("update.installFailed")}</p>}
+          {updater.error === "backup" && (
+            <button onClick={() => { void updater.installAnyway(); }} disabled={updater.installing}>{t("update.installAnyway")}</button>
+          )}
         </>
       )}
       </div>

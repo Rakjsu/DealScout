@@ -33,6 +33,8 @@ const LAST_SETTING: &str = "last_check";
 const CHEAPER_SETTING: &str = "cheaper_pct";
 /// Ordinary sales below this discount (percent) do not notify (item 81); 0 = every sale does.
 const MIN_ALERT_SETTING: &str = "min_alert_discount";
+/// Optional floor for missing DLCs only. Absent or invalid = "same as the list" (the general floor).
+const MIN_DLC_ALERT_SETTING: &str = "min_dlc_alert_discount";
 /// The first N items of the user's Steam wishlist order ignore the discount floor (item 82); 0 = off.
 const TOP_PRIORITY_SETTING: &str = "top_priority_always";
 /// Items set to "only lowest price ever" (JSON array of appids). Muted is the existing `muted` list.
@@ -1290,14 +1292,71 @@ pub fn top_priority_always(db: &Db) -> u32 {
         .filter(|v| TOP_PRIORITY_CHOICES.contains(v))
         .unwrap_or(0)
 }
+
+/// The floor for missing DLCs alone. `None` (absent or invalid) = same as the list; `Some(0)` = any
+/// sale, which is a different thing from absent.
+pub fn min_dlc_alert_discount(db: &Db) -> Option<u32> {
+    db.get_setting(MIN_DLC_ALERT_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v <= MIN_ALERT_MAX)
+}
+
+/// Where an item came from, for choosing its floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloorClass {
+    /// On the wishlist (even if also a missing DLC): follows the general floor.
+    List,
+    /// A missing DLC that is not on the wishlist.
+    Dlc,
+    /// A missing DLC while the wishlist could not be read at all: it may be a wishlist item.
+    Unknown,
+}
+
+/// The class of one item. `listed`: on the wishlist, or on the last cached one when this check could
+/// not read it. `wishlist_known` is false when neither was available.
+pub fn floor_class(listed: bool, missing_dlc: bool, wishlist_known: bool) -> FloorClass {
+    match (listed || !missing_dlc, wishlist_known) {
+        (true, _) => FloorClass::List,
+        (false, true) => FloorClass::Dlc,
+        (false, false) => FloorClass::Unknown,
+    }
+}
+
+/// The floor of one item (only the ordinary sale goes through it). Without a DLC floor everything
+/// follows the general one; when the class is unknown the lower of the two wins, so nothing from
+/// the wishlist is silently lost.
+pub fn floor_for(general: u32, dlc: Option<u32>, class: FloorClass) -> u32 {
+    match (dlc, class) {
+        (None, _) | (_, FloorClass::List) => general,
+        (Some(d), FloorClass::Dlc) => d,
+        (Some(d), FloorClass::Unknown) => d.min(general),
+    }
+}
+
 /// Only the stored numbers change: item states already hold the discount seen, so moving the floor
-/// never raises an alert by itself (only a later increase of the discount can).
-pub fn save_alert_rules(db: &Db, min_discount: u32, top_n: u32) -> AppResult<()> {
-    if min_discount > MIN_ALERT_MAX || !TOP_PRIORITY_CHOICES.contains(&top_n) {
+/// never raises an alert by itself (only a later increase of the discount can). `dlc_discount`
+/// `None` removes the DLC floor ("same as the list").
+pub fn save_alert_rules(
+    db: &Db,
+    min_discount: u32,
+    top_n: u32,
+    dlc_discount: Option<u32>,
+) -> AppResult<()> {
+    if min_discount > MIN_ALERT_MAX
+        || dlc_discount.is_some_and(|d| d > MIN_ALERT_MAX)
+        || !TOP_PRIORITY_CHOICES.contains(&top_n)
+    {
         return Err(AppError::InvalidInput);
     }
     db.set_setting(MIN_ALERT_SETTING, &min_discount.to_string())?;
-    db.set_setting(TOP_PRIORITY_SETTING, &top_n.to_string())
+    db.set_setting(TOP_PRIORITY_SETTING, &top_n.to_string())?;
+    // An empty value reads as invalid, i.e. absent.
+    db.set_setting(
+        MIN_DLC_ALERT_SETTING,
+        &dlc_discount.map(|d| d.to_string()).unwrap_or_default(),
+    )
 }
 
 /// Appids set to "only lowest price ever".
@@ -1469,6 +1528,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         .cache_get_aged(DLC_KEY)?
         .and_then(|(v, _)| serde_json::from_str(&v).ok())
         .unwrap_or_default();
+    let dlc_ids: HashSet<u32> = ids.iter().copied().collect();
+    let mut wishlist_known = true;
+    // The last cached wishlist, only when the fresh read failed or came back empty (Steam does that
+    // for a moment sometimes). Used for the classification of floors only.
+    let mut listed_fallback: HashSet<u32> = HashSet::new();
     let mut errors = Vec::new();
     let steam_id = db.get_setting("steam_id")?;
     let has_account = steam_id.is_some();
@@ -1480,9 +1544,22 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             Ok(w) => {
                 wishlist.extend(w.iter().map(|e| e.appid));
                 priorities.extend(priority_ranks(&w));
-                ids.extend(w.iter().map(|e| e.appid))
+                ids.extend(w.iter().map(|e| e.appid));
+                if w.is_empty() {
+                    listed_fallback.extend(
+                        crate::sources::steam::cached_wishlist_ids(db, &steamid)
+                            .unwrap_or_default(),
+                    );
+                }
             }
-            Err(e) => note_error(&mut errors, e, Source::Steam),
+            Err(e) => {
+                note_error(&mut errors, e, Source::Steam);
+                // Only to tell wishlist items from plain DLCs: the last list kept in cache.
+                match crate::sources::steam::cached_wishlist_ids(db, &steamid) {
+                    Some(c) => listed_fallback.extend(c),
+                    None => wishlist_known = false,
+                }
+            }
         }
     }
     ids.sort_unstable();
@@ -1516,6 +1593,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let muted: HashSet<u32> = muted_list(db)?.into_iter().map(|m| m.appid).collect();
     let only_low: HashSet<u32> = only_low_list(db)?.into_iter().collect();
     let (floor, top_n) = (min_alert_discount(db), top_priority_always(db));
+    let dlc_floor = min_dlc_alert_discount(db);
     // History only matters for items on sale that have not alerted "lowest" yet. Over the quota the
     // pick is half top (new, biggest discounts), half rotation by oldest lookup (item 78).
     let baseline = baseline_done(db, &prev);
@@ -1633,7 +1711,13 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         // so changing the floor later never replays a discount that was already seen.
         let top = in_top_priority(priorities.get(&d.appid).copied().unwrap_or(0), top_n);
         let mode = mode_of(&muted, &only_low, d);
-        let alert = alert.filter(|k| alert_passes(*k, p.discount_percent, floor, mode, top));
+        let class = floor_class(
+            wishlist.contains(&d.appid) || listed_fallback.contains(&d.appid),
+            dlc_ids.contains(&d.appid),
+            wishlist_known,
+        );
+        let item_floor = floor_for(floor, dlc_floor, class);
+        let alert = alert.filter(|k| alert_passes(*k, p.discount_percent, item_floor, mode, top));
         let mut cheaper_alert = None;
         let gg = lows.get(&d.appid).and_then(|g| g.as_ref());
         if silent {
@@ -3404,17 +3488,67 @@ mod tests {
     fn alert_rules_are_validated_and_default_to_off() {
         let db = Db::open_in_memory().unwrap();
         assert_eq!((min_alert_discount(&db), top_priority_always(&db)), (0, 0));
-        save_alert_rules(&db, 50, 25).unwrap();
+        save_alert_rules(&db, 50, 25, None).unwrap();
         assert_eq!(
             (min_alert_discount(&db), top_priority_always(&db)),
             (50, 25)
         );
-        assert!(save_alert_rules(&db, 96, 0).is_err());
-        assert!(save_alert_rules(&db, 0, 7).is_err());
+        assert!(save_alert_rules(&db, 96, 0, None).is_err());
+        assert!(save_alert_rules(&db, 0, 7, None).is_err());
         assert_eq!(
             (min_alert_discount(&db), top_priority_always(&db)),
             (50, 25)
         );
+    }
+
+    #[test]
+    fn floor_for_picks_the_floor_per_class() {
+        use FloorClass::*;
+        // No DLC floor: everything follows the list.
+        for c in [List, Dlc, Unknown] {
+            assert_eq!(floor_for(35, None, c), 35);
+        }
+        assert_eq!(floor_for(35, Some(75), List), 35);
+        assert_eq!(floor_for(35, Some(75), Dlc), 75);
+        assert_eq!(floor_for(35, Some(0), Dlc), 0);
+        // Unknown: the lower of the two.
+        assert_eq!(floor_for(35, Some(75), Unknown), 35);
+        assert_eq!(floor_for(50, Some(25), Unknown), 25);
+    }
+
+    #[test]
+    fn floor_class_puts_the_wishlist_first() {
+        use FloorClass::*;
+        // A DLC on the wishlist follows the list, whether the wishlist was read or came from cache.
+        assert_eq!(floor_class(true, true, true), List);
+        assert_eq!(floor_class(true, true, false), List);
+        // Not a missing DLC: always the list.
+        assert_eq!(floor_class(false, false, true), List);
+        assert_eq!(floor_class(false, false, false), List);
+        assert_eq!(floor_class(false, true, true), Dlc);
+        assert_eq!(floor_class(false, true, false), Unknown);
+    }
+
+    #[test]
+    fn dlc_floor_absent_zero_invalid_and_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(min_dlc_alert_discount(&db), None);
+        save_alert_rules(&db, 35, 0, Some(50)).unwrap();
+        assert_eq!(min_dlc_alert_discount(&db), Some(50));
+        save_alert_rules(&db, 35, 0, Some(0)).unwrap();
+        assert_eq!(min_dlc_alert_discount(&db), Some(0));
+        assert_eq!(min_alert_discount(&db), 35);
+        // Above the maximum is refused and keeps the stored value.
+        assert!(save_alert_rules(&db, 35, 0, Some(96)).is_err());
+        assert_eq!(min_dlc_alert_discount(&db), Some(0));
+        // Back to "same as the list".
+        save_alert_rules(&db, 35, 0, None).unwrap();
+        assert_eq!(min_dlc_alert_discount(&db), None);
+        // Garbage or out-of-range stored values read as absent.
+        for bad in ["abc", "96", "-1", ""] {
+            db.set_setting(MIN_DLC_ALERT_SETTING, bad).unwrap();
+            assert_eq!(min_dlc_alert_discount(&db), None, "{bad}");
+        }
     }
 
     #[test]

@@ -612,6 +612,8 @@ pub struct WatchInfo {
     cheaper_pct: u32,
     /// Ordinary sales below this percent do not notify (0 = every sale does).
     min_alert_discount: u32,
+    /// Own floor for missing DLCs; null = same as the list.
+    min_dlc_alert_discount: Option<u32>,
     /// The first N items of the Steam wishlist order ignore that floor (0 = off).
     top_priority_always: u32,
     running: bool,
@@ -631,6 +633,7 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         notify_sales: watch::flag(&db, watch::SALES_NOTIFY_SETTING),
         cheaper_pct: watch::cheaper_pct(&db),
         min_alert_discount: watch::min_alert_discount(&db),
+        min_dlc_alert_discount: watch::min_dlc_alert_discount(&db),
         top_priority_always: watch::top_priority_always(&db),
         running: w.is_running(),
         next_due: watch::next_due(last.as_ref(), hours),
@@ -650,8 +653,13 @@ pub fn save_watch(
 }
 
 #[tauri::command]
-pub fn save_alert_rules(db: State<'_, Db>, min_discount: u32, top_priority: u32) -> AppResult<()> {
-    watch::save_alert_rules(&db, min_discount, top_priority)
+pub fn save_alert_rules(
+    db: State<'_, Db>,
+    min_discount: u32,
+    top_priority: u32,
+    min_dlc_discount: Option<u32>,
+) -> AppResult<()> {
+    watch::save_alert_rules(&db, min_discount, top_priority, min_dlc_discount)
 }
 
 /// Appids set to "only the lowest price ever".

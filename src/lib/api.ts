@@ -59,13 +59,15 @@ export const api = {
   setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
   getOnlyLow: () => invoke<number[]>("get_only_low"),
   setAlertMode: (appid: number, name: string, mode: AlertMode) => invoke<void>("set_alert_mode", { appid, name, mode }),
-  saveAlertRules: (minDiscount: number, topPriority: number) => invoke<void>("save_alert_rules", { minDiscount, topPriority }),
+  saveAlertRules: (minDiscount: number, topPriority: number, minDlcDiscount: number | null) => invoke<void>("save_alert_rules", { minDiscount, topPriority, minDlcDiscount }),
   setMutedMany: (items: Muted[], muted: boolean) => invoke<Muted[]>("set_muted_many", { items, muted }),
   /** Opens the folder of the app log. */
   openLogDir: () => invoke<void>("open_log_dir"),
   getBackupStatus: () => invoke<BackupStatus>("get_backup_status"),
   /** Makes a backup now (the button); `made` is false when another backup was already running. */
   backupNow: () => invoke<BackupNow>("backup_now"),
+  /** Makes sure a recent backup exists before an update is installed (rejects when it cannot). */
+  ensureUpdateBackup: () => invoke<void>("ensure_update_backup"),
   openBackupDir: () => invoke<void>("open_backup_dir"),
   dismissBackupNotice: () => invoke<void>("dismiss_backup_notice"),
   updaterEnabled: () => invoke<boolean>("updater_enabled"),

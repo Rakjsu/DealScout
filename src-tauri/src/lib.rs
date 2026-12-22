@@ -152,6 +152,44 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Checks and opens the database (see `backup::prepare` and `db::Db::open`).
+fn open_database(dir: &std::path::Path) -> Result<(Option<backup::Notice>, db::Db), String> {
+    let notice = backup::prepare(dir, backup::now_secs())?;
+    let db = db::Db::open(&dir.join(backup::DB_NAME)).map_err(|e| e.to_string())?;
+    Ok((notice, db))
+}
+
+/// Shows why the app cannot start. Windows: a message box (the release build has no console).
+/// Elsewhere the message goes to stderr (and the log, written by the caller).
+fn show_start_error(msg: &str) {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBoxW(
+                hwnd: *mut std::ffi::c_void,
+                text: *const u16,
+                caption: *const u16,
+                kind: u32,
+            ) -> i32;
+        }
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+        let (text, caption) = (wide(msg), wide("DealScout"));
+        const MB_OK_ICONERROR: u32 = 0x10;
+        // SAFETY: both buffers are NUL-terminated and outlive the call; no owner window.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                caption.as_ptr(),
+                MB_OK_ICONERROR,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    eprintln!("DealScout: {msg}");
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     diag::install_panic_hook();
@@ -203,8 +241,13 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             // Integrity check before the database is used (and before the migrations): a corrupted
             // file is set aside and the newest good backup restored (item 72).
-            let notice = backup::prepare(&dir, backup::now_secs())?;
-            let db = db::Db::open(&dir.join(backup::DB_NAME)).map_err(|e| e.to_string())?;
+            // A start that cannot go on (damaged file that cannot be moved, database from a newer
+            // version) tells the user in a message box first: the release build has no console and
+            // the window is not created yet, so it would close without a word (items 72 and 93).
+            let (notice, db) = open_database(&dir).inspect_err(|e| {
+                log::error!("start stopped: {e}");
+                show_start_error(e);
+            })?;
             // One-time shrink of the old cache format; on failure the app still works with it.
             if let Err(e) = sources::steam::compact_cache(&db) {
                 log::warn!("cache compaction skipped: {e}");
@@ -305,6 +348,7 @@ pub fn run() {
             commands::take_pending_open,
             backup::get_backup_status,
             backup::backup_now,
+            backup::ensure_update_backup,
             backup::open_backup_dir,
             backup::dismiss_backup_notice,
             cleanup::get_cache_status,

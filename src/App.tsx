@@ -169,11 +169,13 @@ export default function App() {
           <button onClick={dismissBackupNotice}>{t("backup.dismiss")}</button>
         </div>
       )}
-      {(updater.available || updater.error === "install") && tab !== "settings" && (
-        <div className="update-banner" role={updater.error === "install" ? "alert" : "status"}>
-          <span>{updater.installing
+      {(updater.available || updater.error === "install" || updater.error === "backup") && tab !== "settings" && (
+        <div className="update-banner" role={updater.error === "install" || updater.error === "backup" ? "alert" : "status"}>
+          <span>{updater.backingUp ? t("update.backingUp")
+            : updater.installing
             ? (updater.percent === null ? t("update.downloadingUnknown") : t("update.downloading", { percent: updater.percent }))
             : updater.error === "install" ? t("update.installFailed")
+            : updater.error === "backup" ? t("update.backupFailedBanner")
             : t("update.banner", { version: updater.available?.version ?? "" })}</span>
           <button onClick={() => setTab("settings")}>{t("update.banner.settings")}</button>
         </div>
