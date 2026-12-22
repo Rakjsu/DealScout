@@ -13,11 +13,10 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 4º | **85** | Ver o aviso "A Steam limitou as consultas; retomo às HH:MM" num caso real | Já está pronto; só aparece se a Steam limitar as consultas. |
 | 5º | **88 + 89** | Ver no app: "a R$ X do menor preço" num aviso de promoção, e o aviso de checagem parada (só num caso real: sem rede ou chave inválida por um tempo) | Já instalado: a v0.2.6 atualizou e abriu bem em 21/12/2026. Falta ver o 88 no próximo aviso de promoção de item com dado do GG.deals; o 89 só quando a checagem quebrar. |
 | 6º | **94 + 97 + 98** | Ver o aviso "Última chamada" da Promoção de Inverno em 03/01/2027; a checagem na virada, na Promoção de Primavera (18/03/2027); e as linhas `update:` no log na próxima atualização | Já está pronto; cada parte aparece sozinha na sua data. O 97 é um caso raro, sem o que testar. |
-| 7º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 8º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
-| 9º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
-| 10º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
-| 11º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 7º | **95 + 96** | Ver no app: a linha de pacotes na Lista de desejos, a segunda pasta de backup e restaurar um backup | Já está pronto. Os pacotes aparecem depois da primeira checagem de preços com a versão nova. |
+| 8º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
+| 9º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
+| 10º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -40,6 +39,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 94 | 🟡 | (a) Quando uma promoção sazonal começa, a checagem automática roda uns 12 min depois do início, com preços novos, em vez de esperar o intervalo normal; respeita a pausa da Steam (85) e aparece em "próxima checagem". (b) Nas últimas 24 h sai um aviso único: "Última chamada: {promoção} acaba em {data e hora}", com quantos itens da lista de desejos estão em promoção (só se a última checagem foi completa e tem menos de 24 h). Segue o mesmo interruptor do aviso de início. | O início e o fim das grandes promoções são quando você mais ganha. |
 | 97 | 🟡 | O clique numa notificação vale por 1 minuto. Se o jogo não aparecer em Ofertas encontradas nesse prazo, o pedido é descartado, em vez de limpar os filtros e rolar a tela muito depois. | A tela não muda sem você ter clicado. |
 | 98 | 🟡 | O log do app registra a atualização: versão encontrada, clique, backup, início da instalação e o motivo de cada falha, sem pastas, SteamID nem chaves. Uma falha repetida (sem internet) aparece uma vez só. | Quando uma atualização não acontece, dá para saber o motivo pelo log. |
+| 95 | 🟡 | A Lista de desejos mostra os pacotes oficiais da Steam que saem mais baratos que comprar separado os itens da lista que eles trazem: uma linha acima da tabela, que abre a lista com preço separado, preço no pacote, economia e quantos itens extras vêm junto; os jogos ganham o selo "em pacote". Avisa quando a economia passa da porcentagem de Configurações (na primeira vez só registra; no máximo 5 avisos por checagem). Posse só é conferida na busca de DLCs que você inicia; na dúvida, conta como não possuído. | Testado com a lista real: 30 pacotes economizam de verdade, 13 deles 20% ou mais. |
+| 96 | 🟡 | Segunda pasta: cada backup bom também é copiado para uma pasta à escolha (outro disco, OneDrive), numa subpasta por PC, sem atrapalhar o backup normal se ela estiver fora do ar. Restaurar: Configurações lista os backups deste PC, da segunda pasta e dos outros PCs; ao confirmar, o estado atual é salvo antes, o app reinicia já com o backup e a primeira checagem só registra se ele tiver mais de um dia. O caminho da pasta não vai para o log nem para o diagnóstico. | Disco que falha ou Windows reinstalado não leva mais os silenciados e o histórico; e dá para levar os dados de um PC para o outro. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -50,7 +51,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 |---|---|---|---|---|
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. **Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código; apagar `sources/augmented.rs` e as fixtures `augmented_*.json`).** | Liga o preço em cada loja e os cupons automáticos das lojas. | P |
 | 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. | G |
-| 95 | ⬜ | Pacotes oficiais da Steam para itens da lista de desejos (franquia, jogo + DLCs): achar bundles que contenham o jogo desejado ou outros itens da lista e mostrar "Pacote X: R$ Y, economia de Z% contra os N itens avulsos", e avisar (reaproveitando `judge_bundle`) quando a economia passar do limite. Hoje o scan só olha pacotes das DLCs faltando de jogos que você tem: `src-tauri/src/scan.rs` (`GameBundle`, `build_game_bundles`), `src-tauri/src/watch.rs:621` (`judge_bundle`), `756-818`, `src-tauri/src/sources/steam.rs:655,682,1386` (`parse_app_bundles`, `parse_bundles`, `fetch_app_bundles`), `src/lib/bundleValue.ts`; `src/pages/Wishlist.tsx` não tem nada de pacote. Limites: só Steam oficial (GetItems, sem chave nem raspagem), lotes de 50 com 1,5 s e cache semanal (`BUNDLES_TTL`); 689 itens são ~14 lotes na primeira vez; manter o aviso "incompleto" (`other_unowned`), comparar só com itens da lista; nunca usar preço de pacote como preço do item (vem sem `best_purchase_option`); respeitar silenciados e o piso de desconto (81). | Pacotes de franquia e "jogo + DLCs" dão a maior economia real, e a lista de desejos é onde você ainda vai gastar. | M |
 
 ## C. Avisos e checagem
 
@@ -66,9 +66,7 @@ Avaliação de layout e velocidade de 21/12/2026, na versão de produção com b
 
 ## E. Robustez e manutenção
 
-| Nº | ✓ | O que faz | O que melhora | Esforço |
-|---|---|---|---|---|
-| 96 | ⬜ | Segunda pasta para onde cada backup diário também é copiado (OneDrive, outro disco; campo de texto com o caminho) e botão "Restaurar de um backup" em Configurações, com confirmação e guardando o banco atual de lado como o `recover` já faz. Hoje o backup fica ao lado do banco (`src-tauri/src/backup.rs:6-17`, `225-227`) e a restauração só é automática em corrupção (`342`, `439`); `src/pages/Settings.tsx` só tem "Fazer backup agora" e "Abrir pasta"; não há `tauri-plugin-dialog` em `src-tauri/Cargo.toml` nem em `package.json`. Limites: o caminho da pasta é dado pessoal e não pode ir para o log nem para o diagnóstico (`diag.rs` precisa mascarar); restaurar com o app aberto exige fechar a conexão ou reiniciar; pasta de rede ou nuvem pode estar offline (falha só logada, nunca bloquear o backup local); não confundir com o 72, que fez o backup local. | Disco que falha ou Windows reinstalado leva o banco e os backups juntos, com silenciados e histórico que não dá para baixar de novo. | M |
+Nada pendente.
 
 ---
 

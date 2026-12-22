@@ -7,14 +7,17 @@ mod diag;
 mod error;
 mod guard;
 mod migrate;
+mod mirror;
 mod notify_open;
 pub mod ownership;
 mod ratelimit;
+mod restore;
 mod scan;
 mod secrets;
 mod sources;
 mod updater;
 mod watch;
+mod wishbundle;
 
 use tauri::{
     Emitter, Manager, WindowEvent,
@@ -154,9 +157,18 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 /// Checks and opens the database (see `backup::prepare` and `db::Db::open`).
 fn open_database(dir: &std::path::Path) -> Result<(Option<backup::Notice>, db::Db), String> {
+    // A restore the owner asked for (item 96) is applied before anything looks at the database.
+    let had_db = dir.join(backup::DB_NAME).exists();
+    let applied = restore::apply_pending(dir, backup::now_secs())?;
+    let had_pending = restore::has_pending(dir);
     let notice = backup::prepare(dir, backup::now_secs())?;
     let db = db::Db::open(&dir.join(backup::DB_NAME)).map_err(|e| e.to_string())?;
-    Ok((notice, db))
+    if !applied.swapped && !had_pending && had_db {
+        // The files an earlier restore set aside go only after a later start that opened fine, with
+        // its own database in place and no restore waiting.
+        restore::purge_replaced(dir);
+    }
+    Ok((applied.notice.or(notice), db))
 }
 
 /// Shows why the app cannot start. Windows: a message box (the release build has no console).
@@ -222,6 +234,7 @@ pub fn run() {
     builder
         .plugin(diag::plugin())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
             // Closing hides to the tray (unless turned off), so price checks keep running.
@@ -252,6 +265,8 @@ pub fn run() {
             if let Err(e) = sources::steam::compact_cache(&db) {
                 log::warn!("cache compaction skipped: {e}");
             }
+            // A notice (restored backup, recovery) must be seen: it overrides the hidden autostart.
+            let has_notice = notice.is_some();
             app.manage(db);
             app.manage(backup::BackupState::new(notice));
             // The daily backup runs in the background, so the window is not delayed.
@@ -300,7 +315,7 @@ pub fn run() {
             };
             // The window starts hidden (tauri.conf.json): started at login it stays in the tray;
             // otherwise, or with no tray to bring it back from, it is shown now.
-            if !(has_tray && std::env::args().any(|a| a == AUTOSTART_ARG)) {
+            if has_notice || !(has_tray && std::env::args().any(|a| a == AUTOSTART_ARG)) {
                 show_main(app.handle());
             }
             log::info!(
@@ -326,6 +341,7 @@ pub fn run() {
             commands::set_augmented_steam,
             commands::price_history,
             commands::best_deals,
+            commands::wishlist_bundles,
             commands::get_wishlist,
             commands::scan_missing_dlcs,
             commands::is_scanning,
@@ -352,6 +368,10 @@ pub fn run() {
             backup::ensure_update_backup,
             backup::open_backup_dir,
             backup::dismiss_backup_notice,
+            mirror::choose_backup_mirror,
+            mirror::stop_backup_mirror,
+            restore::list_restore_points,
+            restore::restore_backup,
             cleanup::get_cache_status,
             cleanup::clean_cache_now,
             updater::updater_enabled,

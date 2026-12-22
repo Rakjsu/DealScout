@@ -62,6 +62,20 @@ describe("alertNotification", () => {
     const lines = alertNotification([b, a("Sale")], t, "en")!.body.split("\n");
     expect(lines[0]).toBe("▣ Base Game via Big Pack: $70.00 (-30%)");
   });
+  it("words a wishlist bundle alert, singular and plural, in both languages", () => {
+    const pt = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("pt-BR", k, p);
+    const w: Alert = { ...a("Top Game", "bundle"), bundleName: "Big Pack", discount: 25, price: 6000, steamPrice: 8000, bundleItems: 3 };
+    const n = alertNotification([w], t, "en")!;
+    expect(n.title).toBe("Bundle Big Pack: 3 items from your wishlist");
+    expect(n.body).toBe("$60.00 (25% less than buying separately)");
+    expect(alertNotification([w], pt, "pt-BR")!.title).toBe("Pacote Big Pack: 3 itens da sua lista");
+    const one = { ...w, bundleItems: 1 };
+    expect(alertNotification([one], t, "en")!.title).toBe("Bundle Big Pack: 1 item from your wishlist");
+    expect(alertNotification([one], pt, "pt-BR")!.title).toBe("Pacote Big Pack: 1 item da sua lista");
+    expect(alertNotification([w, a("Sale")], pt, "pt-BR")!.body.split("\n")[0].replace(/\s/g, " ")).toBe("▣ Big Pack: 3 itens da lista por US$ 60,00 (-25%)");
+    // An old alert without the field keeps the game wording.
+    expect(alertNotification([{ ...w, bundleItems: undefined }], t, "en")!.title).toBe("Bundle Big Pack completes Top Game");
+  });
   it("is nothing without alerts", () => {
     expect(alertNotification([], t, "en")).toBeNull();
   });

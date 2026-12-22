@@ -1,6 +1,6 @@
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, errorText, type AppDetails, type WishlistEntry } from "../lib/api";
+import { api, errorText, type AppDetails, type WishBundle, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
@@ -19,11 +19,14 @@ import { formatWhen } from "../lib/format";
 import { LiveStatus } from "../lib/LiveStatus";
 import { listen } from "@tauri-apps/api/event";
 import { CompleteCostLine } from "../lib/CompleteCostLine";
+import { WishBundles } from "../lib/WishBundles";
+import { bundleByItem } from "../lib/wishBundleList";
 import { CompareAllButton, CompareCells, CompareNotices, CompareSourceNote, hasSourceKey, MAX_COMPARE_ALL } from "../lib/CompareAll";
 
 const VIEW_KEY = "dealscout_wishlist_view";
 /** Rows drawn at once; the rest is one click away (a wishlist of hundreds makes the tab slow). */
 const PAGE = 100;
+const BUNDLES_KEY = "dealscout_wishlist_bundles";
 
 /** autoLoad: load at once even with nothing saved (right after the first SteamID is saved). */
 function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
@@ -55,6 +58,21 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     return { ...v, sort: isWishSortKey(v.sort) ? v.sort : ("discount" as WishSortKey), maxPrice: sanitizeCents(v.maxPrice) };
   });
   useEffect(() => savePref(VIEW_KEY, view), [view]);
+
+  // Official bundles that save money on wishlist items (item 95): the strip over the table. They
+  // do not follow the filter or the search; a finished check (watch-updated) reloads them.
+  const [bundles, setBundles] = useState<WishBundle[]>([]);
+  const [bundlesOpen, setBundlesOpen] = useState(() => loadPref(BUNDLES_KEY, { open: false }).open);
+  const [focusBundle, setFocusBundle] = useState<{ id: number; n: number } | null>(null);
+  useEffect(() => savePref(BUNDLES_KEY, { open: bundlesOpen }), [bundlesOpen]);
+  const loadBundles = () => api.wishlistBundles().then(setBundles).catch(() => {});
+  useEffect(() => {
+    loadBundles();
+    const off = listen("watch-updated", () => { loadBundles(); });
+    return () => { off.then((f) => f()); };
+  }, []);
+  const inBundle = useMemo(() => bundleByItem(bundles), [bundles]);
+  const nameById = useMemo(() => new Map((items ?? []).map((d) => [d.appid, d.name])), [items]);
   // A new search or filter starts again from the first rows.
   useEffect(() => setLimit(PAGE), [deferredQuery, view]);
 
@@ -69,6 +87,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     try {
       const r = await api.getWishlist(steamLanguage(lang), fresh);
       setItems(r.items); setEntries(r.entries ?? []); setFailed(r.failed); setSavedAt(r.savedAt);
+      loadBundles();
     }
     catch (e) { setErr(errorText(e, t)); }
     finally { setLoading(false); }
@@ -169,6 +188,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             )}
             {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} sourceNote={hasSourceKey(cmp) ? <CompareSourceNote cmp={cmp} legend={false} /> : undefined} />}
           </div>
+          <WishBundles bundles={bundles} open={bundlesOpen} onToggle={() => { setFocusBundle(null); setBundlesOpen((o) => !o); }} nameOf={(id) => nameById.get(id) ?? "#" + id} focus={focusBundle} />
           {shown.length === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} hideSource />}
           {shown.length > 0 && (
@@ -186,7 +206,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
                         <PriceCells d={d} />
                         {compared && <CompareCells d={d} c={c} saving={s} />}
                         <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} hides={view.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>

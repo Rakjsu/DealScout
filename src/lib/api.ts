@@ -4,12 +4,22 @@ import type { Alert, CheckSummary, WatchInfo } from "./alerts";
 import { errorInfoText, type ErrorInfo } from "./errors";
 
 export type Price = { currency: string; initial: number; final: number; discountPercent: number };
+/** An official Steam bundle that saves money on wishlist items (item 95); money in cents of `currency`. */
+export type WishBundle = { bundleid: number; name: string; wanted: number[]; topAppid: number; separate: number; paid: number; saving: number; savingPct: number; extra: number; wholeOnly: boolean; currency: string; discountPct: number };
 export type AppDetails = { appid: number; name: string; kind: string; isFree: boolean; dlc: number[]; price: Price | null; headerImage: string | null; parent?: number | null; regionLocked?: boolean; comingSoon?: boolean; release?: ReleaseInfo | null };
 /** precision: how exact `date` is (Unix seconds); text: Steam's own message when there is no date; preorder: coming soon but already for sale. */
 export type ReleaseInfo = { date?: number | null; precision?: "day" | "month" | "quarter" | "year" | "text" | null; text?: string | null; preorder?: boolean };
 /** A game or item whose background alerts are silenced (muting a base game covers its DLCs). */
-export type BackupNotice = { kind: "restored"; at: number } | { kind: "resetFresh" };
-export type BackupStatus = { lastBackup: number | null; count: number; failed: boolean; notice: BackupNotice | null };
+export type BackupNotice = { kind: "restored"; at: number } | { kind: "resetFresh" } | { kind: "restoredByUser"; at: number } | { kind: "restoreFailed" };
+/** The second backup folder: `dir` is the one the owner chose (shown only on the card), `folder` this PC's subfolder in it. */
+export type MirrorStatus = { dir: string | null; folder: string; failedAt: number | null; lastOk: number | null };
+export type BackupStatus = { lastBackup: number | null; count: number; failed: boolean; notice: BackupNotice | null; mirror: MirrorStatus };
+export type MirrorReject = "missing" | "notFolder" | "sameAsBackups" | "insideData" | "notWritable";
+export type MirrorPick = { result: "chosen" | "cancelled" | "rejected"; reason: MirrorReject | null; status: BackupStatus };
+/** A backup that can be restored. `id` is opaque (no path ever reaches this side). */
+export type RestoreItem = { id: string; at: number; kind: "auto" | "manual" | "update"; origin: "here" | "mirror" | "other"; pc: string | null; bytes: number; state: "ok" | "damaged" | "newer" };
+export type RestoreList = { items: RestoreItem[]; mirrorUnavailable: boolean };
+export type RestoreOutcome = "started" | "busy" | "scanRunning" | "checkRunning" | "notFound" | "damaged" | "newer" | "backupFailed" | "failed";
 export type BackupNow = { made: boolean; cleaning: boolean; status: BackupStatus };
 export type CacheStatus = { dbBytes: number; lastCleaned: number | null; lastRemoved: number };
 export type CleanNow = { ran: boolean; removed: number; status: CacheStatus };
@@ -73,6 +83,13 @@ export const api = {
   ensureUpdateBackup: () => invoke<void>("ensure_update_backup"),
   openBackupDir: () => invoke<void>("open_backup_dir"),
   dismissBackupNotice: () => invoke<void>("dismiss_backup_notice"),
+  /** Opens the native folder picker and sets the second backup folder (the newest backup is copied at once). */
+  chooseBackupMirror: () => invoke<MirrorPick>("choose_backup_mirror"),
+  /** Stops copying to the second folder; nothing is deleted there. */
+  stopBackupMirror: () => invoke<BackupStatus>("stop_backup_mirror"),
+  listRestorePoints: () => invoke<RestoreList>("list_restore_points"),
+  /** Prepares the restore and restarts the app (`started`); any other answer means nothing changed. */
+  restoreBackup: (id: string) => invoke<RestoreOutcome>("restore_backup", { id }),
   updaterEnabled: () => invoke<boolean>("updater_enabled"),
   getCacheStatus: () => invoke<CacheStatus>("get_cache_status"),
   /** Cleans old cache entries now; `ran` is false when a backup was running. */
@@ -83,6 +100,7 @@ export const api = {
   logUpdateStep: (step: UpdateLogStep, current?: string, newVersion?: string, detail?: string) =>
     invoke<void>("log_update_step", { step, current, newVersion, detail }),
   clearAlertLog: () => invoke<void>("clear_alert_log"),
+  wishlistBundles: () => invoke<WishBundle[]>("wishlist_bundles"),
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),

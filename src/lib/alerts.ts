@@ -9,6 +9,8 @@ export type Alert = { appid: number; name: string; kind: "sale" | "low" | "free"
   bundleName?: string | null;
   /** Sale alerts: the lowest price ever (cents of `currency`), when known and below `price` (item 88). */
   lowPrice?: number | null;
+  /** Wishlist bundle alerts (item 95): how many wishlist items the bundle holds; `name` is then the dearest of them. */
+  bundleItems?: number | null;
 };
 export type CheckSummary = {
   at: number; checked: number; failed: number; alerts: Alert[]; error: ErrorInfo | null;
@@ -73,7 +75,8 @@ export function alertNotification(alerts: Alert[], t: T, lang: string): { title:
   const mark = (a: Alert) => (a.kind === "low" ? "★ " : a.kind === "free" ? "🎁 " : a.kind === "cheaper" ? "↓ " : a.kind === "bundle" ? "▣ " : a.kind === "released" ? "✦ " : "");
   if (alerts.length === 1) {
     const a = alerts[0];
-    const title = a.kind === "bundle" ? t("alert.bundleOne", { bundle: a.bundleName ?? "", game: a.name })
+    const title = a.kind === "bundle" && a.bundleItems ? t(a.bundleItems === 1 ? "alert.wishBundleOne1" : "alert.wishBundleOne", { bundle: a.bundleName ?? "", n: a.bundleItems })
+      : a.kind === "bundle" ? t("alert.bundleOne", { bundle: a.bundleName ?? "", game: a.name })
       : a.kind === "cheaper" ? t("alert.cheaperOne", { name: a.name, pct: a.discount })
       : a.kind === "free" ? t("alert.freeOne", { name: a.name })
       : a.kind === "released" ? t("alert.releasedOne", { name: a.name })
@@ -82,7 +85,8 @@ export function alertNotification(alerts: Alert[], t: T, lang: string): { title:
   }
   const lows = alerts.filter((a) => a.kind === "low").length;
   const lines = alerts.slice(0, LISTED).map((a) =>
-    a.kind === "bundle" ? `${mark(a)}${t("alert.bundleLine", { game: a.name, bundle: a.bundleName ?? "", price: fmt(a.price, a), pct: a.discount })}`
+    a.kind === "bundle" && a.bundleItems ? `${mark(a)}${t(a.bundleItems === 1 ? "alert.wishBundleLine1" : "alert.wishBundleLine", { bundle: a.bundleName ?? "", n: a.bundleItems, price: fmt(a.price, a), pct: a.discount })}`
+    : a.kind === "bundle" ? `${mark(a)}${t("alert.bundleLine", { game: a.name, bundle: a.bundleName ?? "", price: fmt(a.price, a), pct: a.discount })}`
     : a.kind === "cheaper" ? `${mark(a)}${a.name}: ${detail(a)}`
     : a.kind === "free" ? `${mark(a)}${t("alert.freeLine", { name: a.name })}`
     : a.kind === "released" ? `${mark(a)}${t("alert.releasedLine", { name: a.name, price: detail(a) })}` : `${mark(a)}${a.name} (${detail(a)})`);

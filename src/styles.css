@@ -351,6 +351,28 @@ tr.compare-row > td { background: var(--bg-deep); padding: var(--space-3); }
 /* Cards side by side: same height per row, with the usual gap between rows. */
 .settings-grid.cards { gap: var(--space-3) var(--space-4); align-items: stretch; margin-bottom: var(--space-3); }
 .settings-grid.cards > .card { margin: 0; }
+.settings-grid > .wide, .settings-grid.cards > .card:last-child:nth-child(even) { grid-column: 1 / -1; }
+/* (the second rule: with the wide Backup card first, the last card would sit alone in half a row) */
+/* Backup card: second folder and the restore list. */
+.card h3.sub { font-size: var(--text-m, 1rem); margin: var(--space-4) 0 var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.mirror-dir { margin: var(--space-1) 0; overflow-wrap: anywhere; }
+.mirror-dir code { font-size: 0.92em; }
+.restore-box { margin-top: var(--space-2); }
+.restore-box h3.sub { margin-top: var(--space-2); padding-top: 0; border-top: 0; }
+.restore-list { list-style: none; margin: var(--space-2) 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-s); max-height: 18rem; overflow: auto; }
+.restore-list li { display: grid; grid-template-columns: 9.5rem 8.5rem minmax(0, 1fr) 4.5rem 9.5rem auto; gap: var(--space-2) var(--space-3); align-items: center; padding: var(--space-1) var(--space-3); border-top: 1px solid var(--border); }
+.restore-list li:first-child { border-top: 0; }
+.restore-list li button { margin: 0; padding-block: 2px; }
+.restore-list li .size { text-align: right; color: var(--text-dim); }
+.restore-list li .tag { color: var(--danger); font-weight: 600; text-align: right; }
+.restore-list li.unusable .when, .restore-list li.unusable .kind, .restore-list li.unusable .where, .restore-list li.unusable .size { opacity: 0.6; }
+.restore-confirm { border: 1px solid var(--danger); background: var(--danger-bg); border-radius: var(--radius-s); padding: var(--space-2) var(--space-3); margin: var(--space-2) 0; }
+.restore-confirm p { margin: var(--space-1) 0; }
+@media (max-width: 800px) {
+  .restore-list li { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .restore-list li .tag:empty { display: none; }
+  .restore-list li button { margin-left: auto; }
+}
 .field { min-width: 0; margin: var(--space-2) 0; }
 .field label { margin: 0; max-width: none; }
 .field select, .field input:not([type="checkbox"]) { width: 100%; }
@@ -424,3 +446,17 @@ tr.row-flash > td { background: rgba(102, 192, 244, 0.18); box-shadow: inset 0 1
 .update-banner { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-s); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); }
 .alert-mode { max-width: 17em; font-size: 0.85rem; padding: 2px 4px; }
 h2:focus-visible, h3:focus-visible, summary:focus-visible { outline-offset: 2px; }
+
+/* Wishlist bundles (item 95): one line over the table, a list when opened. */
+.wish-bundles { margin: 0 0 var(--space-2); }
+.wish-bundles .wb-strip { padding: 2px 0; font-weight: 600; text-align: left; }
+.wb-list { margin-top: var(--space-1); padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.wb-list > .help { margin: 0 0 var(--space-1); }
+.wb-list ul { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+.wb-list li { padding: var(--space-1) 0; border-top: 1px solid var(--border); border-radius: var(--radius-s); }
+.wb-list li:first-child { border-top: 0; }
+.wb-list li:focus-visible, .wb-list li.wb-focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wb-main { overflow-wrap: anywhere; }
+.wb-sub { margin-top: 1px; }
+button.badge.wb-badge { font: inherit; font-size: 0.78em; font-weight: 600; padding: 1px 7px; border: 1px solid transparent; background: var(--neutral-bg); color: var(--neutral-ink); cursor: pointer; }
+button.badge.wb-badge:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); }

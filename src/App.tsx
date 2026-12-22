@@ -170,6 +170,10 @@ export default function App() {
         <div className="notice-banner" role="alert">
           <span>{backupNotice.kind === "restored"
             ? t("backup.notice.restored", { when: formatWhen(backupNotice.at, lang) })
+            : backupNotice.kind === "restoredByUser"
+            ? t("backup.notice.restoredByUser", { when: formatWhen(backupNotice.at, lang) })
+            : backupNotice.kind === "restoreFailed"
+            ? t("backup.notice.restoreFailed")
             : t("backup.notice.reset")}</span>
           <button onClick={dismissBackupNotice}>{t("backup.dismiss")}</button>
         </div>

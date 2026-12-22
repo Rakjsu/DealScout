@@ -472,6 +472,8 @@ pub struct Facts {
     pub last_check: Option<watch::CheckSummary>,
     pub last_scan: Option<ScanBrief>,
     pub db_bytes: Option<u64>,
+    /// The second backup folder: "off", "ok" or "failed". Never its path (item 96).
+    pub backup_mirror: &'static str,
     pub log_tail: Vec<String>,
 }
 
@@ -554,6 +556,7 @@ pub fn build_report(f: &Facts) -> String {
             let _ = writeln!(s, "Database: unknown size");
         }
     }
+    let _ = writeln!(s, "Second backup folder: {}", f.backup_mirror);
     let _ = writeln!(s, "\nLast log lines ({}):", f.log_tail.len());
     for l in &f.log_tail {
         let _ = writeln!(s, "{l}");
@@ -590,6 +593,20 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
         .map_err(|e| AppError::coded(Code::Internal, None, e.to_string()))?
 }
 
+/// "off" (no second folder), "ok" or "failed" (the last copy failed). The folder is never named.
+fn mirror_text(app: &AppHandle, db: &Db) -> &'static str {
+    if crate::mirror::configured(db).is_none() {
+        "off"
+    } else if app
+        .try_state::<crate::backup::BackupState>()
+        .is_some_and(|s| s.mirror.failed())
+    {
+        "failed"
+    } else {
+        "ok"
+    }
+}
+
 fn diagnostics_blocking(app: &AppHandle) -> AppResult<String> {
     let db = app.state::<Db>();
     // A keychain hiccup must not block the report: an unreadable key counts as "not set".
@@ -622,6 +639,7 @@ fn diagnostics_blocking(app: &AppHandle) -> AppResult<String> {
         last_check: watch::last_summary(&db)?,
         last_scan,
         db_bytes,
+        backup_mirror: mirror_text(app, &db),
         log_tail: log_tail(app),
     };
     Ok(build_report(&facts))
@@ -820,6 +838,7 @@ mod tests {
                 bundles: 7,
             }),
             db_bytes: Some(5_242_880),
+            backup_mirror: "failed",
             log_tail: vec![r"[t] opened C:\Users\Someone\f".into()],
         }
     }
@@ -836,6 +855,7 @@ mod tests {
         assert!(r.contains("(+1 more)"));
         assert!(r.contains("2443 missing DLCs"));
         assert!(r.contains("Database: 5.0 MB"));
+        assert!(r.contains("Second backup folder: failed"));
         assert!(!r.contains("TOPSECRET"));
         assert!(!r.contains("76561190000000000"));
         assert!(!r.contains("Someone"));

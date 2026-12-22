@@ -131,6 +131,10 @@ pub struct Alert {
     /// currency, cents) when it is known and below the current price. None without the data.
     #[serde(default)]
     pub low_price: Option<i64>,
+    /// Wishlist bundle alerts only (item 95): how many wishlist items the bundle holds (`name` is
+    /// then the dearest of them). Not stored in the history.
+    #[serde(default)]
+    pub bundle_items: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -242,6 +246,9 @@ pub fn judge_with(
 
 /// Most "new item at its lowest price" alerts one check may raise; the rest only record the baseline.
 pub const MAX_NEW_ALERTS: usize = 10;
+/// Set to "1" by a restore from a backup older than a day (item 96): the first check that prices
+/// anything only records the new state and raises no alert for discounts that already existed.
+pub const QUIET_SETTING: &str = "quiet_next_check";
 /// Setting written when the first successful baseline of this install exists.
 pub const BASELINE_SETTING: &str = "baseline_done_at";
 
@@ -332,6 +339,7 @@ pub fn release_alert(d: &AppDetails, silent: bool) -> Option<Alert> {
         url: None,
         bundle_name: None,
         low_price: None,
+        bundle_items: None,
     })
 }
 
@@ -745,13 +753,14 @@ pub fn bundle_alerts(
                 url: Some(bundle_url(b.bundleid)),
                 bundle_name: Some(b.name.clone()),
                 low_price: None,
+                bundle_items: None,
             });
         }
     }
     (alerts, states)
 }
 
-fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
+pub(crate) fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
     let conn = db.lock_conn();
     let mut st = conn.prepare("SELECT bundleid, game_appid, saving_pct FROM bundle_state")?;
     let rows = st
@@ -765,7 +774,7 @@ fn load_bundle_state(db: &Db) -> AppResult<HashMap<BundleKey, u32>> {
     Ok(rows)
 }
 
-fn store_bundle_state(db: &Db, states: &[(BundleKey, Option<u32>)]) -> AppResult<()> {
+pub(crate) fn store_bundle_state(db: &Db, states: &[(BundleKey, Option<u32>)]) -> AppResult<()> {
     let mut conn = db.lock_conn();
     let tx = conn.transaction()?;
     for ((bundleid, game), pct) in states {
@@ -807,13 +816,18 @@ pub fn bundle_price_map<'a>(
     m
 }
 
-/// Stored bundle states whose (bundle, game) is no longer in the scan: to forget.
+/// Stored bundle states of the scan whose (bundle, game) is no longer in it: to forget. The
+/// wishlist bundles (game 0, item 95) are another set and never touched here.
 pub fn stale_bundle_states(
     prev: &HashMap<BundleKey, u32>,
     scanned: &[GameBundle],
 ) -> Vec<(BundleKey, Option<u32>)> {
     let keep: HashSet<BundleKey> = scanned.iter().map(|b| (b.bundleid, b.game_appid)).collect();
-    let mut gone: Vec<BundleKey> = prev.keys().filter(|k| !keep.contains(k)).copied().collect();
+    let mut gone: Vec<BundleKey> = prev
+        .keys()
+        .filter(|k| k.1 != crate::wishbundle::WISH_GAME && !keep.contains(k))
+        .copied()
+        .collect();
     gone.sort_unstable();
     gone.into_iter().map(|k| (k, None)).collect()
 }
@@ -1002,6 +1016,7 @@ pub fn item_alerts(
             url: None,
             bundle_name: None,
             low_price: None,
+            bundle_items: None,
         });
     }
     if let Some((pct, g)) = cheaper
@@ -1018,6 +1033,7 @@ pub fn item_alerts(
             url: Some(g.url.clone()).filter(|u| !u.is_empty()),
             bundle_name: None,
             low_price: None,
+            bundle_items: None,
         });
     }
     out
@@ -1144,6 +1160,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
                 url,
                 bundle_name,
                 low_price,
+                bundle_items: None,
             },
         });
     }
@@ -1453,7 +1470,7 @@ pub fn last_summary(db: &Db) -> AppResult<Option<CheckSummary>> {
         .and_then(|s| serde_json::from_str(&s).ok()))
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -1899,6 +1916,21 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         Ok(a) => s.alerts.extend(a),
         Err(e) => note_error(&mut errors, e, Source::Steam),
     }
+    // Official bundles for the wishlist (item 95). Runs with the alert off too (the screen uses
+    // it); a Steam failure or pause keeps the last result and is not an error of the check.
+    if wishlist_read {
+        let listed: HashMap<u32, &AppDetails> = priced
+            .iter()
+            .filter(|(id, _)| wishlist.contains(id))
+            .map(|(id, d)| (*id, *d))
+            .collect();
+        s.alerts.extend(
+            crate::wishbundle::step(
+                &steam, db, &cc, &listed, &wishlist, &muted, &failed, threshold,
+            )
+            .await,
+        );
+    }
     finish_errors(&mut errors, s.failed);
     // Free now first, then lowest-ever, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
@@ -1918,13 +1950,27 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     });
     // Last on purpose: a panic in the steps above must leave the baseline as it was, so the same
     // discounts are alerted again by the next check.
+    let quiet = quiet_pending(db) && !states.is_empty();
+    if quiet {
+        let n = s.alerts.len();
+        s.alerts.clear();
+        log::info!("first check after a restore: {n} alerts recorded without notifying");
+    }
     store_prev(db, &states)?;
     store_seen(db, &ids);
+    if quiet {
+        db.set_setting(QUIET_SETTING, "")?;
+    }
     if !states.is_empty() && db.get_setting(BASELINE_SETTING)?.is_none() {
         db.set_setting(BASELINE_SETTING, &s.at.to_string())?;
     }
     set_errors(s, errors);
     Ok(())
+}
+
+/// Whether a restore asked for a silent first check (see `QUIET_SETTING`).
+fn quiet_pending(db: &Db) -> bool {
+    db.get_setting(QUIET_SETTING).ok().flatten().as_deref() == Some("1")
 }
 
 /// The error for batches lost to a Steam pause: only when something failed and the pause is on.
@@ -2177,6 +2223,16 @@ pub fn spawn(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quiet_marker_is_read_from_the_setting() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!quiet_pending(&db));
+        db.set_setting(QUIET_SETTING, "1").unwrap();
+        assert!(quiet_pending(&db));
+        db.set_setting(QUIET_SETTING, "").unwrap();
+        assert!(!quiet_pending(&db));
+    }
 
     #[test]
     fn a_crashed_check_counts_nothing_and_is_retried_soon() {
@@ -2673,6 +2729,7 @@ mod tests {
             url: None,
             bundle_name: None,
             low_price: None,
+            bundle_items: None,
         };
         log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
         log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
@@ -3012,6 +3069,7 @@ mod tests {
             url: Some("https://gg.deals/game/g/".into()),
             bundle_name: None,
             low_price: None,
+            bundle_items: None,
         };
         let sale = Alert {
             kind: AlertKind::Sale,
@@ -3267,6 +3325,7 @@ mod tests {
             url: Some(bundle_url(500)),
             bundle_name: Some("Big Pack".into()),
             low_price: None,
+            bundle_items: None,
         };
         log_alerts(&db, 100, std::slice::from_ref(&al)).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert, al);
@@ -4042,6 +4101,7 @@ mod tests {
             url: None,
             bundle_name: None,
             low_price: Some(1500),
+            bundle_items: None,
         };
         log_alerts(&db, 10, std::slice::from_ref(&a)).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert, a);

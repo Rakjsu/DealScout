@@ -5,6 +5,7 @@ import { formatMegabytes, formatWhen } from "../lib/format";
 import type { WatchInfo } from "../lib/alerts";
 import { checkResultText, summaryErrorText } from "../lib/alerts";
 import { LiveStatus } from "../lib/LiveStatus";
+import { BackupExtras } from "../lib/BackupExtras";
 import { api, errorText, REGIONS, type BackupStatus, type CacheStatus, type KeyCheck, type KeyService } from "../lib/api";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { notifyState, notifyStateKey, notifyTestResult, type NotifyState } from "../lib/notifyStatus";
@@ -164,9 +165,18 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
   const [backupMsg, setBackupMsg] = useState("");
   const [backupErr, setBackupErr] = useState("");
   useEffect(() => { api.getBackupStatus().then(setBackup).catch(() => {}); }, []);
+  // The copy to the second folder ends on its own thread, after the command answered: read the
+  // status again a few times so the card shows "last copy" or the failure without leaving the page.
+  const recheckTimers = useRef<number[]>([]);
+  useEffect(() => () => recheckTimers.current.forEach((id) => window.clearTimeout(id)), []);
+  function recheckBackup() {
+    recheckTimers.current.forEach((id) => window.clearTimeout(id));
+    recheckTimers.current = [2000, 6000, 15000].map((ms) =>
+      window.setTimeout(() => { api.getBackupStatus().then(setBackup).catch(() => {}); }, ms));
+  }
   async function backupNow() {
     setBackupMsg(""); setBackupErr(""); setBackupBusy(true);
-    try { const r = await api.backupNow(); setBackup(r.status); setBackupMsg(t(r.made ? "backup.done" : r.cleaning ? "backup.cleaning" : "backup.running")); }
+    try { const r = await api.backupNow(); setBackup(r.status); recheckBackup(); setBackupMsg(t(r.made ? "backup.done" : r.cleaning ? "backup.cleaning" : "backup.running")); }
     catch { setBackupErr(t("backup.failed")); }
     setBackupBusy(false);
   }
@@ -515,7 +525,7 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
       )}
       </div>
       <div className="settings-grid cards">
-      <div className="card" id={sectionId("backup")}>
+      <div className="card wide" id={sectionId("backup")}>
       {heading("backup")}
       <p className="help">{t("backup.help")}</p>
       {backup && (
@@ -531,6 +541,7 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
       </div>
       <LiveStatus block className="ok" text={backupMsg} />
       {backupErr && <p className="error" role="alert">{backupErr}</p>}
+      {backup && <BackupExtras backup={backup} onStatus={(s) => { setBackup(s); recheckBackup(); }} />}
       </div>
       <div className="card" id={sectionId("cache")}>
       {heading("cache")}

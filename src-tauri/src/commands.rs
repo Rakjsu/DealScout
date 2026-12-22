@@ -8,7 +8,7 @@ use crate::{
         itad::{Itad, ItadPrices},
         steam::{AppDetails, Steam},
     },
-    watch,
+    watch, wishbundle,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -71,6 +71,7 @@ pub fn save_settings(
         for key in [LAST_WISHLIST_KEY, scan::LAST_SCAN_KEY, watch::DLC_KEY] {
             db.cache_delete(key)?;
         }
+        wishbundle::clear(&db)?;
         watch::clear_bundle_state(&db)?;
         state.clear_last();
     }
@@ -457,6 +458,43 @@ fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
 pub struct BestDeals {
     deals: Vec<BestDeal>,
     has_lists: bool,
+}
+
+/// The official bundles that save money on wishlist items (item 95), biggest saving first. Uses the
+/// newest prices stored (like `best_deals_from`) and the same rule as the alerts. Empty without a
+/// saved wishlist or bundle result.
+fn wishlist_bundles_from(db: &Db, cc: &str) -> AppResult<Vec<wishbundle::BundleValue>> {
+    let saved = wishbundle::load_saved(db);
+    let Some(wishlist) = load_last::<WishlistResult>(db, LAST_WISHLIST_KEY)? else {
+        return Ok(Vec::new());
+    };
+    if saved.bundles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut items = wishlist.items;
+    for item in &mut items {
+        if let Some((v, _)) = db.cache_get_aged(&format!("price:{}:{cc}", item.appid))? {
+            item.price = crate::sources::steam::cached_price(&v);
+        }
+    }
+    let map: std::collections::HashMap<u32, &AppDetails> =
+        items.iter().map(|d| (d.appid, d)).collect();
+    let muted: std::collections::HashSet<u32> = watch::muted_list(db)?
+        .into_iter()
+        .map(|m| m.appid)
+        .collect();
+    let is_mut = |d: &AppDetails| watch::is_muted(&muted, d);
+    Ok(wishbundle::screen_values(
+        &saved.bundles,
+        &map,
+        &is_mut,
+        &wishbundle::known_owned(db),
+    ))
+}
+
+#[tauri::command]
+pub fn wishlist_bundles(db: State<'_, Db>) -> AppResult<Vec<wishbundle::BundleValue>> {
+    wishlist_bundles_from(&db, &region(&db)?)
 }
 
 #[tauri::command]
@@ -943,6 +981,69 @@ mod tests {
             })
             .collect();
         assert_eq!(got, vec![(1, None, 50), (2, None, 30), (4, Some(100), 80)]);
+    }
+
+    #[test]
+    fn wishlist_bundles_use_the_newest_prices_and_the_saved_bundles() {
+        use crate::sources::steam::{Price, SteamBundle};
+        let db = Db::open_in_memory().unwrap();
+        assert!(wishlist_bundles_from(&db, "br").unwrap().is_empty());
+        let item = |appid: u32, final_: i64| AppDetails {
+            appid,
+            name: format!("Item {appid}"),
+            kind: "game".into(),
+            is_free: false,
+            dlc: vec![],
+            price: Some(Price {
+                currency: "BRL".into(),
+                initial: final_,
+                final_,
+                discount_percent: 0,
+            }),
+            header_image: None,
+            parent: None,
+            region_locked: false,
+            coming_soon: false,
+            release: None,
+        };
+        let w = WishlistResult {
+            entries: vec![],
+            items: vec![item(1, 5000), item(2, 3000)],
+            failed: 0,
+            saved_at: 0,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &w);
+        let saved = wishbundle::SavedBundles {
+            bundles: vec![SteamBundle {
+                bundleid: 9,
+                name: "Pack".into(),
+                included_appids: vec![1, 2],
+                final_price: 6000,
+                bundle_discount_pct: 25,
+                must_purchase_as_set: false,
+            }],
+            at: 1,
+        };
+        db.cache_put(
+            wishbundle::SAVED_KEY,
+            &serde_json::to_string(&saved).unwrap(),
+        )
+        .unwrap();
+        let r = wishlist_bundles_from(&db, "br").unwrap();
+        assert_eq!((r.len(), r[0].saving), (1, 2000));
+        // The price check cached a lower price for item 1: the saving shrinks, even to nothing.
+        db.cache_put(
+            "price:1:br",
+            &serde_json::to_string(&Price {
+                currency: "BRL".into(),
+                initial: 5000,
+                final_: 2500,
+                discount_percent: 50,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(wishlist_bundles_from(&db, "br").unwrap().is_empty());
     }
 
     #[test]

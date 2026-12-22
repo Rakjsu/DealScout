@@ -128,7 +128,18 @@ async fn game_bundles(
     let mut games: Vec<u32> = items.iter().map(|m| m.game_appid).collect();
     games.sort_unstable();
     games.dedup();
+    // Apps of the wishlist bundles already known (item 95): asked in the same ownership call.
+    let wish_apps = crate::wishbundle::saved_apps(db);
     if games.is_empty() {
+        if !wish_apps.is_empty() {
+            match ownership::owned_subset(&wish_apps).await {
+                Ok(o) => {
+                    let o: HashSet<u32> = o.into_iter().collect();
+                    crate::wishbundle::store_known_owned(db, &wish_apps, &o);
+                }
+                Err(e) => log::warn!("wishlist bundle ownership check skipped: {e}"),
+            }
+        }
         return Ok(Vec::new());
     }
     let n = games.len() as u32;
@@ -155,13 +166,17 @@ async fn game_bundles(
     let mut apps: Vec<u32> = details
         .values()
         .flat_map(|b| b.included_appids.iter().copied())
+        .chain(wish_apps.iter().copied())
         .filter(|a| !owned.contains(a))
         .collect();
     apps.sort_unstable();
     apps.dedup();
     let mut known = owned.clone();
     match ownership::owned_subset(&apps).await {
-        Ok(o) => known.extend(o),
+        Ok(o) => {
+            known.extend(o);
+            crate::wishbundle::store_known_owned(db, &wish_apps, &known);
+        }
         Err(e) => log::warn!("bundle ownership check skipped: {e}"),
     }
     Ok(build_game_bundles(items, &known, &ids_by_game, &details))

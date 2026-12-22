@@ -25,7 +25,7 @@ use crate::{
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde::Serialize;
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -63,7 +63,7 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn internal(e: impl ToString) -> AppError {
+pub(crate) fn internal(e: impl ToString) -> AppError {
     AppError::coded(Code::Internal, None, e.to_string())
 }
 
@@ -72,7 +72,7 @@ fn internal(e: impl ToString) -> AppError {
 // ---------------------------------------------------------------------------------------------
 
 /// "20261220-140503" (UTC), sortable as text.
-fn stamp(secs: i64) -> String {
+pub(crate) fn stamp(secs: i64) -> String {
     let s = utc_stamp(secs); // "2026-12-20 14:05:03"
     s.replace(['-', ':'], "").replace(' ', "-")
 }
@@ -95,14 +95,14 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn mark(self) -> &'static str {
+    pub(crate) fn mark(self) -> &'static str {
         match self {
             Kind::Auto => "",
             Kind::Manual => MANUAL_MARK,
             Kind::Update => UPDATE_MARK,
         }
     }
-    fn keep(self) -> usize {
+    pub(crate) fn keep(self) -> usize {
         match self {
             Kind::Auto => KEEP,
             Kind::Manual => KEEP_MANUAL,
@@ -175,14 +175,14 @@ pub fn needs_backup(newest: Option<i64>, now: i64) -> bool {
 }
 
 #[derive(Clone)]
-struct Entry {
-    at: i64,
-    path: PathBuf,
-    kind: Kind,
+pub(crate) struct Entry {
+    pub(crate) at: i64,
+    pub(crate) path: PathBuf,
+    pub(crate) kind: Kind,
 }
 
 /// Our backup files in `dir`, newest name first.
-fn entries(dir: &Path) -> Vec<Entry> {
+pub(crate) fn entries(dir: &Path) -> Vec<Entry> {
     let mut v: Vec<Entry> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -209,7 +209,7 @@ pub fn list(dir: &Path) -> Vec<(i64, PathBuf)> {
 
 /// Newest first, but the ones dated after `now` (made with a wrong clock) come last: they are the
 /// first to be rotated out and the last to be tried for a restore.
-fn by_trust(mut v: Vec<Entry>, now: i64) -> Vec<Entry> {
+pub(crate) fn by_trust(mut v: Vec<Entry>, now: i64) -> Vec<Entry> {
     v.sort_by_key(|e| (e.at > now, std::cmp::Reverse(e.at)));
     v
 }
@@ -221,7 +221,7 @@ pub fn rotate(dir: &Path, now: i64) {
     for kind in [Kind::Auto, Kind::Manual, Kind::Update] {
         let group: Vec<Entry> = all.iter().filter(|e| e.kind == kind).cloned().collect();
         for e in by_trust(group, now).into_iter().skip(kind.keep()) {
-            if let Err(err) = fs::remove_file(&e.path) {
+            if let Err(err) = remove_even_readonly(&e.path) {
                 log::warn!("could not remove an old backup: {err}");
             }
         }
@@ -239,6 +239,33 @@ pub fn rotate(dir: &Path, now: i64) {
 // ---------------------------------------------------------------------------------------------
 // Creating a backup
 // ---------------------------------------------------------------------------------------------
+
+/// Deletes a file, clearing a read-only mark first when that is what blocks it (Windows).
+pub fn remove_even_readonly(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let mut perm = fs::metadata(path)?.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            fs::set_permissions(path, perm)?;
+            fs::remove_file(path)
+        }
+        other => other,
+    }
+}
+
+/// `fs::copy` that leaves the copy writable even when the source is read-only (the attribute is
+/// copied with the file, and the checks that follow need to open the copy for writing).
+pub fn copy_writable(from: &Path, to: &Path) -> io::Result<()> {
+    fs::copy(from, to)?;
+    let mut perm = fs::metadata(to)?.permissions();
+    if perm.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        fs::set_permissions(to, perm)?;
+    }
+    Ok(())
+}
 
 /// Writes a consistent copy of the open database into `dir` and rotates. Returns the file made.
 /// The copy is built as `<name>.tmp`, checked, and renamed, so no half-written or damaged file ever
@@ -339,6 +366,10 @@ pub enum Notice {
     Restored { at: i64 },
     /// No usable backup: the app started with an empty database.
     ResetFresh,
+    /// The owner restored the backup made at `at` from the Backup card (item 96).
+    RestoredByUser { at: i64 },
+    /// The owner asked for a restore but the swap failed: the previous database is back.
+    RestoreFailed,
 }
 
 /// Checks the database file in `data_dir` before it is opened. A corrupted one is set aside and
@@ -367,7 +398,7 @@ pub fn prepare(data_dir: &Path, at: i64) -> Result<Option<Notice>, String> {
 
 /// Moves `from` to `to`: a few renames (a virus scan or an indexer may hold the file for a moment),
 /// then copy and delete.
-fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last = None;
     for i in 0..3 {
         match fs::rename(from, to) {
@@ -386,7 +417,7 @@ fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Makes sure a journal file of the corrupted database is no longer next to the new one: set
 /// aside, else deleted, else emptied (SQLite ignores an empty journal).
-fn clear_sidecar(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn clear_sidecar(from: &Path, to: &Path) -> std::io::Result<()> {
     if set_aside(from, to).is_ok() || fs::remove_file(from).is_ok() {
         return Ok(());
     }
@@ -466,10 +497,17 @@ pub struct BackupState {
     last_attempt: AtomicI64,
     failed: AtomicBool,
     notice: Mutex<Option<Notice>>,
+    /// Copies to the second folder (item 96); they never use the busy flag.
+    pub(crate) mirror: std::sync::Arc<crate::mirror::MirrorState>,
+    /// The ids handed out by the last restore list (item 96).
+    pub(crate) listed: Mutex<Vec<crate::restore::Listed>>,
+    list_generation: std::sync::atomic::AtomicU64,
+    /// A restore is copying its staging file (also while a copy abandoned by a timeout runs).
+    pub(crate) staging_copy: std::sync::Arc<AtomicBool>,
 }
 
 /// Clears the busy flag when a backup ends, even by panic.
-struct BusyGuard<'a>(&'a AtomicBool);
+pub(crate) struct BusyGuard<'a>(&'a AtomicBool);
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -485,6 +523,8 @@ pub struct BackupStatus {
     /// The last attempt failed (details only in the log).
     pub failed: bool,
     pub notice: Option<Notice>,
+    /// The second folder (item 96).
+    pub mirror: crate::mirror::MirrorStatus,
 }
 
 impl BackupState {
@@ -495,6 +535,29 @@ impl BackupState {
             last_attempt: AtomicI64::new(0),
             failed: AtomicBool::new(false),
             notice: Mutex::new(notice),
+            mirror: Default::default(),
+            listed: Mutex::new(Vec::new()),
+            list_generation: std::sync::atomic::AtomicU64::new(0),
+            staging_copy: Default::default(),
+        }
+    }
+
+    pub(crate) fn next_generation(&self) -> u64 {
+        self.list_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Takes the busy flag for a longer job (a restore); `None` when a backup or a cleanup holds it.
+    pub(crate) fn try_hold(&self) -> Option<BusyGuard<'_>> {
+        self.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| BusyGuard(&self.busy))
+    }
+
+    /// Starts the copy to the second folder, if one is set. Never blocks and never fails.
+    pub fn kick_mirror(&self, db: &Db, data_dir: &Path) {
+        if let Some(root) = crate::mirror::configured(db) {
+            self.mirror.kick(root, data_dir.join(DIR_NAME));
         }
     }
 
@@ -504,6 +567,15 @@ impl BackupState {
     /// attempt is reported to the user by its own error and must not read as "the automatic backup
     /// failed".
     pub fn run(&self, db: &Db, data_dir: &Path, at: i64, kind: Kind) -> AppResult<bool> {
+        let made = self.run_local(db, data_dir, at, kind)?;
+        if made {
+            // After the local backup, with the busy flag already released (item 96).
+            self.kick_mirror(db, data_dir);
+        }
+        Ok(made)
+    }
+
+    fn run_local(&self, db: &Db, data_dir: &Path, at: i64, kind: Kind) -> AppResult<bool> {
         let auto = kind == Kind::Auto;
         if self
             .busy
@@ -579,6 +651,7 @@ impl BackupState {
             count: all.len(),
             failed: self.failed.load(Ordering::Acquire),
             notice: crate::guard::lock(&self.notice).clone(),
+            mirror: self.mirror.status(None),
         }
     }
 
@@ -587,7 +660,7 @@ impl BackupState {
     }
 }
 
-fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
+pub(crate) fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
     app.path().app_data_dir().map_err(internal)
 }
 
@@ -599,6 +672,18 @@ pub fn auto_blocking(app: &AppHandle) {
     };
     let Ok(dir) = data_dir(app) else { return };
     let _ = state.run(&db, &dir, now_secs(), Kind::Auto);
+    // Also when nothing was due: a folder that was away gets what it missed (item 96).
+    state.kick_mirror(&db, &dir);
+}
+
+/// The status with the folder of the second copy filled in.
+pub(crate) fn full_status(app: &AppHandle, state: &BackupState, dir: &Path) -> BackupStatus {
+    let mut s = state.status(dir, now_secs());
+    s.mirror.dir = app
+        .try_state::<Db>()
+        .and_then(|db| crate::mirror::configured(&db))
+        .map(|p| p.to_string_lossy().to_string());
+    s
 }
 
 /// `auto_blocking` on the blocking pool, for async callers.
@@ -607,7 +692,7 @@ pub async fn auto(app: &AppHandle) {
     let _ = tauri::async_runtime::spawn_blocking(move || auto_blocking(&app)).await;
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -619,7 +704,7 @@ async fn blocking<T: Send + 'static>(
 pub async fn get_backup_status(app: AppHandle) -> AppResult<BackupStatus> {
     blocking(move || {
         let state = app.state::<BackupState>();
-        Ok(state.status(&data_dir(&app)?, now_secs()))
+        Ok(full_status(&app, &state, &data_dir(&app)?))
     })
     .await
 }
@@ -646,7 +731,7 @@ pub async fn backup_now(app: AppHandle) -> AppResult<BackupNow> {
         Ok(BackupNow {
             made,
             cleaning: !made && state.is_cleaning(),
-            status: state.status(&dir, at),
+            status: full_status(&app, &state, &dir),
         })
     })
     .await
@@ -699,7 +784,9 @@ pub async fn ensure_update_backup(app: AppHandle) -> AppResult<()> {
     blocking(move || {
         let state = app.state::<BackupState>();
         let dir = data_dir(&app)?;
-        state.ensure_recent(&app.state::<Db>(), &dir, &now_secs, UPDATE_WAIT)
+        state.ensure_recent(&app.state::<Db>(), &dir, &now_secs, UPDATE_WAIT)?;
+        state.kick_mirror(&app.state::<Db>(), &dir);
+        Ok(())
     })
     .await
 }
