@@ -1,6 +1,6 @@
 [package]
 name = "dealscout"
-version = "0.2.9"
+version = "0.3.0"
 description = "Compare Steam game and DLC prices across stores"
 authors = ["DealScout contributors"]
 license = "MIT"
