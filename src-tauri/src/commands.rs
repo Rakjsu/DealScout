@@ -1,4 +1,5 @@
 use crate::{
+    buying,
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
     scan, secrets,
@@ -11,7 +12,7 @@ use crate::{
     watch, wishbundle,
 };
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tauri::{Emitter, State};
 
 #[derive(Serialize)]
@@ -493,15 +494,53 @@ pub struct BestDeal {
     /// The game a missing DLC belongs to; None for wishlist items.
     game_name: Option<String>,
     game_appid: Option<u32>,
+    /// The scan's `includes` for this id (also for a wishlist item the scan lists too).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    includes: Vec<u32>,
+    /// The scan says a pass is already covered; only a wishlist item can be (the scan's are filtered).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    covered: bool,
+    /// A wishlist DLC (not in the scan) whose base game may not be in the user's games.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    needs_base: bool,
+    /// The user's Steam wishlist order (1 = first); 0 = no order.
+    #[serde(skip_serializing_if = "is_zero")]
+    priority: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Items on sale from the saved wishlist and last scan, each with the newest price known (the
 /// price check refreshes the price cache every few hours, the saved lists only when reloaded).
-/// Skips passes already covered, DLCs not sold in the region and items listed twice.
+/// Skips passes already covered, DLCs not sold in the region and items listed twice. Also the
+/// "I will buy" marks with their state, judged against the same saved lists.
 fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
     let wishlist: Option<WishlistResult> = load_last(db, LAST_WISHLIST_KEY)?;
     let scan: Option<scan::ScanResult> = load_last(db, scan::LAST_SCAN_KEY)?;
     let has_lists = wishlist.is_some() || scan.is_some();
+    // What the scan knows about each id, and what the wishlist ranks, before the lists are consumed.
+    let scan_info: HashMap<u32, (Vec<u32>, bool)> = scan
+        .iter()
+        .flat_map(|s| &s.items)
+        .map(|m| (m.dlc.appid, (m.includes.clone(), !m.covered_by.is_empty())))
+        .collect();
+    let priorities: HashMap<u32, u32> = wishlist
+        .iter()
+        .flat_map(|w| &w.entries)
+        .map(|e| (e.appid, e.priority))
+        .collect();
+    let wish_ids: Option<HashSet<u32>> = wishlist.as_ref().map(|w| {
+        let mut ids: HashSet<u32> = w.items.iter().map(|d| d.appid).collect();
+        ids.extend(w.entries.iter().map(|e| e.appid));
+        ids
+    });
+    let scan_ids: Option<HashSet<u32>> = scan.as_ref().map(|_| scan_info.keys().copied().collect());
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // Candidates for `needs_base`: wishlist DLCs the scan does not list.
+    let mut base_cands: Vec<(u32, Option<u32>)> = Vec::new();
     let from_wishlist = wishlist
         .into_iter()
         .flat_map(|w| w.items)
@@ -511,8 +550,6 @@ fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
         .flat_map(|s| s.items)
         .filter(|m| m.covered_by.is_empty() && !m.dlc.region_locked)
         .map(|m| (m.dlc, Some(m.game_name), Some(m.game_appid)));
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
     for (mut item, game_name, game_appid) in from_wishlist.chain(from_scan) {
         if item.is_free || !seen.insert(item.appid) {
             continue;
@@ -521,25 +558,45 @@ fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
             item.price = crate::sources::steam::cached_price(&v);
         }
         if item.price.as_ref().is_some_and(|p| p.discount_percent > 0) {
+            let (includes, covered) = scan_info.get(&item.appid).cloned().unwrap_or_default();
+            if game_appid.is_none() && item.kind == "dlc" && !scan_info.contains_key(&item.appid) {
+                base_cands.push((item.appid, item.parent));
+            }
             out.push(BestDeal {
+                priority: priorities.get(&item.appid).copied().unwrap_or(0),
                 item,
                 game_name,
                 game_appid,
+                includes,
+                covered,
+                needs_base: false,
             });
         }
     }
+    let no_base = buying::needs_base(db, &base_cands);
+    for d in &mut out {
+        d.needs_base = no_base.contains(&d.item.appid);
+    }
+    // A failed read is an error, never an empty list: the screen saves the whole list back, so an
+    // empty one here would wipe the marks at the next click.
+    let marks = buying::buying_list(db)?;
+    let on_sale: HashSet<u32> = out.iter().map(|d| d.item.appid).collect();
+    let buying = buying::views(&marks, wish_ids.as_ref(), scan_ids.as_ref(), &on_sale);
     Ok(BestDeals {
         deals: out,
         has_lists,
+        buying,
     })
 }
 
 /// `has_lists`: a wishlist or scan was saved (so no deals means nothing is on sale right now).
+/// `buying`: the "I will buy" marks in saved order, each with its state.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct BestDeals {
     deals: Vec<BestDeal>,
     has_lists: bool,
+    buying: Vec<buying::BuyingView>,
 }
 
 /// The official bundles that save money on wishlist items (item 95), biggest saving first. Uses the
@@ -842,6 +899,12 @@ pub fn clear_alert_log(app: tauri::AppHandle, db: State<'_, Db>) -> AppResult<()
     Ok(())
 }
 
+/// Replaces the whole "I will buy" list (the screen keeps the list and sends it back changed).
+#[tauri::command]
+pub fn save_buying(db: State<'_, Db>, items: Vec<buying::Buying>) -> AppResult<()> {
+    buying::save_buying(&db, items)
+}
+
 #[tauri::command]
 pub fn get_muted(db: State<'_, Db>) -> AppResult<Vec<watch::Muted>> {
     watch::muted_list(&db)
@@ -1064,6 +1127,204 @@ mod tests {
             })
             .collect();
         assert_eq!(got, vec![(1, None, 50), (2, None, 30), (4, Some(100), 80)]);
+    }
+
+    /// A wishlist + scan fixture for the "I will buy" tests (fake ids only).
+    fn buying_fixture(db: &Db) {
+        use crate::sources::steam::{Price, WishlistEntry};
+        let item = |appid: u32, kind: &str, parent: Option<u32>| AppDetails {
+            appid,
+            name: format!("Item {appid}"),
+            kind: kind.into(),
+            is_free: false,
+            dlc: vec![],
+            price: Some(Price {
+                currency: "BRL".into(),
+                initial: 10000,
+                final_: 5000,
+                discount_percent: 50,
+            }),
+            header_image: None,
+            parent,
+            region_locked: false,
+            coming_soon: false,
+            release: None,
+        };
+        let entry = |appid: u32, priority: u32| WishlistEntry {
+            appid,
+            priority,
+            date_added: 0,
+        };
+        let w = WishlistResult {
+            items: vec![
+                item(1, "game", None),
+                item(2, "dlc", Some(100)), // base owned
+                item(3, "dlc", Some(200)), // base not owned
+                item(4, "dlc", None),      // parent only in a saved meta
+                item(5, "dlc", None),      // parent unknown
+                item(6, "music", None),    // soundtrack never needs the game
+                item(7, "dlc", Some(300)), // also in the scan: the scan decides
+            ],
+            entries: vec![entry(1, 2), entry(2, 0), entry(7, 1)],
+            failed: 0,
+            saved_at: 0,
+        };
+        save_last(db, LAST_WISHLIST_KEY, &w);
+        let dlc = |appid: u32, includes: Vec<u32>, covered: bool| scan::MissingDlc {
+            game_appid: 300,
+            game_name: "Game".into(),
+            dlc: item(appid, "dlc", Some(300)),
+            covered_by: if covered { vec!["x".into()] } else { vec![] },
+            includes,
+        };
+        let s = scan::ScanResult {
+            items: vec![
+                dlc(7, vec![8, 9], true), // wishlisted pass the scan calls covered
+                dlc(8, vec![], false),
+                dlc(10, vec![], false),
+            ],
+            ..Default::default()
+        };
+        save_last(db, scan::LAST_SCAN_KEY, &s);
+        db.set_setting("steam_id", "1").unwrap();
+        db.cache_put(
+            "owned:1",
+            r#"{"response":{"games":[{"appid":100,"name":"A"},{"appid":400,"name":"B"}]}}"#,
+        )
+        .unwrap();
+        db.cache_put(
+            "item:4:br:english",
+            &serde_json::to_string(&item(4, "dlc", Some(400))).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn best_deals_carry_includes_covered_priority_and_need_base() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        let r = best_deals_from(&db, "br").unwrap();
+        let by = |id: u32| r.deals.iter().find(|d| d.item.appid == id).unwrap();
+        // The wishlist item gets the scan's includes and covered flag.
+        assert_eq!(by(7).includes, vec![8, 9]);
+        assert!(by(7).covered);
+        assert!(by(8).includes.is_empty() && !by(8).covered);
+        assert_eq!(by(1).priority, 2);
+        assert_eq!(by(7).priority, 1);
+        assert_eq!(by(2).priority, 0);
+        assert_eq!(by(10).priority, 0);
+        let need: Vec<u32> = r
+            .deals
+            .iter()
+            .filter(|d| d.needs_base)
+            .map(|d| d.item.appid)
+            .collect();
+        // 3 (base not owned) and 5 (unknown); 4 has it through a saved meta, 7 is in the scan.
+        assert_eq!(need, vec![3, 5]);
+    }
+
+    #[test]
+    fn best_deals_json_omits_empty_extras_and_shows_the_rest() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        let v = serde_json::to_value(best_deals_from(&db, "br").unwrap()).unwrap();
+        let deal = |id: u64| {
+            v["deals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["appid"] == id)
+                .unwrap()
+                .clone()
+        };
+        let d7 = deal(7);
+        assert_eq!(d7["includes"], serde_json::json!([8, 9]));
+        assert_eq!(d7["covered"], true);
+        assert_eq!(d7["priority"], 1);
+        assert!(d7.get("needsBase").is_none());
+        let d3 = deal(3);
+        assert_eq!(d3["needsBase"], true);
+        assert!(d3.get("includes").is_none() && d3.get("covered").is_none());
+        assert!(d3.get("priority").is_none());
+        assert_eq!(v["buying"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn best_deals_report_the_marks_with_their_state() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        let mark = |appid: u32, dlc: bool, auto: bool| buying::Buying {
+            appid,
+            name: format!("Item {appid}"),
+            dlc,
+            auto,
+        };
+        buying::save_buying(
+            &db,
+            vec![
+                mark(1, false, false),  // wishlist, on sale
+                mark(50, false, false), // not on the wishlist any more: gone, even if in the scan
+                mark(10, false, true),  // came from the wishlist, only the scan lists it: gone
+                mark(10, true, true),   // replaces the line above (same id): DLC in the scan
+                mark(60, true, false),  // DLC in neither list: gone
+                mark(2, true, false),   // DLC on the wishlist, on sale
+            ],
+        )
+        .unwrap();
+        let v = serde_json::to_value(best_deals_from(&db, "br").unwrap()).unwrap();
+        let got: Vec<(u64, String, bool)> = v["buying"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                (
+                    b["appid"].as_u64().unwrap(),
+                    b["state"].as_str().unwrap().to_string(),
+                    b["auto"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, "onSale".into(), false),
+                (50, "gone".into(), false),
+                (10, "onSale".into(), true),
+                (60, "gone".into(), false),
+                (2, "onSale".into(), false),
+            ]
+        );
+        // The marks are not touched by reading them.
+        assert_eq!(buying::buying_list(&db).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_marked_item_that_is_not_on_sale_is_off_sale() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        db.cache_put(
+            "price:1:br",
+            &serde_json::to_string(&crate::sources::steam::Price {
+                currency: "BRL".into(),
+                initial: 10000,
+                final_: 10000,
+                discount_percent: 0,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        buying::save_buying(
+            &db,
+            vec![buying::Buying {
+                appid: 1,
+                name: "Item 1".into(),
+                dlc: false,
+                auto: false,
+            }],
+        )
+        .unwrap();
+        let v = serde_json::to_value(best_deals_from(&db, "br").unwrap()).unwrap();
+        assert_eq!(v["buying"][0]["state"], "offSale");
     }
 
     #[test]

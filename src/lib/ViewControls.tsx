@@ -134,11 +134,12 @@ const MORE_KEY = "dealscout_more_filters_open";
  * the header while the list scrolls; it tells its page (the nearest <section>) how tall it is
  * through --sticky-filters, so the table header sits right under it and a focused control never
  * hides behind it. Small windows let it scroll with the page instead.
+ * `second`: a second line inside the same fixed block (the page's own running total), measured with it.
  * `more`: the rarely used switches, one click away; `count` is how many differ from their default,
  * so a hidden filter is never a surprise. The panel comes after the row in the DOM (and on screen),
  * is not sticky, and open or closed is remembered.
  */
-export function FilterBar({ children, end, more }: { children: ReactNode; end?: ReactNode; more?: { count: number; children: ReactNode } }) {
+export function FilterBar({ children, end, more, second }: { children: ReactNode; end?: ReactNode; second?: ReactNode; more?: { count: number; children: ReactNode } }) {
   const { t } = useI18n();
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -165,6 +166,7 @@ export function FilterBar({ children, end, more }: { children: ReactNode; end?: 
           </button>
         )}
         {end && <div className="bar-end">{end}</div>}
+        {second && <div className="filter-bar-second">{second}</div>}
       </div>
       {more && <div id={id} className="controls more-filters" role="group" aria-label={t("filters.more")} hidden={!open}>{more.children}</div>}
     </>

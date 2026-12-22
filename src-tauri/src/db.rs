@@ -202,6 +202,17 @@ impl Db {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+    /// Like `cache_scan`, but a key RANGE instead of LIKE, so it walks the primary-key index and
+    /// costs the matches, not the whole table (LIKE cannot use the index on a plain TEXT key).
+    pub fn cache_scan_prefix(&self, prefix: &str) -> AppResult<Vec<(String, String)>> {
+        let upper = format!("{prefix}{}", char::MAX);
+        let conn = self.lock_conn();
+        let mut st = conn.prepare("SELECT key, value FROM cache WHERE key >= ?1 AND key < ?2")?;
+        let rows = st
+            .query_map([prefix, upper.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
     /// Rewrites a value but keeps its age (format migrations must not make old data look fresh).
     pub fn cache_replace(&self, key: &str, value: &str) -> AppResult<()> {
         self.lock_conn().execute(

@@ -163,6 +163,34 @@ input[type="checkbox"] { width: 16px; height: 16px; padding: 0; accent-color: va
 /* Narrow or short windows: the bar scrolls with the page (it would eat the list). */
 @media (max-width: 899px), (max-height: 540px) { .filter-bar { position: static; } }
 
+/* "I'll buy": the second line of the fixed block (the total stays in view while the list scrolls). One line from 1080 px up (its widest case needs about 900 px); narrower windows let it wrap. */
+.filter-bar .filter-bar-second { flex: 1 0 100%; padding-top: 6px; border-top: 1px solid var(--border); }
+.buy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-3); min-width: 0; }
+@media (min-width: 1080px) { .buy-row { flex-wrap: nowrap; } }
+.buy-total { font-weight: 600; flex: 0 1 auto; min-width: 0; border-radius: var(--radius-s); }
+.buy-total:focus-visible { outline: 2px solid #9db8ff; outline-offset: 2px; }
+.buy-left { color: var(--ok); }
+.buy-over { color: var(--warn-ink); }
+.buy-row label.inline { flex-direction: row; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.buy-row button { white-space: nowrap; }
+.buy-alone { margin: var(--space-2) 0; padding: 6px var(--space-3); }
+.buy-note { margin: 2px 0 var(--space-2); }
+.buy-note:empty { display: none; }
+.buy-note-box, .buy-list { scroll-margin-top: calc(var(--stick-top) + 8px); }
+.buy-list { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+/* A long list scrolls inside itself, so the table under it stays within reach. */
+.buy-list { max-height: min(50vh, 440px); overflow-y: auto; }
+.buy-list:focus { outline: none; }
+.buy-list-head { margin: 0 0 var(--space-2); }
+.buy-list ul { list-style: none; margin: 0; padding: 0; }
+.buy-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); padding: 5px 0; border-bottom: 1px solid var(--border); }
+.buy-list li:last-child { border-bottom: none; }
+.buy-list .buy-name { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+.buy-list .buy-price { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--price); font-weight: 600; }
+.buy-list li.off .buy-name { color: var(--text-dim); }
+.buy-list .buy-reason { color: var(--text-dim); font-style: italic; }
+.buy-list .buy-actions { display: flex; gap: 6px; }
+
 /* Status strip: the page's state in one line (buttons, last update, sales), the long help folded. */
 .status-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-2); min-height: 32px; }
 .status-strip p { margin: 0; }

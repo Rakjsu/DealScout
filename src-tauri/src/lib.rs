@@ -1,4 +1,5 @@
 mod backup;
+mod buying;
 mod cleanup;
 mod commands;
 mod coverage;
@@ -357,6 +358,7 @@ pub fn run() {
             commands::save_alert_rules,
             commands::get_only_low,
             commands::set_alert_mode,
+            commands::save_buying,
             commands::get_muted,
             commands::set_muted,
             commands::set_muted_many,

@@ -7,7 +7,7 @@ import type { SteamSale } from "./steamSales";
 vi.mock("@tauri-apps/plugin-notification", () => ({ sendNotification: vi.fn() }));
 vi.mock("./api", () => ({ api: {} }));
 
-import { endingWishlistLow, endingWishlistOnSale, reminderNotification } from "./useSaleReminders";
+import { buyingNote, buyingSentence, endingWishlistLow, endingWishlistOnSale, reminderNotification, trustedCheck } from "./useSaleReminders";
 
 const sale: SteamSale = { id: "w", nameKey: "sales.name.winter2026", start: "2026-12-17", end: "2027-01-04", kind: "seasonal_sale", confirmed: true, source: "x" };
 const t = (k: keyof typeof en, p?: Record<string, string | number>) =>
@@ -99,5 +99,52 @@ describe("endingWishlistLow and its text (item 99)", () => {
   it("adds nothing without the low count or without the on-sale line", () => {
     expect(reminderNotification(ending, t, "en", 4, null).body).not.toContain("lowest");
     expect(reminderNotification(ending, t, "en", null, { n: 2, atLeast: false }).body).not.toContain("lowest");
+  });
+});
+
+describe("the marks in the ending reminder", () => {
+  const ending = { key: "w:end", kind: "ending" as const, sale };
+  const tp = (k: keyof typeof en, p?: Record<string, string | number>) =>
+    String(ptBR[k]).replace(/\{(\w+)\}/g, (_, n) => String(p?.[n] ?? `{${n}}`));
+  const say = (total: number, onSale: number, reliable = true) => buyingSentence({ total, onSale, reliable }, tp);
+
+  it("says it in words: all, some, none, and the singular", () => {
+    expect(say(6, 6)).toBe("Os 6 que você marcou para comprar ainda estão em promoção.");
+    expect(say(6, 5)).toBe("Dos 6 que você marcou para comprar, 5 ainda estão em promoção.");
+    expect(say(6, 1)).toBe("Dos 6 que você marcou para comprar, 1 ainda está em promoção.");
+    expect(say(6, 0)).toBe("Nenhum dos 6 que você marcou para comprar está mais em promoção.");
+    expect(say(1, 1)).toBe("O que você marcou para comprar ainda está em promoção.");
+    expect(say(1, 0)).toBe("O que você marcou para comprar não está mais em promoção.");
+  });
+  it("without a check to trust it only says how many were marked", () => {
+    expect(say(6, 6, false)).toBe("Você marcou 6 itens para comprar.");
+    expect(say(1, 1, false)).toBe("Você marcou 1 item para comprar.");
+  });
+  it("counts the ones on sale and the ones that are not, never the ones gone from the list", () => {
+    expect(buyingNote(["onSale", "offSale", "gone", "onSale"], true)).toEqual({ total: 3, onSale: 2, reliable: true });
+    expect(buyingNote(["gone"], true)).toBeNull();
+    expect(buyingNote([], true)).toBeNull();
+  });
+  it("goes right after the first sentence, before the wishlist numbers", () => {
+    const b = reminderNotification(ending, tp, "pt-BR", 7, { n: 2, atLeast: false }, { total: 6, onSale: 5, reliable: true }).body;
+    const i = b.indexOf("Dos 6 que você marcou");
+    expect(b.indexOf("Última chamada")).toBe(0);
+    expect(i).toBeGreaterThan(b.indexOf("."));
+    expect(i).toBeLessThan(b.indexOf("7 itens da lista de desejos"));
+    expect(b.endsWith("estão no menor preço da história.")).toBe(true);
+  });
+  it("no marks, no sentence; and the other reminders never get one", () => {
+    expect(reminderNotification(ending, t, "en", null, null, null).body).not.toContain("marked");
+    const started = reminderNotification({ key: "w:start", kind: "started", sale }, t, "en", null, null, { total: 3, onSale: 3, reliable: true }).body;
+    expect(started).not.toContain("marked");
+  });
+  it("the check is trusted when it is under 24 h old and clean", () => {
+    const NOW = 1_800_000_000_000;
+    const ok = { at: NOW / 1000 - 3600, checked: 20, failed: 0, alerts: [], error: null } as CheckSummary;
+    expect(trustedCheck(ok, NOW)).toBe(true);
+    expect(trustedCheck({ ...ok, failed: 1 }, NOW)).toBe(false);
+    expect(trustedCheck({ ...ok, at: NOW / 1000 - 90_000 }, NOW)).toBe(false);
+    expect(trustedCheck({ ...ok, checked: 0 }, NOW)).toBe(false);
+    expect(trustedCheck(null, NOW)).toBe(false);
   });
 });

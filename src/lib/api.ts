@@ -24,6 +24,11 @@ export type BackupNow = { made: boolean; cleaning: boolean; status: BackupStatus
 export type CacheStatus = { dbBytes: number; lastCleaned: number | null; lastRemoved: number };
 export type CleanNow = { ran: boolean; removed: number; status: CacheStatus };
 export type Muted = { appid: number; name: string };
+/** An item the user marked "I will buy". dlc: marked from the missing DLCs (false = wishlist). auto: picked by the budget (false = by hand). */
+export type Buying = { appid: number; name: string; dlc: boolean; auto: boolean };
+/** onSale: priced and on sale now; offSale: still on the user's list but not on sale; gone: no longer on the list it came from (bought or removed). */
+export type BuyState = "onSale" | "offSale" | "gone";
+export type BuyingEntry = Buying & { state: BuyState };
 export type KeyService = "steam" | "ggdeals" | "itad";
 /** tested: false when there was no way to test (no SteamID yet, or IsThereAnyDeal). */
 export type KeyCheck = { tested: boolean; error: ErrorInfo | null };
@@ -68,6 +73,8 @@ export const api = {
   scanMissingDlcs: (lang: string, fresh = false) => invoke<void>("scan_missing_dlcs", { lang, fresh }),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
+  /** Replaces the whole "I will buy" list in one write. */
+  saveBuying: (items: Buying[]) => invoke<void>("save_buying", { items }),
   getMuted: () => invoke<Muted[]>("get_muted"),
   setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
   getOnlyLow: () => invoke<number[]>("get_only_low"),
