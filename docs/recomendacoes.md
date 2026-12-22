@@ -15,10 +15,13 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 6º | **93** | Ver o backup que roda ao clicar em "Atualizar e reiniciar" | Já está pronto e instalado (v0.2.8). Só aparece na próxima atualização, porque quem faz o backup é a versão que já está no PC. |
 | 7º | **94 + 97 + 98** | Ver o aviso "Última chamada" da Promoção de Inverno em 03/01/2027; a checagem na virada, na Promoção de Primavera (18/03/2027); e as linhas `update:` no log na próxima atualização | Já está pronto; cada parte aparece sozinha na sua data. O 97 é um caso raro, sem o que testar. |
 | 8º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 9º | **99** | Contagem certa de "no menor preço" na bandeja | Número errado na tela; esforço pequeno e sem consulta extra. |
-| 10º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
-| 11º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
-| 12º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 9º | **100 a 103** | Listas rápidas e compactas: velocidade, linha, topo e comparação | Maior ganho de uso diário; o protótipo já existe e as quatro partes mexem nos mesmos arquivos. |
+| 10º | **104 + 106** | Configurações reorganizada e acessibilidade | Também já tem protótipo; separado porque mexe em outra tela. |
+| 11º | **99** | Contagem certa de "no menor preço" na bandeja | Número errado na tela; esforço pequeno e sem consulta extra. |
+| 12º | **105** | DLCs com os jogos recolhidos | Muda o padrão da tela: decidir depois de usar o 100 a 103. |
+| 13º | **95** | Pacotes oficiais da Steam para itens da lista de desejos | Esforço médio e chamadas extras; maior economia real em franquias, mas só depois dos itens baratos acima. |
+| 14º | **96** | Cópia do backup em outra pasta e restauração pela interface | Esforço médio; protege contra perda de disco ou reinstalação do Windows. |
+| 15º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -62,7 +65,17 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 ## D. Lista de desejos e telas
 
-Nada pendente.
+Avaliação de layout e velocidade de 21/12/2026, na versão de produção com backend simulado (689 desejos, 2.443 DLCs, janela de 1100x720). Há um protótipo dos itens 100 a 104 no ramo local `prototipo-layout` (não revisado, não lançar).
+
+| Nº | ✓ | O que faz | O que melhora | Esforço |
+|---|---|---|---|---|
+| 100 | ⬜ | Velocidade: Lista de desejos e Ofertas desenham 100 linhas por vez e DLCs 25 jogos, com "Mostrar mais" (como Melhores ofertas já faz); `memo` nas duas telas que ficam montadas escondidas (`src/App.tsx`); `useDeferredValue` na busca; `content-visibility` nos grupos. Totais, "Comparar todos" e filtros continuam sobre a lista inteira. Cuidados: "Mostrar mais" não pode voltar ao início ao ocultar um jogo; o clique na notificação precisa desenhar até a linha; conferir no WebView2. | Medido: abrir Lista 400 → 50 ms, DLCs 813 → 28 ms, Ofertas 495 → 25 ms; digitar na busca das DLCs de até 566 → 35 ms por tecla; elementos na tela 34.828 → 5.111. | M |
+| 101 | ⬜ | Linha compacta: Steam, Avisos e Comparar lado a lado, em vez de empilhados, nas quatro listas. Cuidados: o texto do seletor não pode ficar cortado nem vago ("todas"), e falta respiro entre o desconto e o botão nas DLCs. | Linha de 107 → 58 px: quase o dobro de itens na tela. | M |
+| 102 | ⬜ | Topo compacto: estado, promoção e resumo em menos linhas; filtros raros dentro de "Mais filtros (n)"; barra de filtros fixa ao rolar; rótulos claros para os botões de atualizar. Cuidados: manter à vista o aviso de que o total cobre só os primeiros 1.000; ordem do Tab igual à da tela; barra fixa com até 120 px. | 1ª oferta sobe de 549 → 274 px em Melhores ofertas, 379 → 247 na Lista, 355 → 218 nas DLCs. | M |
+| 103 | ⬜ | A tabela depois de "Comparar todos" cabe na janela, em qualquer largura, e o resumo ocupa menos linhas. | Hoje as últimas colunas e os botões ficam cortados em 1100 px. | P-M |
+| 104 | ⬜ | Configurações com índice lateral, campos em duas colunas e textos longos em "Saiba mais". Cuidados: deixar claro que "Salvar" vale só para Conta e chaves; menos "Saiba mais" repetidos. | 3.531 → 1.914 px: de quase 5 telas para menos de 3. | M |
+| 105 | ⬜ | DLCs que faltam com os jogos recolhidos em uma linha cada (nome, quantas faltam, maior desconto, total), "Expandir todos" e preferência guardada; ações do grupo num menu. Muda o padrão da tela, por isso depende do dono. | De cerca de 1 para 10 jogos por tela. | M |
+| 106 | ⬜ | Acessibilidade e janela estreita: nome do jogo no rótulo dos botões, títulos para leitor de tela, borda dos campos mais visível (hoje 1,8:1), tamanho mínimo da janela (`tauri.conf.json`) e as cinco abas inteiras em 760 px. | Hoje a aba Configurações aparece cortada em janela estreita. | P |
 
 ## E. Robustez e manutenção
 
