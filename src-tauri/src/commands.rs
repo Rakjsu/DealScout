@@ -626,6 +626,9 @@ pub struct WatchInfo {
 pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResult<WatchInfo> {
     let hours = watch::interval_hours(&db)?;
     let last = watch::last_summary(&db)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
     Ok(WatchInfo {
         interval_hours: hours,
         notify: watch::notify_enabled(&db),
@@ -636,7 +639,7 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         min_dlc_alert_discount: watch::min_dlc_alert_discount(&db),
         top_priority_always: watch::top_priority_always(&db),
         running: w.is_running(),
-        next_due: watch::next_due(last.as_ref(), hours),
+        next_due: watch::next_due_with_sales(last.as_ref(), hours, &w.sale_starts(), now),
         last,
     })
 }
@@ -679,6 +682,14 @@ pub fn set_alert_mode(
 ) -> AppResult<()> {
     watch::set_alert_mode(&db, appid, &name, mode)?;
     let _ = app.emit("muted-changed", ());
+    Ok(())
+}
+
+/// The start (Unix seconds) of the confirmed seasonal sales, so the check loop can run once soon
+/// after each start (item 94). Kept in memory only; the front sends it at every startup.
+#[tauri::command]
+pub fn set_sale_starts(w: State<'_, watch::WatchState>, starts: Vec<i64>) -> AppResult<()> {
+    w.set_sale_starts(watch::sanitize_sale_starts(starts)?);
     Ok(())
 }
 

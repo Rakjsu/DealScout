@@ -10,7 +10,7 @@ import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
-import { DEFAULT_OFFER_FILTERS, OFFER_KINDS, filterOffers, isOfferKind, offerKindCounts, offersFiltered, offersHidden, type OfferFilters, type OfferKindFilter } from "../lib/offersFilter";
+import { DEFAULT_OFFER_FILTERS, OFFER_KINDS, filterOffers, focusExpired, isOfferKind, offerKindCounts, offersFiltered, offersHidden, type OfferFilters, type OfferKindFilter } from "../lib/offersFilter";
 import type { TranslationKey } from "../i18n/en";
 
 const KIND_LABEL: Record<Exclude<OfferKindFilter, "all">, TranslationKey> = {
@@ -46,7 +46,14 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
   const handled = useRef(0);
   const flashTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!focus || !log || handled.current === focus.n) return;
+    if (!focus || handled.current === focus.n) return;
+    // An old click (the notice came long ago): drop it without touching the filters or the scroll.
+    if (focusExpired(focus.n, Date.now())) {
+      handled.current = focus.n;
+      onHandled?.();
+      return;
+    }
+    if (!log) return;
     const row = log.find((a) => a.appid === focus.appid);
     if (!row) return; // the list may still be loading; no match leaves the list as it is
     // The filters hide this row: clear them and wait for the next render, where the row is in the

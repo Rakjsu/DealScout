@@ -146,7 +146,11 @@ fn mask_after_marker(text: &str, marker: &str) -> String {
     let mut last = 0;
     while let Some(p) = lower[last..].find(marker) {
         let at = last + p;
-        let name_start = at + marker.len();
+        let mut name_start = at + marker.len();
+        // Escaped paths (Debug/JSON output) double the separators: `C:\\Users\\Name`.
+        while text[name_start..].starts_with('\\') {
+            name_start += 1;
+        }
         let name_len = text[name_start..]
             .find(['\\', '/', '"', '\'', '\n', '\r'])
             .unwrap_or(text.len() - name_start);
@@ -166,6 +170,104 @@ fn mask_after_marker(text: &str, marker: &str) -> String {
     }
     out.push_str(&text[last..]);
     out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Update steps (item 98)
+// ---------------------------------------------------------------------------------------------
+
+/// The installed app has no console, so the front end reports each step of an update here. The step
+/// is a closed set (never free text); only the failure detail is text, and it is cleaned first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateStep {
+    Found,
+    Click,
+    BackupSkipped,
+    Installing,
+    CheckFailed,
+    BackupFailed,
+    InstallFailed,
+}
+
+/// The most characters of a failure reason that reach the log.
+const MAX_DETAIL_CHARS: usize = 300;
+const MAX_VERSION_CHARS: usize = 32;
+
+/// One line, no control characters, paths/SteamID/keys masked, at most `MAX_DETAIL_CHARS` characters.
+/// Masking runs before the cut, so a path that is cut in half was never written in full.
+fn clean_detail(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let masked = sanitize(&flat);
+    if masked.chars().count() <= MAX_DETAIL_CHARS {
+        return masked;
+    }
+    let cut: String = masked.chars().take(MAX_DETAIL_CHARS).collect();
+    format!("{cut}...")
+}
+
+/// A version number as the log shows it: only characters a version has, or "?".
+fn clean_version(v: Option<&str>) -> String {
+    let v: String = v
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        .take(MAX_VERSION_CHARS)
+        .collect();
+    if v.is_empty() { "?".into() } else { v }
+}
+
+/// The log line for a step (without the level).
+fn update_line(
+    step: UpdateStep,
+    current: Option<&str>,
+    new: Option<&str>,
+    detail: Option<&str>,
+) -> String {
+    let (cur, new) = (clean_version(current), clean_version(new));
+    let why = clean_detail(detail.unwrap_or(""));
+    let why = if why.is_empty() {
+        "no detail".into()
+    } else {
+        why
+    };
+    match step {
+        UpdateStep::Found => format!("update: new version found: {new}"),
+        UpdateStep::Click => format!("update: user clicked update, current {cur}, new {new}"),
+        UpdateStep::BackupSkipped => {
+            format!("update: backup skipped, user chose to update anyway (new {new})")
+        }
+        UpdateStep::Installing => format!("update: starting download and install of {new}"),
+        UpdateStep::CheckFailed => format!("update: check failed: {why}"),
+        UpdateStep::BackupFailed => format!("update: backup before the update failed: {why}"),
+        UpdateStep::InstallFailed => format!("update: download or install of {new} failed: {why}"),
+    }
+}
+
+/// Writes one update step to the app log. Never fails: the update must not depend on the log.
+#[tauri::command]
+pub fn log_update_step(
+    step: UpdateStep,
+    current: Option<String>,
+    new_version: Option<String>,
+    detail: Option<String>,
+) {
+    let line = update_line(
+        step,
+        current.as_deref(),
+        new_version.as_deref(),
+        detail.as_deref(),
+    );
+    match step {
+        UpdateStep::CheckFailed | UpdateStep::BackupFailed | UpdateStep::InstallFailed => {
+            log::warn!("{line}")
+        }
+        _ => log::info!("{line}"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -586,6 +688,84 @@ mod tests {
     }
 
     #[test]
+    fn update_detail_is_one_short_clean_line() {
+        let d = clean_detail("boom\r\nsecond\tline\u{7}\u{0}end");
+        assert_eq!(d, "boom second line end");
+        let long = clean_detail(&"x".repeat(1000));
+        assert_eq!(long.chars().count(), MAX_DETAIL_CHARS + 3);
+        assert!(long.ends_with("..."));
+        // Multi-byte characters are cut on a character boundary.
+        let wide = clean_detail(&"\u{e9}".repeat(500));
+        assert_eq!(wide.chars().count(), MAX_DETAIL_CHARS + 3);
+    }
+
+    #[test]
+    fn update_detail_hides_paths_ids_and_keys() {
+        let d = clean_detail(
+            "os error 5: C:\\Users\\Some One\\AppData\\Local\\x\\a.db key=ABC123 id 76561190000000000",
+        );
+        assert!(!d.contains("Some One"), "{d}");
+        assert!(!d.contains("ABC123"), "{d}");
+        assert!(!d.contains("76561190000000000"), "{d}");
+        assert!(d.contains("%USERPROFILE%"), "{d}");
+        let d = clean_detail("failed to open c:/users/someone/x.msi and /home/someone/y");
+        assert!(!d.contains("someone"), "{d}");
+        // A path that ends the text, or sits in quotes.
+        assert!(!clean_detail("C:\\Users\\Zed").contains("Zed"));
+        // Escaped (doubled) separators, as in Debug/JSON output.
+        assert!(!clean_detail(r"open C:\\Users\\Zed\\AppData\\a.msi").contains("Zed"));
+        assert!(!sanitize(r"C:\\Users\\Zed\\x").contains("Zed"));
+        assert!(!clean_detail("open 'C:\\Users\\Zed\\f'").contains("Zed"));
+    }
+
+    #[test]
+    fn a_secret_past_the_cut_is_never_half_written() {
+        let text = format!("{} C:\\Users\\Zed\\file key=SECRETVALUE", "a".repeat(285));
+        let d = clean_detail(&text);
+        assert!(!d.contains("Zed") && !d.contains("SECRET"), "{d}");
+    }
+
+    #[test]
+    fn update_lines_per_step() {
+        use UpdateStep::*;
+        assert_eq!(
+            update_line(Found, None, Some("0.3.0"), None),
+            "update: new version found: 0.3.0"
+        );
+        assert_eq!(
+            update_line(Click, Some("0.2.8"), Some("0.3.0"), None),
+            "update: user clicked update, current 0.2.8, new 0.3.0"
+        );
+        assert!(update_line(BackupSkipped, Some("0.2.8"), Some("0.3.0"), None).contains("anyway"));
+        assert!(update_line(Installing, None, Some("0.3.0"), None).contains("0.3.0"));
+        assert_eq!(
+            update_line(CheckFailed, None, None, Some("no network\nat x")),
+            "update: check failed: no network at x"
+        );
+        assert!(update_line(BackupFailed, None, None, None).ends_with("no detail"));
+        assert!(update_line(InstallFailed, None, Some("1.0"), Some("bad")).ends_with("bad"));
+    }
+
+    #[test]
+    fn versions_are_restricted_to_version_characters() {
+        assert_eq!(clean_version(Some("1.2.3-beta+4")), "1.2.3-beta+4");
+        assert_eq!(clean_version(Some("1.2\n C:\\Users\\x")), "1.2CUsersx");
+        assert_eq!(clean_version(None), "?");
+        assert_eq!(clean_version(Some("")), "?");
+        assert_eq!(
+            clean_version(Some(&"9".repeat(100))).len(),
+            MAX_VERSION_CHARS
+        );
+    }
+
+    #[test]
+    fn the_step_is_a_closed_set() {
+        let ok: UpdateStep = serde_json::from_str("\"backupSkipped\"").unwrap();
+        assert_eq!(ok, UpdateStep::BackupSkipped);
+        assert!(serde_json::from_str::<UpdateStep>("\"anything else\"").is_err());
+    }
+
+    #[test]
     fn utc_stamp_formats_known_instants() {
         assert_eq!(utc_stamp(0), "1970-01-01 00:00:00");
         assert_eq!(utc_stamp(1_000_000_000), "2001-09-09 01:46:40");
@@ -627,6 +807,7 @@ mod tests {
                 at_low: None,
                 price_at: None,
                 throttled_in_a_row: 0,
+                wishlist_on_sale: None,
             }),
             last_scan: Some(ScanBrief {
                 at: 1_797_000_000,

@@ -50,6 +50,15 @@ const PRICE_AGE: i64 = 3600;
 fn price_age(fresh: bool) -> i64 {
     if fresh { 0 } else { PRICE_AGE }
 }
+/// Seasonal-sale start check (item 94): this long after a sale starts (seconds), one extra check
+/// runs so prices are not hours behind the start.
+pub const SALE_CHECK_DELAY: i64 = 12 * 60;
+/// A sale that started longer ago than this gets no extra check and no forced fresh prices.
+const SALE_CHECK_WINDOW: i64 = 24 * 3600;
+/// Most sale starts the front may send (the calendar has a handful of seasonal sales).
+pub const MAX_SALE_STARTS: usize = 16;
+/// Plausible Unix seconds of a sale start (2020-09-13 .. 2100-01-01).
+const SALE_START_RANGE: std::ops::RangeInclusive<i64> = 1_600_000_000..=4_102_444_800;
 /// GG.deals quota: history is looked up for at most this many on-sale items per check.
 const MAX_LOW_LOOKUPS: usize = 500;
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
@@ -161,6 +170,12 @@ pub struct CheckSummary {
     /// Consecutive checks that ended on a Steam pause (429); drives the back-off in `next_due`.
     #[serde(default)]
     pub throttled_in_a_row: u32,
+    /// Priced, non-muted WISHLIST items with a discount in this check (item 94; `on_sale` also counts
+    /// missing DLCs). None when the wishlist could not be read, and in summaries saved before this
+    /// field existed. There is no wishlist "lowest price" count: the history is only looked up for
+    /// items that have not alerted it yet (and within the budget), so such a count would be wrong.
+    #[serde(default)]
+    pub wishlist_on_sale: Option<u32>,
 }
 
 /// Decides the alert for one item and its new remembered state. First sighting (or a currency
@@ -1456,13 +1471,67 @@ pub fn next_due(last: Option<&CheckSummary>, hours: u32) -> i64 {
     }
 }
 
+/// Checks the start times (Unix seconds) the front sends: few, plausible; sorted, without repeats.
+pub fn sanitize_sale_starts(mut starts: Vec<i64>) -> AppResult<Vec<i64>> {
+    if starts.len() > MAX_SALE_STARTS || starts.iter().any(|s| !SALE_START_RANGE.contains(s)) {
+        return Err(AppError::InvalidInput);
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    Ok(starts)
+}
+
+/// When the next check is due with the seasonal-sale rule (item 94): the usual `next_due`, or
+/// `start + SALE_CHECK_DELAY` of a confirmed sale when that comes first and the last check is older
+/// than it. Never moves up a Steam pause (429), and ignores a sale that started over 24 h ago. Once
+/// a check has run after that instant the usual rule applies again (also after a failure).
+pub fn next_due_with_sales(
+    last: Option<&CheckSummary>,
+    hours: u32,
+    starts: &[i64],
+    now: i64,
+) -> i64 {
+    let base = next_due(last, hours);
+    let Some(l) = last else { return base };
+    if l.error.as_ref().is_some_and(|e| e.code == RATE_LIMITED) {
+        return base;
+    }
+    starts
+        .iter()
+        .map(|s| s + SALE_CHECK_DELAY)
+        .filter(|t| l.at < *t && now - (t - SALE_CHECK_DELAY) < SALE_CHECK_WINDOW)
+        .fold(base, i64::min)
+}
+
+/// Whether a periodic check must refetch prices instead of reusing the 1 h cache (item 94): a sale
+/// started less than 24 h ago and the last good prices are older than its start + the delay.
+pub fn sale_needs_fresh(last: Option<&CheckSummary>, starts: &[i64], now: i64) -> bool {
+    let price_at = last.and_then(|l| l.price_at).unwrap_or(0);
+    starts
+        .iter()
+        .any(|s| *s <= now && now - s < SALE_CHECK_WINDOW && price_at < s + SALE_CHECK_DELAY)
+}
+
 #[derive(Default)]
 pub struct WatchState {
     running: AtomicBool,
+    /// Start of the confirmed seasonal sales (Unix seconds), sent by the front at startup. Memory only.
+    sale_starts: std::sync::Mutex<Vec<i64>>,
 }
 impl WatchState {
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
+    }
+    pub fn sale_starts(&self) -> Vec<i64> {
+        self.sale_starts
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+    pub fn set_sale_starts(&self, starts: Vec<i64>) {
+        if let Ok(mut g) = self.sale_starts.lock() {
+            *g = starts;
+        }
     }
 }
 struct Running<'a>(&'a AtomicBool);
@@ -1537,11 +1606,13 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let steam_id = db.get_setting("steam_id")?;
     let has_account = steam_id.is_some();
     let mut wishlist: HashSet<u32> = HashSet::new();
+    let mut wishlist_read = false;
     // Position in Steam's own wishlist order (1 = first), for the "always alert my first N" rule.
     let mut priorities: HashMap<u32, u32> = HashMap::new();
     if let Some(steamid) = steam_id {
         match steam.wishlist_entries(db, &steamid, fresh).await {
             Ok(w) => {
+                wishlist_read = true;
                 wishlist.extend(w.iter().map(|e| e.appid));
                 priorities.extend(priority_ranks(&w));
                 ids.extend(w.iter().map(|e| e.appid));
@@ -1682,6 +1753,7 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let mut fresh = fresh;
     fresh.sort_by(|a, b| new_alert_order(a, b));
     (s.on_sale, s.at_low) = (Some(0), Some(0));
+    s.wishlist_on_sale = wishlist_read.then_some(0);
     for d in fresh {
         let Some(p) = &d.price else { continue };
         s.checked += 1;
@@ -1695,6 +1767,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             let (on_sale, at_low) = sale_flags(p.discount_percent, p.final_, low);
             *s.on_sale.get_or_insert(0) += u32::from(on_sale);
             *s.at_low.get_or_insert(0) += u32::from(at_low);
+            if wishlist.contains(&d.appid)
+                && let Some(n) = s.wishlist_on_sale.as_mut()
+            {
+                *n += u32::from(on_sale);
+            }
         }
         let budget = if seen.contains(&d.appid) && !prev.contains_key(&d.appid) {
             &mut no_new_alerts
@@ -1981,7 +2058,9 @@ async fn tick(app: &AppHandle) {
     crate::cleanup::auto(app).await;
     let db = app.state::<Db>();
     let hours = interval_hours(&db).unwrap_or(DEFAULT_HOURS);
-    let due = next_due(last_summary(&db).ok().flatten().as_ref(), hours);
+    let last = last_summary(&db).ok().flatten();
+    let starts = app.state::<WatchState>().sale_starts();
+    let due = next_due_with_sales(last.as_ref(), hours, &starts, now());
     let wait = due - now();
     if wait > 0 {
         tokio::time::sleep(Duration::from_secs(wait.min(MAX_SLEEP) as u64)).await;
@@ -1992,7 +2071,9 @@ async fn tick(app: &AppHandle) {
         tokio::time::sleep(BUSY_RETRY).await;
         return;
     }
-    if let Err(e) = run_and_emit(app, false).await {
+    // Around a seasonal sale's start the cached prices may predate it: refetch them (item 94).
+    let fresh = sale_needs_fresh(last.as_ref(), &starts, now());
+    if let Err(e) = run_and_emit(app, fresh).await {
         log::warn!("price check skipped: {e}");
         tokio::time::sleep(BUSY_RETRY).await;
     }
@@ -3802,5 +3883,172 @@ mod tests {
         let old =
             r#"{"appid":1,"name":"G","kind":"sale","discount":40,"price":2000,"currency":"BRL"}"#;
         assert_eq!(serde_json::from_str::<Alert>(old).unwrap().low_price, None);
+    }
+
+    // ---- Item 94: check right after a seasonal sale starts ----
+
+    const START: i64 = 1_800_000_000;
+    const TARGET: i64 = START + SALE_CHECK_DELAY;
+    fn good(at: i64) -> CheckSummary {
+        CheckSummary {
+            at,
+            checked: 10,
+            price_at: Some(at),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn before_the_start_the_check_is_scheduled_for_start_plus_delay() {
+        let last = good(START - 3600);
+        let base = next_due(Some(&last), 6);
+        assert!(base > TARGET);
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[START], START - 600),
+            TARGET
+        );
+    }
+
+    #[test]
+    fn inside_the_window_a_check_before_the_target_still_wants_it() {
+        let last = good(START + 60);
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[START], START + 120),
+            TARGET
+        );
+        // A past target is due right now (the app was closed at the start).
+        let late = good(START - 3600);
+        assert_eq!(
+            next_due_with_sales(Some(&late), 6, &[START], START + 7200),
+            TARGET
+        );
+    }
+
+    #[test]
+    fn already_checked_after_the_target_uses_the_normal_rule() {
+        let last = good(TARGET + 5);
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[START], TARGET + 10),
+            next_due(Some(&last), 6)
+        );
+    }
+
+    #[test]
+    fn a_failed_extra_check_waits_the_normal_retry_not_a_loop() {
+        let failed = CheckSummary {
+            at: TARGET + 5,
+            error: Some(AppError::coded(Code::Network, None, "x").info()),
+            ..Default::default()
+        };
+        assert_eq!(
+            next_due_with_sales(Some(&failed), 6, &[START], TARGET + 10),
+            TARGET + 5 + RETRY_AFTER_FAILURE
+        );
+    }
+
+    #[test]
+    fn a_steam_pause_is_never_moved_up() {
+        let paused = CheckSummary {
+            at: START - 10,
+            error: Some(
+                AppError::SteamRateLimited {
+                    until: START + 3000,
+                }
+                .info(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(
+            next_due_with_sales(Some(&paused), 6, &[START], START),
+            next_due(Some(&paused), 6)
+        );
+    }
+
+    #[test]
+    fn a_sale_started_over_a_day_ago_adds_nothing() {
+        let last = good(START - 100);
+        let now = START + 24 * 3600 + 1;
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[START], now),
+            next_due(Some(&last), 6)
+        );
+    }
+
+    #[test]
+    fn several_sales_use_the_earliest_pending_target() {
+        let last = good(START - 100);
+        let later = START + 100 * 24 * 3600;
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[later, START], START),
+            TARGET
+        );
+        // The first one is done, so the second one (still ahead) is the target.
+        let done = good(TARGET + 1);
+        assert_eq!(
+            next_due_with_sales(Some(&done), 6, &[START, TARGET + 100], TARGET + 2),
+            next_due(Some(&done), 6).min(TARGET + 100 + SALE_CHECK_DELAY)
+        );
+    }
+
+    #[test]
+    fn no_sales_or_no_previous_check_keep_the_normal_rule() {
+        let last = good(START);
+        assert_eq!(
+            next_due_with_sales(Some(&last), 6, &[], START),
+            next_due(Some(&last), 6)
+        );
+        assert_eq!(next_due_with_sales(None, 6, &[START], START), 0);
+    }
+
+    #[test]
+    fn fresh_prices_when_the_last_good_ones_predate_the_start_plus_delay() {
+        let old = good(START - 600);
+        assert!(sale_needs_fresh(Some(&old), &[START], TARGET));
+        // A retry after a failure: price_at did not move, so it stays fresh.
+        let failed = CheckSummary {
+            at: TARGET,
+            price_at: Some(START - 600),
+            error: Some(AppError::coded(Code::Network, None, "x").info()),
+            ..Default::default()
+        };
+        assert!(sale_needs_fresh(Some(&failed), &[START], TARGET + 1800));
+        assert!(sale_needs_fresh(None, &[START], TARGET));
+        // Prices fetched after the target are fine, and so is no sale, a future one, or an old one.
+        assert!(!sale_needs_fresh(Some(&good(TARGET)), &[START], TARGET + 5));
+        assert!(!sale_needs_fresh(Some(&old), &[], TARGET));
+        assert!(!sale_needs_fresh(Some(&old), &[START], START - 1));
+        assert!(!sale_needs_fresh(Some(&old), &[START], START + 24 * 3600));
+    }
+
+    #[test]
+    fn sale_starts_from_the_front_are_validated() {
+        assert_eq!(
+            sanitize_sale_starts(vec![START + 5, START, START]).unwrap(),
+            vec![START, START + 5]
+        );
+        assert!(sanitize_sale_starts(vec![]).unwrap().is_empty());
+        assert!(sanitize_sale_starts(vec![0]).is_err());
+        assert!(sanitize_sale_starts(vec![-1]).is_err());
+        assert!(sanitize_sale_starts(vec![5_000_000_000]).is_err());
+        let many: Vec<i64> = (0..=MAX_SALE_STARTS as i64).map(|i| START + i).collect();
+        assert!(sanitize_sale_starts(many).is_err());
+        let state = WatchState::default();
+        state.set_sale_starts(vec![START]);
+        assert_eq!(state.sale_starts(), vec![START]);
+    }
+
+    #[test]
+    fn an_old_summary_loads_without_the_wishlist_count() {
+        let old =
+            r#"{"at":5,"checked":1,"failed":0,"alerts":[],"error":null,"onSale":3,"atLow":1}"#;
+        let s: CheckSummary = serde_json::from_str(old).unwrap();
+        assert_eq!(s.wishlist_on_sale, None);
+        assert_eq!(s.on_sale, Some(3));
+        let json = serde_json::to_string(&CheckSummary {
+            wishlist_on_sale: Some(2),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(json.contains("\"wishlistOnSale\":2"));
     }
 }

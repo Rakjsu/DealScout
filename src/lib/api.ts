@@ -39,6 +39,9 @@ export type Settings = { steamId: string | null; region: string | null; hasSteam
 /** What a rejected command carries: `kind` is the coarse family, `code` the stable reason the UI translates. */
 export type AppError = ErrorInfo & { kind: string };
 
+/** The closed set of update steps the log accepts (mirrors diag::UpdateStep). */
+export type UpdateLogStep = "found" | "click" | "backupSkipped" | "installing" | "checkFailed" | "backupFailed" | "installFailed";
+
 export const api = {
   /** The target of the last notification click, once (the click may come before the UI listens). */
   takePendingOpen: () => invoke<unknown>("take_pending_open"),
@@ -76,12 +79,17 @@ export const api = {
   cleanCacheNow: () => invoke<CleanNow>("clean_cache_now"),
   /** The text to paste into a bug report (no keys, no SteamID). */
   getDiagnostics: () => invoke<string>("get_diagnostics"),
+  /** Writes one update step to the app log (item 98). The detail is cleaned and cut on the Rust side. */
+  logUpdateStep: (step: UpdateLogStep, current?: string, newVersion?: string, detail?: string) =>
+    invoke<void>("log_update_step", { step, current, newVersion, detail }),
   clearAlertLog: () => invoke<void>("clear_alert_log"),
   lastWishlist: () => invoke<WishlistResult | null>("last_wishlist"),
   scanProgress: () => invoke<ScanProgress | null>("scan_progress"),
   getWatch: () => invoke<WatchInfo>("get_watch"),
   saveWatch: (intervalHours: number, notify: boolean, keepInTray: boolean, cheaperPct: number) =>
     invoke<void>("save_watch", { intervalHours, notify, keepInTray, cheaperPct }),
+  /** Start (Unix seconds) of the confirmed seasonal sales: the backend runs one extra price check soon after each. */
+  setSaleStarts: (starts: number[]) => invoke<void>("set_sale_starts", { starts }),
   saveNotifySales: (on: boolean) => invoke<void>("save_notify_sales", { on }),
   checkNow: (fresh = false) => invoke<CheckSummary>("check_now", { fresh }),
   setTrayLabels: (open: string, offers: string, check: string, quit: string) => invoke<void>("set_tray_labels", { open, offers, check, quit }),

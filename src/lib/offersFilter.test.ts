@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_OFFER_FILTERS, filterOffers, offerKindCounts, offersFiltered, offersHidden } from "./offersFilter";
+import { DEFAULT_OFFER_FILTERS, FOCUS_TTL_MS, filterOffers, focusExpired, offerKindCounts, offersFiltered, offersHidden } from "./offersFilter";
 import type { LoggedAlert } from "./api";
 
 const row = (appid: number, name: string, kind: LoggedAlert["kind"]) =>
@@ -53,5 +53,16 @@ describe("offersHidden", () => {
   it("counts muted rows only when they would otherwise show", () => {
     expect(offersHidden(log, { query: "dark", kind: "all", hideMuted: true }, muted)).toEqual({ filtered: 2, muted: 1 });
     expect(offersHidden(log, { query: "", kind: "sale", hideMuted: true }, muted)).toEqual({ filtered: 2, muted: 0 });
+  });
+});
+
+describe("focusExpired", () => {
+  it("holds for 60 s, then lapses", () => {
+    expect(focusExpired(1_000, 1_000)).toBe(false);
+    expect(focusExpired(1_000, 1_000 + FOCUS_TTL_MS)).toBe(false);
+    expect(focusExpired(1_000, 1_000 + FOCUS_TTL_MS + 1)).toBe(true);
+  });
+  it("a stamp in the future is not expired", () => {
+    expect(focusExpired(5_000, 1_000)).toBe(false);
   });
 });

@@ -2,8 +2,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { api } from "./api";
+import { api, type UpdateLogStep } from "./api";
 import { FIRST_CHECK_DELAY_MS, TICK_MS, progressPercent, readLastNotified, saveLastNotified, shortNotes, shouldCheck, shouldNotifyVersion } from "./updater";
+
+/** Longest wait for the log write; the update never waits longer on it. */
+const LOG_WAIT_MS = 1500;
+
+/** The reason of a failure as short text (the Rust side cleans and cuts it). */
+function reasonOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Writes an update step to the app log. Never throws and never waits long: the update must not depend on it. */
+async function logStep(step: UpdateLogStep, current?: string, next?: string, detail?: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      api.logUpdateStep(step, current, next, detail),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, LOG_WAIT_MS); }),
+    ]);
+  } catch { /* ignored on purpose */ }
+  finally { clearTimeout(timer); }
+}
 
 export type UpdaterState = {
   /** null until the backend answered. false: no real signing key yet, so updates are off. */
@@ -47,6 +67,11 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
   const busy = useRef(false);
   const lastNotified = useRef<string | null>(readLastNotified());
   const lastCheckAt = useRef<number | null>(null);
+  const versionRef = useRef("");
+  versionRef.current = version;
+  // To keep the log short: a found version is logged once, and a repeated check failure (no network, hourly) only the first time.
+  const loggedFound = useRef<string | null>(null);
+  const lastCheckFailure = useRef<string | null>(null);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
@@ -59,8 +84,13 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
     try {
       const { check: checkUpdate } = await import("@tauri-apps/plugin-updater");
       const found = await checkUpdate();
+      lastCheckFailure.current = null;
       if (!found) { update.current = null; setAvailable(null); setUpToDate(true); setError(null); return; }
       update.current = found;
+      if (loggedFound.current !== found.version) {
+        loggedFound.current = found.version;
+        void logStep("found", versionRef.current, found.version);
+      }
       setAvailable({ version: found.version, notes: shortNotes(found.body) });
       setUpToDate(false);
       setError(null);
@@ -75,6 +105,11 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
       }
     } catch (e) {
       console.warn("update check failed", e);
+      const why = reasonOf(e);
+      if (lastCheckFailure.current !== why) {
+        lastCheckFailure.current = why;
+        void logStep("checkFailed", versionRef.current, undefined, why);
+      }
       if (manual) setError("check");
     } finally {
       busy.current = false;
@@ -102,15 +137,21 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
     const u = update.current;
     if (!u || busy.current) return;
     busy.current = true;
+    const cur = versionRef.current;
+    const next = u.version;
+    // The screen answers the click first; the log may take a moment.
     setInstalling(true);
     setError(null);
     setPercent(null);
+    await logStep("click", cur, next);
+    if (skipBackup) await logStep("backupSkipped", cur, next);
     if (!skipBackup) {
       setBackingUp(true);
       try {
         await api.ensureUpdateBackup();
       } catch (e) {
         console.warn("backup before the update failed", e);
+        await logStep("backupFailed", cur, next, reasonOf(e));
         setError("backup");
         setInstalling(false);
         setBackingUp(false);
@@ -119,6 +160,8 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
       }
       setBackingUp(false);
     }
+    // Written before the download: on Windows the installer closes the app, so nothing after it is certain to run.
+    await logStep("installing", cur, next);
     try {
       let done = 0;
       let total: number | null = null;
@@ -130,6 +173,7 @@ export function useUpdater(notify: { title: (v: string) => string; body: (v: str
       await relaunch();
     } catch (e) {
       console.warn("update install failed", e);
+      await logStep("installFailed", cur, next, reasonOf(e));
       setError("install");
       setInstalling(false);
       setPercent(null);

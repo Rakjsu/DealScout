@@ -22,6 +22,8 @@ export type CheckSummary = {
   onSale?: number | null; atLow?: number | null;
   /** When prices were last fetched (a failed attempt does not move it); absent in old saves. */
   priceAt?: number | null;
+  /** Non-muted wishlist items on sale in this check (not missing DLCs); null when the wishlist was not read, absent in old saves. */
+  wishlistOnSale?: number | null;
 };
 export type WatchInfo = {
   intervalHours: number; notify: boolean; keepInTray: boolean; notifySales: boolean; cheaperPct: number; minAlertDiscount: number; minDlcAlertDiscount: number | null; topPriorityAlways: number; running: boolean;

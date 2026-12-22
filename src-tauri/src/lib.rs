@@ -315,6 +315,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::save_notify_sales,
+            commands::set_sale_starts,
             commands::get_extra_cost,
             commands::save_extra_cost,
             commands::save_api_key,
@@ -355,7 +356,8 @@ pub fn run() {
             cleanup::clean_cache_now,
             updater::updater_enabled,
             diag::open_log_dir,
-            diag::get_diagnostics
+            diag::get_diagnostics,
+            diag::log_update_step
         ])
         .run(context)
         .expect("error while running DealScout");

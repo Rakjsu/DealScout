@@ -44,3 +44,11 @@ export function offersHidden(log: LoggedAlert[], f: OfferFilters, isMuted: (appi
   const withMuted = filterOffers(log, { ...f, hideMuted: false }, isMuted);
   return { filtered: log.length - withMuted.length, muted: withMuted.length - filterOffers(log, f, isMuted).length };
 }
+
+/** A notification click only matters for this long: a request left behind (the Offers tab was never opened) must not act on a later visit. */
+export const FOCUS_TTL_MS = 60_000;
+
+/** True when a focus request made at `n` (ms) is too old to act on at `now`. A request stamped in the future is not expired. */
+export function focusExpired(n: number, now: number, ttlMs = FOCUS_TTL_MS): boolean {
+  return now - n > ttlMs;
+}
