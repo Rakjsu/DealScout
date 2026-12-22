@@ -1,6 +1,6 @@
 # DealScout — Recomendações
 
-Refeita em 21/12/2026 (3ª vez): entraram os itens 86 a 96, conferidos no código atual.
+Refeita em 22/12/2026 (4ª vez), depois da v0.4.0: entraram os itens 108 a 116, conferidos no código atual e com os números reais de uso.
 Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiado. Esforço: P pequeno · M médio · G grande. Os números são fixos e nunca são reaproveitados; use-os para pedir ("faz a 77 e a 79").
 
 ## ⭐ Minha recomendação: fazer nesta ordem
@@ -14,8 +14,13 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 5º | **88 + 89** | Ver no app: "a R$ X do menor preço" num aviso de promoção, e o aviso de checagem parada (só num caso real: sem rede ou chave inválida por um tempo) | Já instalado: a v0.2.6 atualizou e abriu bem em 21/12/2026. Falta ver o 88 no próximo aviso de promoção de item com dado do GG.deals; o 89 só quando a checagem quebrar. |
 | 6º | **94 + 97 + 98** | Ver o aviso "Última chamada" da Promoção de Inverno em 03/01/2027; a checagem na virada, na Promoção de Primavera (18/03/2027); e as linhas `update:` no log na próxima atualização | Já está pronto; cada parte aparece sozinha na sua data. O 97 é um caso raro, sem o que testar. |
 | 7º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 8º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
-| 9º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
+| 8º | **108 + 109** | Desejos que nunca são comparados com outras lojas, e a lista guardada que fica velha | São defeitos: hoje 382 desejos ficam fora de um aviso, sem você saber. |
+| 9º | **112 + 113** | "Vou comprar" e orçamento | Úteis já nesta Promoção de Inverno, que vai até 04/01. |
+| 10º | **110 + 111** | Busca de DLCs velha e idade do preço de outras lojas | Pequenos; mostram o que hoje fica escondido. |
+| 11º | **115 + 114** | Proteção do repositório e aviso do calendário | Pequenos e fora do app. |
+| 12º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
+| 13º | **116** | Testes de `watch.rs` em arquivo próprio | Só manutenção; depois do 108 a 110. |
+| 14º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
 
@@ -46,12 +51,17 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
+| 108 | ⬜ | **Defeito.** Comparar com outras lojas todos os desejos, em rodízio, em vez de cortar sempre os mesmos. Cada checagem consulta no máximo 500 itens no GG.deals; os itens em promoção entram primeiro e o que sobra vai para os outros desejos **em ordem de número da Steam**, então os de número maior (os jogos mais novos) nunca entram. Trocar pela ordem de quem está há mais tempo sem consulta (o carimbo do item 78, gravado também para estes), com uma cota mínima reservada para a lista de desejos, e mostrar em Configurações "N desejos ainda sem comparar". Hoje: `src-tauri/src/watch.rs` `cheaper_extra_ids` (`sort_unstable` + `truncate`), o corte só vai para o log, e `store_lookup_at` só roda para os itens em promoção. Limites: não aumenta as consultas; com ~138 vagas por checagem, todos passam em ~30 h; se as promoções ocuparem as 500 vagas, só a cota mínima garante o rodízio. | Hoje 382 dos 689 desejos ficam de fora em toda checagem, então o aviso "mais barato fora da Steam" nunca dispara para eles. | P-M |
+| 111 | ⬜ | Levar a idade do preço de outras lojas para onde se decide: um texto curto na linha ("há 2 dias") quando passou de 6 h, e a hora no aviso "mais barato fora da Steam". O painel Comparar já mostra "Preços de {data}" (`src/lib/ComparePanel.tsx`, `fetchedAtOf` em `src/lib/compare.ts`); falta na linha fechada e na notificação, que precisa de um campo novo no aviso. Fazer depois do 108. | Saber se o preço da outra loja ainda vale antes de ir comprar: 710 dos 1.619 guardados têm mais de um dia. | P-M |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. **Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código; apagar `sources/augmented.rs` e as fixtures `augmented_*.json`).** | Liga o preço em cada loja e os cupons automáticos das lojas. | P |
 | 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. | G |
 
 ## C. Avisos e checagem
 
-Nada pendente.
+| Nº | ✓ | O que faz | O que melhora | Esforço |
+|---|---|---|---|---|
+| 109 | ⬜ | **Defeito.** A checagem automática passa a manter em dia a lista de desejos guardada. Ela já lê a lista da Steam a cada 6 h, mas não guarda: só o botão "Atualizar lista da Steam" guarda (`src-tauri/src/commands.rs`, `get_wishlist` → `save_last`), e é essa cópia que Melhores ofertas, os pacotes (95) e a própria tela usam (`best_deals_from`, `wishlist_bundles_from`). Gravar no fim de `check_into`, só quando a leitura deu certo e não veio vazia, no mesmo formato e ordem da tela. | Jogo que você põe ou tira da lista na Steam aparece ou some sozinho nas telas, e a ordem da Steam e a data de entrada funcionam sem precisar clicar. | P-M |
+| 110 | ⬜ | Avisar quando a última busca de DLCs está velha: faixa em Melhores ofertas e na aba DLCs, "A última busca foi há N dias; DLCs novas e pacotes de DLC não estão sendo vigiados", com o botão da busca. Depois de 14 dias o app para de avisar pacotes de DLC sem dizer nada (`BUNDLE_SCAN_MAX_AGE` e `scan_fresh_for_bundles` em `src-tauri/src/watch.rs`; `src/pages/MissingDlcs.tsx` só mostra a data). Limites: a busca continua manual, por causa da verificação de posse; o prazo precisa vir do Rust para não ficar em dois lugares. | Você entende por que parou de receber avisos de DLC, em vez de perder oferta sem saber. | P |
 
 ## D. Lista de desejos e telas
 
@@ -59,11 +69,17 @@ Avaliação de layout e velocidade de 21/12/2026, na versão de produção com b
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
+| 112 | ⬜ | "Vou comprar": a seleção de Melhores ofertas passa a sobreviver ao fechar o app, com o total e a economia à vista, e a "Última chamada" (94) diz quantos dos marcados ainda estão em promoção. Hoje a seleção só existe na memória (`src/pages/Deals.tsx`, `src/lib/selection.ts`) e some ao trocar de aba. Guardar numa setting (entra no backup e na restauração sozinha); marca de item que saiu da promoção fica apagada, não some. | Escolher com calma ao longo dos dias, até a promoção acabar em 04/01, sem recomeçar. | M |
+| 113 | ⬜ | Orçamento: em Melhores ofertas, "tenho R$ X" marca sozinho uma combinação que cabe no valor: primeiro a sua ordem na Steam, depois os que estão no menor preço, depois a maior economia. Mostra "R$ 148,60 de R$ 150,00 · 6 itens" e você ajusta. Precisa levar a ordem da Steam até essa tela (`BestDeal` em `src-tauri/src/commands.rs` não tem `priority`) e depende do 109 e do 112; por padrão usa só a lista de desejos, sem DLCs. Limites: é sugestão, não mexe no carrinho; conta explicável, sem prometer a combinação perfeita. | Transforma "R$ 150 e 362 promoções" numa lista pronta para conferir. | M-G |
 | 107 | ⬜ | Sobras do layout novo em janela estreita (720 a 900 px): nas DLCs comparadas o seletor de avisos fica cortado e a tabela rola de lado dentro do cartão; nomes quebram em 3 ou 4 linhas. No índice de Configurações, Cache e Diagnóstico não ficam marcados ao rolar. | Só aparece com a janela bem menor que a padrão. | P-M |
 
 ## E. Robustez e manutenção
 
-Nada pendente.
+| Nº | ✓ | O que faz | O que melhora | Esforço |
+|---|---|---|---|---|
+| 114 | ⬜ | Aviso antes de o calendário de promoções acabar: uma tarefa mensal no GitHub abre um pedido único quando a última promoção sazonal do `src/lib/steamSales.ts` estiver perto do fim. O calendário é mantido à mão e termina em 08/07/2027. Limites: não busca as datas; só lembra. O app já avisa, mas só depois de acabar. | A checagem na virada e a "Última chamada" (94) não param em silêncio na segunda metade de 2027. | P |
+| 115 | ⬜ | Cuidar do repositório público: ligar a proteção gratuita do GitHub contra envio de chaves e senhas (`secret scanning` e `push protection`, hoje desligadas) e os alertas de segurança do Dependabot, preencher a descrição e os assuntos (vazios) e um `SECURITY.md` curto. São configurações da sua conta: só com o seu OK. | Uma chave é barrada antes de ir para o GitHub; hoje o `gitleaks` só percebe depois. | P |
+| 116 | ⬜ | Mover os testes de `src-tauri/src/watch.rs` (2.055 das 4.279 linhas) para um arquivo próprio, sem mudar nada no app. Fazer depois do 108, 109 e 110, que mexem no mesmo arquivo. | Nada muda para você; mexer na checagem fica mais seguro. | P-M |
 
 ---
 
@@ -84,6 +100,15 @@ Nada pendente.
 ## ◐ Item 36 — falta um caso real de "em breve"
 - **O que está feito:** a consulta de detalhes da Steam traz a data de lançamento; DLCs e itens da lista de desejos não lançados mostram "Em breve" com a data (ou o texto da Steam), e pré-venda mostra o preço e "Pré-venda · Lança em …". Não entram em totais, pacotes, passes nem "Comparar todos". Há o filtro "Esconder 'em breve'". A checagem automática avisa "Lançou: {nome}" quando o item sai (primeira vez só anota; silenciado não avisa).
 - **O que falta:** hoje nenhum item seu está "em breve" (0 de 4.392), então o selo e o aviso ainda não foram vistos num caso real.
+
+## Avaliadas e deixadas de fora (22/12/2026)
+
+- **"Compre agora" ou "espere"** e frequência de promoção: o app tem 3 dias de histórico próprio; seria palpite. Reabrir com 60 dias ou mais.
+- **Descobrir DLCs novas sem a busca manual:** sem verificar a posse, avisaria de DLC que você já tem.
+- **Avisar só em um PC:** já dá, desligando "Mostrar notificações" no outro.
+- **Aviso no celular:** exigiria mandar seus dados a um serviço de fora e não funciona com o PC desligado.
+- **Juntar os dois PCs em vez de restaurar:** ainda não há silenciados nem ajustes diferentes para juntar.
+- **Diário de compras:** o app não sabe quanto você pagou nem se comprou.
 
 ## Já feito
 Itens 1 a 28, 32, 37, 38, 41, 44 a 72, 74 e 79 a 84, 86, 87, 90 a 93, 95, 96 e 99 a 106 (o 29 segue em teste, acima; o 2 entrou no 45 e o 42 saiu junto com os cupons manuais). Os detalhes estão no histórico do git (`git log -- docs/recomendacoes.md`). O 74 (atualização automática) entrou na v0.2.0 e foi confirmado de ponta a ponta em 20/12/2026: o app 0.2.0 achou a v0.2.1, baixou, instalou e reabriu sozinho (como lançar: `docs/release.md`). O 79 (custo extra fora da Steam) e o 80 (aviso de promoção sazonal) vieram na v0.2.2, conferidos no app em 20/12/2026. O 81 (piso de desconto e modo por item) e o 82 (ordem e data da lista da Steam) vieram na v0.2.3, conferidos no app em 20/12/2026. O 83 (dica e "Ver ofertas" na bandeja) e o 84 (idade dos preços e "Atualizar preços") vieram na v0.2.4, conferidos no app em 21/12/2026. Descartados: 30, 34 e 35 (e preço-alvo e cupons manuais). O 86 (total e economia da lista de desejos e da seleção) e o 87 (seletor de avisos em cada DLC) entraram na v0.2.5 e foram conferidos no app em 21/12/2026. O 90 (preço máximo e esconder "em breve" na Lista de desejos) e o 91 (busca, tipo de aviso e silenciados em Ofertas encontradas) entraram na v0.2.7 e foram conferidos no app em 21/12/2026. O 92 (desconto mínimo próprio para DLCs) entrou na v0.2.8 e foi conferido no app em 21/12/2026. O 93 (backup antes de atualizar e versão do banco) entrou na v0.2.8, e o layout novo (100 a 104 e 106: listas rápidas e compactas, topo, comparação, Configurações e acessibilidade) na v0.3.0; conferidos no app em 21/12/2026. O 99 (contagem certa de "no menor preço") e o 105 (DLCs com um jogo por linha) entraram na v0.3.1 e foram conferidos no app em 22/12/2026. O 95 (pacotes da Steam para a lista de desejos) e o 96 (segunda pasta de backup e restaurar pela tela) entraram na v0.4.0 e foram conferidos no app em 22/12/2026. Manutenção em 22/12/2026: TypeScript 7, jsdom 31 e as ações do GitHub (checkout 7, setup-node 7, gitleaks 3, tauri-action 1) atualizadas depois de um lançamento de ensaio.
