@@ -52,6 +52,9 @@ Repositório > Settings > Secrets and variables > Actions > New repository secre
    texto do rascunho depois **não** muda o que o app mostra (para mudar, corrija os commits e refaça a tag).
    O workflow também falha de propósito se a chave pública em `tauri.conf.json` ainda for o placeholder.
 
+Desde o tauri-action v1, os endereços dentro do `latest.json` são `api.github.com/.../releases/assets/<id>`
+(antes, `releases/download/<tag>/...`); o atualizador do app aceita os dois.
+
 O `latest.json` só vale depois que o rascunho é publicado: `releases/latest` ignora rascunhos, então
 ninguém recebe a atualização antes disso.
 
