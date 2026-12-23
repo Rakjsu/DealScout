@@ -1,0 +1,41 @@
+# Reminds a person to add new dates to src/lib/steamSales.ts before the Steam sales calendar runs out
+# (item 114): opens ONE issue 90 days before the last seasonal sale ends. See scripts/calendarReminder.mjs.
+#
+# Monthly, and also on every push to main: in a public repository GitHub turns scheduled workflows off
+# after 60 days without activity, so the schedule alone could stop in silence.
+# To try it without opening anything: Actions > sales-calendar > Run workflow (dry run is the default).
+name: sales-calendar
+on:
+  schedule:
+    - cron: "23 12 1 * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      today:
+        description: "Pretend it is this day (YYYY-MM-DD, dry run only); empty = today"
+        default: ""
+      dry_run:
+        description: "Only say what it would open"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  issues: write
+# Two runs at once could both find no issue and open two.
+concurrency: sales-calendar
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: node scripts/calendarReminder.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TODAY: ${{ inputs.today }}
+          DRY_RUN: ${{ inputs.dry_run }}

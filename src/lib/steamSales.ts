@@ -11,7 +11,9 @@
  *  - `nameKey`: add the name to `src/i18n/en.ts` and `pt-BR.ts` (`sales.name.<id>`).
  *  - `kind`: `seasonal_sale` is shown in the banner; fests and Next Fest only in the full calendar.
  * Last checked against the page on 2026-12-20. Remove entries that are long past when convenient.
- * When every event has ended the screen says the calendar needs an update.
+ * When every event has ended the screen says the calendar needs an update; before that,
+ * `scripts/calendarReminder.mjs` (a GitHub job) opens an issue. That script runs this file with plain
+ * Node, so keep it free of enums and of imports that are not `import type`.
  */
 import type { TranslationKey } from "../i18n/en";
 
