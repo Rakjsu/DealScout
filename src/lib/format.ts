@@ -3,6 +3,12 @@ export function formatWhen(secs: number, locale: string): string {
   return new Date(secs * 1000).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
+/** Unix seconds as day and time without the year ("22/12 14:30"): for text read later, so no "today". */
+export function formatDayTime(secs: number, locale: string): string {
+  const d = new Date(secs * 1000);
+  return `${d.toLocaleDateString(locale, { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 /**
  * A short, one-line moment for list rows: "today 20:13", "yesterday 09:40", "20/12 18:05", and with
  * the year when it is not this one. Words come from the locale (Intl), so no extra strings.

@@ -202,7 +202,13 @@ pub struct CompareResult {
     itad_error: Option<ErrorInfo>,
     // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
     via_augmented: bool,
+    /// How long (seconds) a stored answer counts as fresh; older shown prices say how old they are (item 111).
+    fresh_secs: i64,
 }
+
+/// The three sources keep prices for the same time (a test keeps them equal), so one number says
+/// when a shown price has aged.
+const COMPARE_FRESH_SECS: i64 = crate::sources::ggdeals::PRICE_TTL;
 
 /// Upper bound per call: a whole wishlist, not the whole DLC list (GG.deals quota).
 // Keep in sync with MAX_COMPARE_IDS in src/lib/completeCost.ts.
@@ -306,6 +312,7 @@ pub async fn compare_prices(
         ggdeals_error,
         itad_error,
         via_augmented,
+        fresh_secs: COMPARE_FRESH_SECS,
     })
 }
 
@@ -798,6 +805,10 @@ pub struct WatchInfo {
     last: Option<watch::CheckSummary>,
     /// Unix seconds; 0 = as soon as the app has been open for a minute and a half.
     next_due: i64,
+    /// Unix seconds of the last saved DLC scan; 0 = none, or not known (item 110).
+    scanned_at: i64,
+    /// Seconds after which a scan counts as old: the same number the bundle alerts use.
+    scan_max_age: i64,
 }
 
 #[tauri::command]
@@ -819,6 +830,8 @@ pub fn get_watch(db: State<'_, Db>, w: State<'_, watch::WatchState>) -> AppResul
         running: w.is_running(),
         next_due: watch::next_due_with_sales(last.as_ref(), hours, &w.sale_starts(), now),
         last,
+        scanned_at: watch::stored_scan_at(&db),
+        scan_max_age: watch::BUNDLE_SCAN_MAX_AGE,
     })
 }
 
@@ -1015,6 +1028,25 @@ pub fn is_scanning(state: State<'_, scan::ScanState>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_three_sources_keep_prices_for_the_same_time() {
+        use crate::sources::{augmented, ggdeals, itad};
+        assert_eq!(ggdeals::PRICE_TTL, itad::PRICE_TTL);
+        assert_eq!(ggdeals::PRICE_TTL, augmented::PRICE_TTL);
+        assert_eq!(super::COMPARE_FRESH_SECS, ggdeals::PRICE_TTL);
+        // The screen reads it by this name.
+        let r = super::CompareResult {
+            items: HashMap::new(),
+            has_ggdeals_key: true,
+            has_itad_key: false,
+            ggdeals_error: None,
+            itad_error: None,
+            via_augmented: false,
+            fresh_secs: super::COMPARE_FRESH_SECS,
+        };
+        assert_eq!(serde_json::to_value(r).unwrap()["freshSecs"], 21_600);
+    }
+
     #[test]
     fn augmented_steam_yields_to_an_itad_key() {
         let db = Db::open_in_memory().unwrap();

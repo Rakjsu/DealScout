@@ -25,6 +25,9 @@ import { CompleteCostLine } from "../lib/CompleteCostLine";
 import { pendingIds } from "../lib/chunks";
 import { MAX_COMPARE_IDS } from "../lib/completeCost";
 import { gameBundleValues, MAX_BUNDLES_SHOWN } from "../lib/bundleValue";
+import { ScanAgeNotice } from "../lib/ScanAgeNotice";
+import { useScanAge } from "../lib/useScanAge";
+import { useClock } from "../lib/useClock";
 
 const FILTERS_KEY = "dealscout_dlc_filters";
 const SORT_KEY = "dealscout_dlc_sort";
@@ -57,7 +60,10 @@ function MissingDlcs() {
   const cmp = useCompare();
   const extra = useExtraCost();
   const muted = useMuted();
+  const scanAge = useScanAge();
   const [scanning, setScanning] = useState(false);
+  // True from the end of a scan until the notice's data is read again, so the old age never flashes.
+  const [ageSettling, setAgeSettling] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [err, setErr] = useState("");
   const [cancelled, setCancelled] = useState(false);
@@ -106,7 +112,12 @@ function MissingDlcs() {
 
   useEffect(() => {
     const unProgress = listen<ScanProgress>("scan-progress", (e) => setProgress(e.payload));
-    const unDone = listen<{ cancelled?: boolean }>("scan-done", (e) => { setCancelled(!!e.payload?.cancelled); loadLast(); });
+    const unDone = listen<{ cancelled?: boolean }>("scan-done", (e) => {
+      setCancelled(!!e.payload?.cancelled);
+      setAgeSettling(true);
+      scanAge.reload().finally(() => setAgeSettling(false));
+      loadLast();
+    });
     api.isScanning().then((r) => {
       if (!r) { loadLast(); return; }
       setScanning(true);
@@ -161,11 +172,12 @@ function MissingDlcs() {
   // Every DLC to compare, once each (the same DLC can belong to two games), capped for one run.
   const viewIds = useMemo(() => [...new Set(runView.groups.flatMap((g) => g.items.filter((d) => !(isComingSoon(d) && !d.price)).map((d) => d.appid)))], [runView]);
   const runIds = viewIds.slice(0, MAX_COMPARE_ALL);
+  const now = useClock();
   const [compared, setCompared] = useState(false);
   const [allDone, setAllDone] = useState(false);
   async function compareAll() {
     if (runIds.length === 0) return;
-    if (pendingIds(runIds, cmp.results).length === 0) { setAllDone(true); return; }
+    if (pendingIds(runIds, cmp.results, now).length === 0) { setAllDone(true); return; }
     setAllDone(false);
     setCompared(true);
     await cmp.fetchChunked(runIds);
@@ -305,6 +317,7 @@ function MissingDlcs() {
         <LiveStatus phase={progress?.phase ?? ""} text={scanning && progress ? t(progress.phase === "dlcpage" ? "scan.progressDlcPage" : progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total }) : ""} />
         {scanning && <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button>}
       </div>
+      <ScanAgeNotice info={scanAge} hidden={scanning || ageSettling} />
       <LiveStatus block className="help" text={!scanning && cancelled && !err ? t("scan.cancelled") : ""} />
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
@@ -366,7 +379,7 @@ function MissingDlcs() {
           </div>
           <LiveStatus silent text={announce} phase="dlc-muted" />
           {view.shown === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
-          <LiveStatus block className="help" text={allDone && !cmp.progress ? t("compare.allDone") : ""} />
+          <LiveStatus block className="help" text={allDone && !cmp.progress && pendingIds(runIds, cmp.results, now).length === 0 ? t("compare.allDone") : ""} />
           {viewIds.length > MAX_COMPARE_ALL && <p className="help">{t("compare.capped", { n: MAX_COMPARE_ALL, total: viewIds.length })}</p>}
           {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={runIds} />}
 
@@ -483,7 +496,7 @@ function MissingDlcs() {
                         <PriceCells d={d} />
                         {hasResults && (() => {
                           const c = cmp.result(d.appid)?.items[d.appid];
-                          return <CompareCells d={d} c={c} saving={savingVsSteam(d, bestOfficial(c, extra))} />;
+                          return <CompareCells d={d} c={c} saving={savingVsSteam(d, bestOfficial(c, extra))} freshSecs={cmp.result(d.appid)?.freshSecs} />;
                         })()}
                         <td className="alerts"><span data-dlc-mode={d.appid}><AlertModeSelect mode={muted.modeOf(d.appid, g.appid)} name={d.name} hides={hideMuted} inherited={muted.modeOf(g.appid) !== "any" && muted.modeOf(d.appid, g.appid) === muted.modeOf(g.appid)} locked={muted.modeOf(g.appid) === "muted"} onChange={(m) => changeDlcMode(g, d, m)} /></span></td>
                         <td className="actions"><div className="row-actions">

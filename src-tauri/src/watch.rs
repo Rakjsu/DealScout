@@ -138,6 +138,10 @@ pub struct Alert {
     /// then the dearest of them). Not stored in the history.
     #[serde(default)]
     pub bundle_items: Option<u32>,
+    /// Cheaper alerts only (item 111): Unix seconds when that GG.deals price was fetched, so the
+    /// notification can say how old it is. Not stored in the history.
+    #[serde(default)]
+    pub outside_at: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -348,6 +352,7 @@ pub fn release_alert(d: &AppDetails, silent: bool) -> Option<Alert> {
         bundle_name: None,
         low_price: None,
         bundle_items: None,
+        outside_at: None,
     })
 }
 
@@ -808,6 +813,7 @@ pub fn bundle_alerts(
                 bundle_name: Some(b.name.clone()),
                 low_price: None,
                 bundle_items: None,
+                outside_at: None,
             });
         }
     }
@@ -850,11 +856,33 @@ pub(crate) fn store_bundle_state(db: &Db, states: &[(BundleKey, Option<u32>)]) -
 
 /// A saved scan older than this is not trusted for bundle alerts: items bought since would still
 /// be priced as missing.
-const BUNDLE_SCAN_MAX_AGE: i64 = 14 * 86_400;
+/// The screen reads the same number (`scanMaxAge`), so the rule lives in one place.
+pub const BUNDLE_SCAN_MAX_AGE: i64 = 14 * 86_400;
 
 /// Whether a scan saved at `scanned_at` (0 = unknown, trusted) is still fresh enough at `now`.
 pub fn scan_fresh_for_bundles(scanned_at: i64, now: i64) -> bool {
     scanned_at <= 0 || now - scanned_at <= BUNDLE_SCAN_MAX_AGE
+}
+
+/// Only the time of a saved scan: serde skips the rest of the (big) JSON without building it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanTime {
+    #[serde(default)]
+    scanned_at: i64,
+}
+
+/// Unix seconds of the scan in `json`; 0 when it has none or cannot be read.
+pub fn scan_time_of(json: &str) -> i64 {
+    serde_json::from_str::<ScanTime>(json).map_or(0, |s| s.scanned_at.max(0))
+}
+
+/// When the last saved scan ran (0 = no scan, or unknown). Never fails: the screen just says nothing.
+pub fn stored_scan_at(db: &Db) -> i64 {
+    db.cache_get_aged(crate::scan::LAST_SCAN_KEY)
+        .ok()
+        .flatten()
+        .map_or(0, |(v, _)| scan_time_of(&v))
 }
 
 /// Prices of every item a bundle comparison may need: the DLCs saved with the scan (including the
@@ -1071,6 +1099,7 @@ pub fn item_alerts(
             bundle_name: None,
             low_price: None,
             bundle_items: None,
+            outside_at: None,
         });
     }
     if let Some((pct, g)) = cheaper
@@ -1088,9 +1117,21 @@ pub fn item_alerts(
             bundle_name: None,
             low_price: None,
             bundle_items: None,
+            outside_at: None,
         });
     }
     out
+}
+
+/// Marks the "cheaper outside Steam" alerts of `appid` with when their GG.deals price was fetched
+/// (item 111). Other kinds never carry it.
+pub fn stamp_outside(alerts: &mut [Alert], appid: u32, at: Option<i64>) {
+    for a in alerts
+        .iter_mut()
+        .filter(|a| a.appid == appid && a.kind == AlertKind::Cheaper)
+    {
+        a.outside_at = at.filter(|t| *t > 0);
+    }
 }
 
 /// The lowest-price context of a plain sale alert (item 88): the lowest price ever, only when it
@@ -1215,6 +1256,7 @@ pub fn alert_log(db: &Db) -> AppResult<Vec<LoggedAlert>> {
                 bundle_name,
                 low_price,
                 bundle_items: None,
+                outside_at: None,
             },
         });
     }
@@ -2014,6 +2056,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             if a.appid == d.appid {
                 a.low_price = sale_low_context(a.kind, a.price, low);
             }
+        }
+        if cheaper_alert.is_some() {
+            let at = crate::sources::ggdeals::fetched_at(db, d.appid, &cc)
+                .ok()
+                .flatten();
+            stamp_outside(&mut s.alerts[from..], d.appid, at);
         }
         states.push((d.appid, next));
     }
@@ -2868,6 +2916,7 @@ mod tests {
             bundle_name: None,
             low_price: None,
             bundle_items: None,
+            outside_at: None,
         };
         log_alerts(&db, 100, &[a(1, AlertKind::Low), a(2, AlertKind::Sale)]).unwrap();
         log_alerts(&db, 200, &[a(3, AlertKind::Sale)]).unwrap();
@@ -3420,6 +3469,7 @@ mod tests {
             bundle_name: None,
             low_price: None,
             bundle_items: None,
+            outside_at: None,
         };
         let sale = Alert {
             kind: AlertKind::Sale,
@@ -3600,6 +3650,60 @@ mod tests {
     }
 
     #[test]
+    fn the_scan_time_is_read_without_the_rest() {
+        assert_eq!(
+            scan_time_of(r#"{"items":[{"x":1}],"failedGames":0,"scannedAt":1700000000}"#),
+            1_700_000_000
+        );
+        // Saved before the field existed, damaged, or nonsense: unknown (0), never an error.
+        assert_eq!(scan_time_of(r#"{"items":[]}"#), 0);
+        assert_eq!(scan_time_of("not json"), 0);
+        assert_eq!(scan_time_of(""), 0);
+        assert_eq!(scan_time_of(r#"{"scannedAt":-5}"#), 0);
+        assert_eq!(scan_time_of(r#"{"scannedAt":"soon"}"#), 0);
+    }
+
+    #[test]
+    fn the_stored_scan_time_comes_from_the_saved_scan() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(stored_scan_at(&db), 0);
+        db.cache_put(
+            crate::scan::LAST_SCAN_KEY,
+            r#"{"items":[],"scannedAt":1234}"#,
+        )
+        .unwrap();
+        assert_eq!(stored_scan_at(&db), 1234);
+        db.cache_put(crate::scan::LAST_SCAN_KEY, "{broken").unwrap();
+        assert_eq!(stored_scan_at(&db), 0);
+    }
+
+    #[test]
+    fn only_cheaper_alerts_get_the_price_time() {
+        let d = details(11, Some(10));
+        let g = gg("BRL", Some(7000));
+        let mut a = item_alerts(
+            &d,
+            &price(50, 10000),
+            false,
+            Some(AlertKind::Sale),
+            Some((27, &g)),
+            0.0,
+        );
+        assert_eq!(a.len(), 2);
+        stamp_outside(&mut a, 11, Some(1_700_000_000));
+        assert_eq!(a[0].outside_at, None);
+        assert_eq!(a[1].outside_at, Some(1_700_000_000));
+        // Another item's alert, or an unknown / zero time, is left alone.
+        stamp_outside(&mut a, 99, Some(5));
+        stamp_outside(&mut a, 11, Some(0));
+        assert_eq!(a[1].outside_at, None);
+        // An alert saved before the field existed still loads.
+        let old =
+            r#"{"appid":1,"name":"G","kind":"cheaper","discount":30,"price":1,"currency":"BRL"}"#;
+        assert_eq!(serde_json::from_str::<Alert>(old).unwrap().outside_at, None);
+    }
+
+    #[test]
     fn old_scans_are_not_trusted_for_bundles() {
         let day = 86_400;
         assert!(scan_fresh_for_bundles(0, 99 * day));
@@ -3676,6 +3780,7 @@ mod tests {
             bundle_name: Some("Big Pack".into()),
             low_price: None,
             bundle_items: None,
+            outside_at: None,
         };
         log_alerts(&db, 100, std::slice::from_ref(&al)).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert, al);
@@ -4452,6 +4557,7 @@ mod tests {
             bundle_name: None,
             low_price: Some(1500),
             bundle_items: None,
+            outside_at: None,
         };
         log_alerts(&db, 10, std::slice::from_ref(&a)).unwrap();
         assert_eq!(alert_log(&db).unwrap()[0].alert, a);

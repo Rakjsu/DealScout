@@ -3,7 +3,10 @@ import { useI18n } from "../i18n";
 import { LiveStatus } from "./LiveStatus";
 import { bestKeyshop, bestOfficial, savingVsSteam, type Comparison, type Money } from "./compare";
 import { useExtraCost } from "./extraCost";
-import { formatPrice } from "./format";
+import { formatPrice, formatWhen } from "./format";
+import { agoText } from "./priceAge";
+import { freshHours, freshSecsOf, rowAge, staleCount } from "./priceFresh";
+import { useClock } from "./useClock";
 import type { AppDetails } from "./api";
 import { sourceErrorText } from "./errors";
 import type { useCompare } from "./useCompare";
@@ -59,7 +62,13 @@ export function hasSourceKey(cmp: Cmp): boolean {
  */
 export function CompareNotices({ cmp, ids, hideSource = false }: { cmp: Cmp; ids: number[]; hideSource?: boolean }) {
   const { t } = useI18n();
+  const now = useClock();
   const r = cmp.latest;
+  // Old answers (item 111): said while nothing is running, and gone once "Compare all" renewed them.
+  const stale = cmp.progress ? 0 : staleCount(ids, cmp.results, now);
+  const staleNote = stale > 0
+    ? <p className="help">{t(stale === 1 ? "compare.staleNoteOne" : "compare.staleNote", { n: stale, h: freshHours(freshSecsOf(r)) })}</p>
+    : null;
   const e = cmp.stopMessage || ids.map((id) => cmp.error(id)).find(Boolean);
   const errLine = e ? <p className="error" role="alert">{e}</p> : null;
   if (!r) return errLine;
@@ -70,15 +79,21 @@ export function CompareNotices({ cmp, ids, hideSource = false }: { cmp: Cmp; ids
       {r.itadError && <span className="error" role="alert">{sourceErrorText(r.itadError, "itad", t)} </span>}
     </>
   ) : null;
-  if (hideSource) return <>{errLine}<p className="help">{sourceErrors}{t("compare.colKeyshopHelp")}</p></>;
-  return <>{errLine}<p className="help">{sourceErrors}<CompareSourceNote cmp={cmp} /></p></>;
+  if (hideSource) return <>{errLine}<p className="help">{sourceErrors}{t("compare.colKeyshopHelp")}</p>{staleNote}</>;
+  return <>{errLine}<p className="help">{sourceErrors}<CompareSourceNote cmp={cmp} /></p>{staleNote}</>;
 }
 
 /** The three outside-Steam cells of a row (best official price, saving vs Steam, best keyshop). */
 /** `saving` must come from bestOfficial(c, extra), i.e. already on the effective price. */
-export function CompareCells({ d, c, saving }: { d: AppDetails; c: Comparison | undefined; saving: ReturnType<typeof savingVsSteam> }) {
+/** `freshSecs` (from the answer): a shown price older than that says how old it is, under the price it belongs to. */
+export function CompareCells({ d, c, saving, freshSecs }: { d: AppDetails; c: Comparison | undefined; saving: ReturnType<typeof savingVsSteam>; freshSecs?: number }) {
   const { t, lang } = useI18n();
   const extra = useExtraCost();
+  const now = useClock();
+  const age = rowAge(c, freshSecs ?? freshSecsOf(null), now);
+  // Short text in the column ("2 d ago"), the exact moment and the way to renew it in the tooltip.
+  const ageLine = (cell: "official" | "keyshop") => age?.cell === cell
+    ? <span className="help sub-line price-age" title={t("compare.ageTitle", { when: formatWhen(age.at, lang) })}>{agoText(age.at, now, t)}</span> : null;
   const money = (m: Money | null) => (m ? formatPrice(m.amount, m.currency, lang) : "—");
   // With an extra cost set, the store price is shown with what it really costs (the saving already counts it).
   const withCost = (raw: Money | null, eff: Money | null) => {
@@ -88,9 +103,9 @@ export function CompareCells({ d, c, saving }: { d: AppDetails; c: Comparison | 
   };
   return (
     <>
-      <td className="num">{withCost(bestOfficial(c), bestOfficial(c, extra))}</td>
+      <td className="num">{withCost(bestOfficial(c), bestOfficial(c, extra))}{ageLine("official")}</td>
       <td className={saving ? "num saving" : "num"}>{saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "—"}</td>
-      <td className="num">{withCost(bestKeyshop(c), bestKeyshop(c, extra))}</td>
+      <td className="num">{withCost(bestKeyshop(c), bestKeyshop(c, extra))}{ageLine("keyshop")}</td>
     </>
   );
 }

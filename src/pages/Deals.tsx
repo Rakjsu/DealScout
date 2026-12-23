@@ -21,6 +21,8 @@ import { BuyBar, BuyList, BuyNote, useBuyListId } from "../lib/BuyBar";
 import { useBuyPlan } from "../lib/useBuyPlan";
 import { LowBadge, useLows } from "../lib/useLows";
 import { SalesBanner } from "../lib/SalesBanner";
+import { ScanAgeNotice } from "../lib/ScanAgeNotice";
+import { useScanAge } from "../lib/useScanAge";
 import { bestDeals, compareOrder, DEAL_SOURCES, DEFAULT_DEAL_FILTERS, viewDeals, type BestDeal, type DealFilters } from "../lib/deals";
 
 const FILTERS_KEY = "dealscout_deals_filters";
@@ -87,6 +89,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   const extra = useExtraCost();
   const muted = useMuted();
   const lows = useLows(cmp.anyLoading);
+  const scanAge = useScanAge();
   // Outside-Steam columns and filters appear only after "Compare all": a single row's result must not
   // filter the whole list by data that only exists for that row.
   const [compared, setCompared] = useState(false);
@@ -134,7 +137,9 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
     syncRunning();
     // A price check (start and end) refreshes the prices this list uses.
     const off = listen("watch-updated", () => { load(); syncRunning(); });
-    return () => { off.then((fn) => fn()); };
+    // The DLC list here comes from the saved scan, so a finished scan changes it too.
+    const offScan = listen("scan-done", () => { load(); });
+    return () => { off.then((fn) => fn()); offScan.then((fn) => fn()); };
   }, []);
 
   // Name search, then the usual filters; muted items leave last so "N hidden" counts only what would show.
@@ -158,7 +163,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
   // Nothing on sale but marks exist: the bar and the list stay, or the marks would look lost.
   const keptMarks = plan.marks.length > 0 || plan.canUndo ? <><div className="controls buy-alone"><BuyBar plan={plan} listOpen={listOpen} onToggleList={() => setListOpen((o) => !o)} listId={listId} budget={false} /></div><BuyNote plan={plan} />{buyList}</> : null;
   if (deals && deals.length === 0 && hasLists) {
-    return <section><p>{t("deals.noneOnSale")}</p><PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} />{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}{keptMarks}</section>;
+    return <section><p>{t("deals.noneOnSale")}</p><PricesHeader last={watchInfo.last} intervalHours={watchInfo.intervalHours} checking={checking} onRefresh={refreshPrices} /><ScanAgeNotice info={scanAge} onGoTo={() => onGoTo("missingDlcs")} />{err && <p className="error" role="alert">{err}</p>}{muted.error && <p className="error" role="alert">{muted.error}</p>}{keptMarks}</section>;
   }
   if (deals && deals.length === 0) {
     return (
@@ -186,6 +191,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
         <HelpDetails>{t("deals.help")}</HelpDetails>
         <SalesBanner />
       </div>
+      <ScanAgeNotice info={scanAge} onGoTo={() => onGoTo("missingDlcs")} />
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {deals && (
@@ -247,7 +253,7 @@ export default function Deals({ onGoTo }: { onGoTo: (tab: "wishlist" | "missingD
                       <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} />{muted.isMuted(d.appid, d.parent ?? d.gameAppid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent ?? d.gameAppid) === "onlyLow"} /><span className="help from-inline">{from(d)}</span></span></div></td>
                       <td className="from">{from(d)}</td>
                       <PriceCells d={d} />
-                      {compared && <CompareCells d={d} c={c} saving={s} />}
+                      {compared && <CompareCells d={d} c={c} saving={s} freshSecs={cmp.result(d.appid)?.freshSecs} />}
                       <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent ?? d.gameAppid)} name={d.name} hides={f.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
                       <td className="actions"><div className="row-actions">
                         <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />

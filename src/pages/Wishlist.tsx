@@ -220,7 +220,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                       <tr>
                         <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
                         <PriceCells d={d} />
-                        {compared && <CompareCells d={d} c={c} saving={s} />}
+                        {compared && <CompareCells d={d} c={c} saving={s} freshSecs={cmp.result(d.appid)?.freshSecs} />}
                         <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} hides={view.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
                         <td className="actions"><div className="row-actions">
                           <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />

@@ -488,3 +488,10 @@ h2:focus-visible, h3:focus-visible, summary:focus-visible { outline-offset: 2px;
 .wb-sub { margin-top: 1px; }
 button.badge.wb-badge { font: inherit; font-size: 0.78em; font-weight: 600; padding: 1px 7px; border: 1px solid transparent; background: var(--neutral-bg); color: var(--neutral-ink); cursor: pointer; }
 button.badge.wb-badge:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); }
+
+/* Old DLC scan (item 110): a quiet strip, text first; the buttons wrap under the text when narrow. */
+.scan-age { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-2); padding: var(--space-1) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: var(--radius-s); }
+.scan-age > span:first-child { flex: 1 1 24em; min-width: 0; }
+.scan-age-actions { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+/* Age of an other-store price: one short line under the price, it never widens the column. */
+table.compared td.num .price-age { white-space: nowrap; font-style: italic; margin-top: 2px; }

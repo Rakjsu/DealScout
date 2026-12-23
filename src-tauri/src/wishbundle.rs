@@ -237,6 +237,7 @@ pub fn wish_alerts(
                 bundle_name: Some(v.name.clone()),
                 low_price: None,
                 bundle_items: Some(v.wanted.len() as u32),
+                outside_at: None,
             });
         }
     }

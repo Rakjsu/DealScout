@@ -35,6 +35,8 @@ export type CompareResult = {
   ggdealsError: ErrorInfo | null; itadError: ErrorInfo | null;
   // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
   viaAugmented?: boolean;
+  /** Seconds a stored answer counts as fresh (the backend's cache time); absent = 6 hours (item 111). */
+  freshSecs?: number;
 };
 
 /** `fresh`: ignore the caches of GG.deals and IsThereAnyDeal for these ids. */
@@ -72,14 +74,30 @@ export const ITAD_STEAM_SHOP_ID = 61;
  * with the extra cost of paying outside Steam applied (`extraPct`, default 0 = the store price).
  */
 export function bestOfficial(c: Comparison | undefined, extraPct = 0): Money | null {
+  return withExtra(pickOfficial(c)?.price ?? null, extraPct);
+}
+
+/** An official price with when its source fetched it (Unix seconds; null = unknown). */
+type Offer = { price: Money; at: number | null };
+
+/** The winning official offer (the ONE choice behind both the price shown and its age). On a tie the newer source wins. */
+function pickOfficial(c: Comparison | undefined): Offer | null {
   if (!c) return null;
-  const all: Money[] = [];
-  if (c.gg && c.gg.currentRetail != null) all.push({ amount: c.gg.currentRetail, currency: c.gg.currency });
+  const all: Offer[] = [];
+  if (c.gg && c.gg.currentRetail != null) all.push({ price: { amount: c.gg.currentRetail, currency: c.gg.currency }, at: c.ggFetchedAt ?? null });
   // Steam's own offer (ITAD lists it too) is not "outside": it never gets the extra cost nor wins this column.
-  for (const d of c.itad?.deals ?? []) if (d.shopId !== ITAD_STEAM_SHOP_ID) all.push(d.price);
+  for (const d of c.itad?.deals ?? []) if (d.shopId !== ITAD_STEAM_SHOP_ID) all.push({ price: d.price, at: c.itadFetchedAt ?? null });
   if (all.length === 0) return null;
-  const cur = all[0].currency;
-  return withExtra(all.filter((m) => m.currency === cur).reduce((a, b) => (b.amount < a.amount ? b : a)), extraPct);
+  const cur = all[0].price.currency;
+  const newer = (a: Offer, b: Offer) => (b.at ?? -1) > (a.at ?? -1);
+  return all.filter((o) => o.price.currency === cur)
+    .reduce((a, b) => (b.price.amount < a.price.amount || (b.price.amount === a.price.amount && newer(a, b)) ? b : a));
+}
+
+/** When the source of the shown official price fetched it: undefined = no official price, null = date unknown. */
+export function officialFetchedAt(c: Comparison | undefined): number | null | undefined {
+  const o = pickOfficial(c);
+  return o ? o.at : undefined;
 }
 
 // Augmented Steam (temporary, remove when the ITAD key exists — item 66)

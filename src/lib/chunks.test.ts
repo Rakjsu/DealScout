@@ -35,3 +35,26 @@ describe("chunks", () => {
     expect(advance(40, 20, 45)).toEqual({ done: 45, total: 45 });
   });
 });
+
+describe("pendingIds with old answers (item 111)", () => {
+  const now = 1_800_000_000_000;
+  const at = (ageSecs: number) => now / 1000 - ageSecs;
+  const cmp = (gg: number | null, itad: number | null) => ({ gg: null, itad: null, ggFetchedAt: gg, itadFetchedAt: itad });
+  const withAge = (id: number, c: ReturnType<typeof cmp>, freshSecs?: number) => res({ items: { [id]: c }, freshSecs });
+  it("asks again for an answer older than the freshness window, by the oldest source", () => {
+    const m = new Map<number, CompareResult>([
+      [1, withAge(1, cmp(at(60), at(60)), 21600)],
+      [2, withAge(2, cmp(at(60), at(21601)), 21600)],
+      [3, withAge(3, cmp(at(21600), null), 21600)],
+    ]);
+    expect(pendingIds([1, 2, 3], m, now)).toEqual([2]);
+  });
+  it("does not treat an unknown date as old", () => {
+    const m = new Map<number, CompareResult>([[1, withAge(1, cmp(null, null), 21600)], [2, res()]]);
+    expect(pendingIds([1, 2], m, now)).toEqual([]);
+  });
+  it("uses 6 hours when the answer carries no number", () => {
+    const m = new Map<number, CompareResult>([[1, withAge(1, cmp(at(6 * 3600 + 5), null))], [2, withAge(2, cmp(at(5 * 3600), null))]]);
+    expect(pendingIds([1, 2], m, now)).toEqual([1]);
+  });
+});

@@ -1,5 +1,6 @@
 import type { CompareResult } from "./compare";
 import { isRateLimit, type ErrorInfo } from "./errors";
+import { staleAnswer } from "./priceFresh";
 
 /** Splits `items` into consecutive pieces of at most `size` (size < 1 is treated as 1). */
 export function chunk<T>(items: T[], size: number): T[][] {
@@ -9,14 +10,17 @@ export function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
-/** Ids still worth fetching: no answer yet, or the answer carried a source error. Deduped, in order. */
-export function pendingIds(ids: number[], results: Map<number, CompareResult>): number[] {
+/**
+ * Ids still worth fetching: no answer yet, the answer carried a source error, or it grew old
+ * (item 111). Deduped, in order. The backend still decides what it reads again and what it reuses.
+ */
+export function pendingIds(ids: number[], results: Map<number, CompareResult>, nowMs: number = Date.now()): number[] {
   const seen = new Set<number>();
   return ids.filter((id) => {
     if (seen.has(id)) return false;
     seen.add(id);
     const r = results.get(id);
-    return !r || !!r.ggdealsError || !!r.itadError;
+    return !r || !!r.ggdealsError || !!r.itadError || staleAnswer(r, id, nowMs);
   });
 }
 

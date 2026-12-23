@@ -114,3 +114,31 @@ describe("distance to the lowest price (item 88)", () => {
     expect(n.body.split("\n")[0]).toBe("A (-50% · $19.99 · $5.00 above the lowest price)");
   });
 });
+
+describe("age of the outside price in a notification (item 111)", () => {
+  const nowMs = Date.UTC(2026, 11, 22, 18, 0);
+  const at = nowMs / 1000 - 3 * 3600;
+  const c = (name: string, outsideAt?: number): Alert => ({ ...a(name, "cheaper"), steamPrice: 4000, price: 2000, discount: 50, outsideAt });
+  const when = (secs: number) => {
+    const d = new Date(secs * 1000);
+    return `${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+  };
+  const pt = (k: Parameters<typeof translate>[1], p?: Record<string, string | number>) => translate("pt-BR", k, p);
+  it("a single item always says when its price was fetched, in absolute day and time", () => {
+    const n = alertNotification([{ ...c("Game", at), currency: "BRL" }], pt, "pt-BR", nowMs)!;
+    expect(n.body.replace(/\s/g, " ")).toBe(`R$ 20,00 (Steam: R$ 40,00) · preço de ${when(at)}`.replace(/\s/g, " "));
+    expect(when(at)).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+    // even a price fetched a minute ago
+    expect(alertNotification([c("Game", nowMs / 1000 - 60)], t, "en", nowMs)!.body).toContain("price from");
+  });
+  it("a list marks only the lines whose price was older than an hour when the notice went out", () => {
+    const lines = alertNotification([c("Old", at), c("Fresh", nowMs / 1000 - 600), c("Unknown")], t, "en", nowMs)!.body.split("\n");
+    expect(lines[0]).toContain("price from");
+    expect(lines[1]).not.toContain("price from");
+    expect(lines[2]).not.toContain("price from");
+  });
+  it("is the old text without the field, and never touches other kinds", () => {
+    expect(alertNotification([c("Game")], t, "en", nowMs)!.body).toBe("$20.00 (Steam: $40.00)");
+    expect(alertNotification([{ ...a("Game", "sale"), outsideAt: at }], t, "en", nowMs)!.body).toBe("-50% · $19.99");
+  });
+});

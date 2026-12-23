@@ -13,11 +13,11 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 4º | **85** | Ver o aviso "A Steam limitou as consultas; retomo às HH:MM" num caso real | Já está pronto; só aparece se a Steam limitar as consultas. |
 | 5º | **88 + 89** | Ver no app: "a R$ X do menor preço" num aviso de promoção, e o aviso de checagem parada (só num caso real: sem rede ou chave inválida por um tempo) | Já instalado: a v0.2.6 atualizou e abriu bem em 21/12/2026. Falta ver o 88 no próximo aviso de promoção de item com dado do GG.deals; o 89 só quando a checagem quebrar. |
 | 6º | **94 + 97 + 98** | Ver o aviso "Última chamada" da Promoção de Inverno em 03/01/2027 (agora também diz quantos dos itens marcados em "Vou comprar" ainda estão em promoção); a checagem na virada, na Promoção de Primavera (18/03/2027); e as linhas `update:` no log na próxima atualização | Já está pronto; cada parte aparece sozinha na sua data. O 97 é um caso raro, sem o que testar. |
-| 7º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
-| 8º | **110 + 111** | Busca de DLCs velha e idade do preço de outras lojas | Pequenos; mostram o que hoje fica escondido. |
+| 7º | **110 + 111** | Ver no app: comparar, deixar o app aberto mais de 6 h e ver "há N h" embaixo do preço de fora (e "Comparar todos" renovando); a faixa da verificação velha, 14 dias depois da última verificação | Já está pronto; cada parte aparece sozinha com o tempo. |
+| 8º | **73** | Ver "Grátis agora" num caso real | Já está pronto; aparece sozinho quando algum item ficar grátis por tempo limitado. |
 | 9º | **115 + 114** | Proteção do repositório e aviso do calendário | Pequenos e fora do app. |
 | 10º | **107** | Sobras do layout em janela estreita | Raro: só em janela bem menor que a padrão. |
-| 11º | **116** | Testes de `watch.rs` em arquivo próprio | Só manutenção; depois do 110. |
+| 11º | **116** | Testes de `watch.rs` em arquivo próprio | Só manutenção. |
 | 12º | **36, 31, 40** | Conferir no app os itens parciais | Esperam um caso real: DLC "em breve" (36), 2+ dias de histórico para o gráfico (31) e preço de DLC no GG.deals (40). |
 | Espera | **39** | Chave do IsThereAnyDeal | Depende do cadastro reabrir (1º trimestre de 2027). |
 | Futuro | **33** | Listas de desejos do GOG e da Epic | Adiado pelo dono. |
@@ -41,6 +41,8 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 | 94 | 🟡 | (a) Quando uma promoção sazonal começa, a checagem automática roda uns 12 min depois do início, com preços novos, em vez de esperar o intervalo normal; respeita a pausa da Steam (85) e aparece em "próxima checagem". (b) Nas últimas 24 h sai um aviso único: "Última chamada: {promoção} acaba em {data e hora}", com quantos itens da lista de desejos estão em promoção (só se a última checagem foi completa e tem menos de 24 h). Segue o mesmo interruptor do aviso de início. | O início e o fim das grandes promoções são quando você mais ganha. |
 | 97 | 🟡 | O clique numa notificação vale por 1 minuto. Se o jogo não aparecer em Ofertas encontradas nesse prazo, o pedido é descartado, em vez de limpar os filtros e rolar a tela muito depois. | A tela não muda sem você ter clicado. |
 | 98 | 🟡 | O log do app registra a atualização: versão encontrada, clique, backup, início da instalação e o motivo de cada falha, sem pastas, SteamID nem chaves. Uma falha repetida (sem internet) aparece uma vez só. | Quando uma atualização não acontece, dá para saber o motivo pelo log. |
+| 110 | 🟡 | Passados 14 dias da última verificação de DLCs, Melhores ofertas e a aba DLCs que faltam mostram uma faixa: há quantos dias foi, que DLC nova não aparece, que DLC comprada pode continuar na lista e que os avisos de pacotes de DLC estão parados. Em Melhores ofertas há o atalho para a aba e "Lembrar em 7 dias". A verificação continua manual; o prazo vem de um lugar só (`BUNDLE_SCAN_MAX_AGE`). | Antes o app parava de avisar sobre pacotes depois de 14 dias sem dizer nada. |
+| 111 | 🟡 | O preço de outra loja com mais de 6 h mostra a idade embaixo ("há 2 d"), uma linha diz quantos estão assim, e "Comparar todos" volta a buscar só esses. O aviso "mais barato fora da Steam" diz de quando é o preço ("preço de 22/12 14:30"). | "Comparar todos" pulava tudo o que já tinha sido comparado: com o app dias na bandeja, os preços de fora ficavam velhos sem aviso e sem jeito de renovar todos. |
 | 36 | ◐ | DLCs e itens da lista de desejos "em breve", com data de lançamento, e aviso "Lançou: {nome}". Falta ver o selo num caso real. | Você sabe de DLCs que vão sair. |
 | 31 | ◐ | Gráfico de histórico de preço no Comparar. Só aparece com 2+ dias de preço guardado. | Mostra se a promoção é boa de verdade. |
 | 40 | ◐ | Conferir se o GG.deals traz preço de DLCs (a região BR já foi confirmada). | Confirma o formato real. |
@@ -49,7 +51,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 111 | ⬜ | Levar a idade do preço de outras lojas para onde se decide: um texto curto na linha ("há 2 dias") quando passou de 6 h, e a hora no aviso "mais barato fora da Steam". O painel Comparar já mostra "Preços de {data}" (`src/lib/ComparePanel.tsx`, `fetchedAtOf` em `src/lib/compare.ts`); falta na linha fechada e na notificação, que precisa de um campo novo no aviso. | Saber se o preço da outra loja ainda vale antes de ir comprar: 710 dos 1.619 guardados têm mais de um dia. | P-M |
 | 39 | ⬜ | Quando o IsThereAnyDeal reabrir o cadastro (previsto para o 1º trimestre de 2027), criar a chave e testar com dados reais. O código está pronto. **Ao ligar, remover o Augmented Steam provisório (item 66: procurar "item 66" no código; apagar `sources/augmented.rs` e as fixtures `augmented_*.json`).** | Liga o preço em cada loja e os cupons automáticos das lojas. | P |
 | 33 | ⏸ | Listas de desejos do GOG e da Epic. | Adiado pelo dono em 21/12/2026: fica para o futuro. | G |
 
@@ -57,7 +58,6 @@ Legenda: ⬜ a fazer · 🟡 feito, falta testar · ◐ parte feita · ⏸ adiad
 
 | Nº | ✓ | O que faz | O que melhora | Esforço |
 |---|---|---|---|---|
-| 110 | ⬜ | Avisar quando a última busca de DLCs está velha: faixa em Melhores ofertas e na aba DLCs, "A última busca foi há N dias; DLCs novas e pacotes de DLC não estão sendo vigiados", com o botão da busca. Depois de 14 dias o app para de avisar pacotes de DLC sem dizer nada (`BUNDLE_SCAN_MAX_AGE` e `scan_fresh_for_bundles` em `src-tauri/src/watch.rs`; `src/pages/MissingDlcs.tsx` só mostra a data). Limites: a busca continua manual, por causa da verificação de posse; o prazo precisa vir do Rust para não ficar em dois lugares. | Você entende por que parou de receber avisos de DLC, em vez de perder oferta sem saber. | P |
 
 ## D. Lista de desejos e telas
 
@@ -73,7 +73,7 @@ Avaliação de layout e velocidade de 21/12/2026, na versão de produção com b
 |---|---|---|---|---|
 | 114 | ⬜ | Aviso antes de o calendário de promoções acabar: uma tarefa mensal no GitHub abre um pedido único quando a última promoção sazonal do `src/lib/steamSales.ts` estiver perto do fim. O calendário é mantido à mão e termina em 08/07/2027. Limites: não busca as datas; só lembra. O app já avisa, mas só depois de acabar. | A checagem na virada e a "Última chamada" (94) não param em silêncio na segunda metade de 2027. | P |
 | 115 | ⬜ | Cuidar do repositório público: ligar a proteção gratuita do GitHub contra envio de chaves e senhas (`secret scanning` e `push protection`, hoje desligadas) e os alertas de segurança do Dependabot, preencher a descrição e os assuntos (vazios) e um `SECURITY.md` curto. São configurações da sua conta: só com o seu OK. | Uma chave é barrada antes de ir para o GitHub; hoje o `gitleaks` só percebe depois. | P |
-| 116 | ⬜ | Mover os testes de `src-tauri/src/watch.rs` (2.055 das 4.279 linhas) para um arquivo próprio, sem mudar nada no app. Fazer depois do 110, que mexe no mesmo arquivo. | Nada muda para você; mexer na checagem fica mais seguro. | P-M |
+| 116 | ⬜ | Mover os testes de `src-tauri/src/watch.rs` (2.055 das 4.279 linhas) para um arquivo próprio, sem mudar nada no app. | Nada muda para você; mexer na checagem fica mais seguro. | P-M |
 
 ---
 
