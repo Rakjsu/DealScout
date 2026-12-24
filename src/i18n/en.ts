@@ -256,6 +256,7 @@ export const en = {
   "compare.open": "Open",
   "compare.colOfficial": "Cheapest official",
   "compare.colKeyshop": "Keyshop",
+  "compare.colOutside": "Outside Steam",
   "compare.colKeyshopHelp": "Keyshop = key resellers, check the seller before buying",
   "tray.open": "Open DealScout",
   "tray.check": "Check prices now",

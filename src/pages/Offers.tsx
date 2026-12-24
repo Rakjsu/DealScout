@@ -21,6 +21,18 @@ const KIND_LABEL: Record<Exclude<OfferKindFilter, "all">, TranslationKey> = {
   cheaper: "offers.kindCheaper", bundle: "offers.kindBundle", released: "offers.kindReleased",
 };
 
+/** The type of an alert: the badge (or plain text) and, under it, how far the price is from the lowest ever. */
+function OfferKind({ a }: { a: LoggedAlert }) {
+  const { t, lang } = useI18n();
+  const gap = lowGapText(a, t, lang);
+  return (
+    <>
+      {a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "free" ? <span className="badge free">{t("offers.kindFree")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : <span className="kind-sale">{t("offers.kindSale")}</span>}
+      {gap && <span className="help kind-note">{gap}</span>}
+    </>
+  );
+}
+
 /** Everything the background price check found, newest first, so a missed notification is not lost. */
 export default function Offers({ focus = null, onHandled }: { focus?: { appid: number; n: number } | null; onHandled?: () => void }) {
   const { t, lang } = useI18n();
@@ -129,7 +141,7 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
           {shown.length > 0 && (
           <table className="offers">
             <thead><tr>
-              <th className="when">{t("offers.colWhen")}</th><th>{t("col.item")}</th><th>{t("offers.colAlert")}</th>
+              <th className="when">{t("offers.colWhen")}</th><th>{t("col.item")}</th><th className="kind">{t("offers.colAlert")}</th>
               <th className="num">{t("col.discount")}</th><th className="num">{t("offers.colPrice")}</th><th className="alerts">{t("col.alerts")}</th><th><span className="sr-only">{t("col.actions")}</span></th>
             </tr></thead>
             <tbody>
@@ -137,8 +149,8 @@ export default function Offers({ focus = null, onHandled }: { focus?: { appid: n
                 <Fragment key={rowKey(a)}>
                   <tr id={"offer-" + rowKey(a).replace(/[^A-Za-z0-9_-]/g, "_")} className={flash === rowKey(a) ? "row-flash" : undefined}>
                     <td className="when"><time dateTime={new Date(a.at * 1000).toISOString()} title={formatWhen(a.at, lang)}>{formatWhenShort(a.at, lang)}</time></td>
-                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}<time className="help when-inline" dateTime={new Date(a.at * 1000).toISOString()} title={formatWhen(a.at, lang)}>{formatWhenShort(a.at, lang)}</time>{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(a.appid) === "onlyLow"} /></span></div></td>
-                    <td className="kind">{a.kind === "low" ? <span className="badge low">{t("offers.kindLow")}</span> : a.kind === "free" ? <span className="badge free">{t("offers.kindFree")}</span> : a.kind === "cheaper" ? <span className="badge near">{t("offers.kindCheaper")}</span> : a.kind === "bundle" ? <span className="badge near">{t("offers.kindBundle")}</span> : a.kind === "released" ? <span className="badge">{t("offers.kindReleased")}</span> : <span className="kind-sale">{t("offers.kindSale")}</span>}{lowGapText(a, t, lang) && <span className="help kind-note">{lowGapText(a, t, lang)}</span>}</td>
+                    <td><div className="item"><Cover appid={a.appid} /><span className="item-name">{a.name}<time className="help when-inline" dateTime={new Date(a.at * 1000).toISOString()} title={formatWhen(a.at, lang)}>{formatWhenShort(a.at, lang)}</time><span className="kind-inline"><OfferKind a={a} /></span>{a.kind === "bundle" && a.bundleName && <span className="help"> · {a.bundleName}</span>}{muted.isMuted(a.appid) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(a.appid) === "onlyLow"} /></span></div></td>
+                    <td className="kind"><OfferKind a={a} /></td>
                     <td className="num">{a.kind === "cheaper" ? t("offers.vsSteam", { n: a.discount }) : a.kind === "bundle" ? t("offers.bundleSaving", { n: a.discount }) : a.kind === "released" ? "" : <span className="disc">{`-${a.discount}%`}</span>}</td>
                     <td className="num price">{a.currency ? formatPrice(a.price, a.currency, lang) : ""}</td>
                     <td className="alerts"><AlertModeSelect mode={muted.modeOf(a.appid)} name={a.name} hides={filters.hideMuted} onChange={(m) => muted.setMode(a.appid, a.name, m)} /></td>

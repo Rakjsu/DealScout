@@ -208,7 +208,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             <table className={compared ? "compared" : undefined}>
               <thead><tr>
                 <th>{t("col.item")}</th><th className="num">{t("col.price")}</th><th className="num">{t("col.discount")}</th>
-                {compared && <><th className="num">{t("compare.colOfficial")}</th><th className="num">{t("compare.colSaving")}</th><th className="num">{t("compare.colKeyshop")}</th></>}
+                {compared && <><th className="num out-w">{t("compare.colOfficial")}</th><th className="num out-w">{t("compare.colSaving")}</th><th className="num out-w">{t("compare.colKeyshop")}</th><th className="num out-n">{t("compare.colOutside")}</th></>}
                 <th className="alerts">{t("col.alerts")}</th><th><span className="sr-only">{t("col.actions")}</span></th>
               </tr></thead>
               <tbody>

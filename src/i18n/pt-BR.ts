@@ -256,6 +256,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "compare.open": "Abrir",
   "compare.colOfficial": "Oficial mais barata",
   "compare.colKeyshop": "Keyshop",
+  "compare.colOutside": "Fora da Steam",
   "compare.colKeyshopHelp": "Keyshop = revenda de chaves, confira o vendedor antes de comprar",
   "tray.open": "Abrir o DealScout",
   "tray.check": "Checar preços agora",

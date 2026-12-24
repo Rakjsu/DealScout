@@ -101,11 +101,23 @@ export function CompareCells({ d, c, saving, freshSecs }: { d: AppDetails; c: Co
     const title = t("compare.extraTitle", { pct: extra });
     return <span title={title}>{money(raw)} <span className="help sub-line">{t("compare.extraEffective", { amount: money(eff) })}</span></span>;
   };
+  const official = bestOfficial(c);
+  const keyshop = bestKeyshop(c);
+  const savingText = saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "";
+  // Below 1080 px the three columns fold into one ("out-n"); both forms stay in the DOM and CSS shows one,
+  // so a screen reader only reads the visible one.
   return (
     <>
-      <td className="num">{withCost(bestOfficial(c), bestOfficial(c, extra))}{ageLine("official")}</td>
-      <td className={saving ? "num saving" : "num"}>{saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "—"}</td>
-      <td className="num">{withCost(bestKeyshop(c), bestKeyshop(c, extra))}{ageLine("keyshop")}</td>
+      <td className="num out-w">{withCost(official, bestOfficial(c, extra))}{ageLine("official")}</td>
+      <td className={saving ? "num saving out-w" : "num out-w"}>{savingText || "—"}</td>
+      <td className="num out-w">{withCost(keyshop, bestKeyshop(c, extra))}{ageLine("keyshop")}</td>
+      <td className="num out-n">
+        <span className="out-line">{withCost(official, bestOfficial(c, extra))}</span>
+        {ageLine("official")}
+        {saving && <span className="out-line saving" title={savingText}>{`-${saving.percent}%`}</span>}
+        {keyshop && <span className="out-line out-key">{t("compare.colKeyshop")} {withCost(keyshop, bestKeyshop(c, extra))}</span>}
+        {ageLine("keyshop")}
+      </td>
     </>
   );
 }

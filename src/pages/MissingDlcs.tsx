@@ -455,7 +455,7 @@ function MissingDlcs() {
                 <table className={hasResults ? "with-compare compared" : undefined}>
                   <thead><tr>
                     <th>{t("col.item")}</th><th className="num c-price">{t("col.price")}</th><th className="num c-disc">{t("col.discount")}</th>
-                    {hasResults && <><th className="num c-off">{t("compare.colOfficial")}</th><th className="num c-sav">{t("compare.colSaving")}</th><th className="num c-key">{t("compare.colKeyshop")}</th></>}
+                    {hasResults && <><th className="num c-off out-w">{t("compare.colOfficial")}</th><th className="num c-sav out-w">{t("compare.colSaving")}</th><th className="num c-key out-w">{t("compare.colKeyshop")}</th><th className="num c-out out-n">{t("compare.colOutside")}</th></>}
                     <th className="alerts">{t("col.alerts")}</th><th className="c-act"><span className="sr-only">{t("col.actions")}</span></th>
                   </tr></thead>
                   <tbody>

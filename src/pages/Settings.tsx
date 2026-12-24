@@ -18,6 +18,7 @@ import { languages, useI18n, type LangCode } from "../i18n";
 import type { TranslationKey } from "../i18n/en";
 import { useExtraCost, setExtraCost } from "../lib/extraCost";
 import { EXTRA_COST_MAX, EXTRA_COST_STEP } from "../lib/compare";
+import { currentSectionIndex, readingLine } from "../lib/settingsIndex";
 
 /** Section ids: the index on the left jumps to them. */
 const SECTIONS = ["account", "alerts", "muted", "backup", "cache", "updates", "diag"] as const;
@@ -280,16 +281,11 @@ export default function Settings({ onSaved, updater }: { onSaved?: (first: boole
       raf = 0;
       if (pinned.current) return;
       const line = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--read-line")) || 120;
-      let best: Section = SECTIONS[0];
-      let bestTop = -Infinity;
-      for (const id of SECTIONS) {
-        const el = document.getElementById(sectionId(id));
-        if (!el) continue;
-        const top = el.getBoundingClientRect().top;
-        // Cards side by side share a top: the first of them wins.
-        if (top <= line && top > bestTop + 4) { best = id; bestTop = top; }
-      }
-      setCurrent(best);
+      // The line slides down to the window's bottom near the end of the page, so the last sections get marked too.
+      const root = document.documentElement;
+      const remaining = root.scrollHeight - window.innerHeight - window.scrollY;
+      const tops = SECTIONS.map((id) => document.getElementById(sectionId(id))?.getBoundingClientRect().top ?? NaN);
+      setCurrent(SECTIONS[currentSectionIndex(tops, readingLine(line, window.innerHeight, remaining, window.scrollY, root.scrollHeight - window.innerHeight))]);
     };
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(update); };
     const unpin = () => { pinned.current = null; };
