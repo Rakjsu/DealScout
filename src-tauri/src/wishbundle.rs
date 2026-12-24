@@ -886,8 +886,20 @@ mod tests {
     fn the_automatic_check_never_asks_steam_who_owns_what() {
         // `owned_subset` makes Steam show the user as "in game": only the scan (the user's own
         // action) may call it. Production code of these two files must not mention it.
-        for src in [include_str!("watch.rs"), include_str!("wishbundle.rs")] {
-            let prod = src.split("#[cfg(test)]").next().unwrap();
+        // The tests of `watch.rs` live in their own file, so that one is read whole. Never cut at
+        // the first `#[cfg(test)]`: a test helper in the middle would hide the code after it.
+        let wish = include_str!("wishbundle.rs")
+            .split("\nmod tests")
+            .next()
+            .unwrap();
+        for (prod, near_the_end) in [
+            (include_str!("watch.rs"), "async fn check_into"),
+            (wish, "pub fn clear("),
+        ] {
+            assert!(
+                prod.contains(near_the_end),
+                "the guard must see all the code"
+            );
             assert!(!prod.contains("owned_subset"));
         }
     }
