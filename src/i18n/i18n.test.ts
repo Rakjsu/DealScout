@@ -18,6 +18,9 @@ describe("i18n", () => {
   it("interpolates params", () => {
     expect(translate("en", "scan.progress", { done: 3, total: 10 })).toBe("Scanning 3 of 10 games…");
   });
+  it("keeps the value as it is, $ signs included", () => {
+    for (const code of ["SAVE$$20", "A$&B"]) expect(translate("en", "shop.voucher", { code })).toBe(`coupon ${code}`);
+  });
   const placeholders = (v: string) => [...v.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   it("placeholders match per key between en and pt-BR", () => {
     for (const k of Object.keys(en)) {

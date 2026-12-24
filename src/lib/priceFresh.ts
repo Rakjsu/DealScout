@@ -1,7 +1,6 @@
-import { bestKeyshop, fetchedAtOf, officialFetchedAt, type CompareResult, type Comparison } from "./compare";
+import { DEFAULT_FRESH_SECS, bestKeyshop, fetchedAtOf, officialFetchedAt, type CompareResult, type Comparison } from "./compare";
 
-/** Matches the backend's cache time (PRICE_TTL); used when an answer carries no number. */
-export const DEFAULT_FRESH_SECS = 6 * 3600;
+export { DEFAULT_FRESH_SECS };
 
 /** How long answers count as fresh, in seconds (item 111). */
 export function freshSecsOf(r: Pick<CompareResult, "freshSecs"> | null | undefined): number {

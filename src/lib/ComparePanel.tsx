@@ -1,13 +1,16 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { fetchedAtOf, lowDetail, type CompareResult, type Money } from "./compare";
+import { fetchedAtOf, keyInfo, lowDetail, type CompareResult, type Money } from "./compare";
+import { KeyWords } from "./OutsideShop";
 import { formatPrice, formatWhen, lowAtText } from "./format";
 import { PriceHistoryChart } from "./PriceHistoryChart";
 import { useI18n } from "../i18n";
 import { sourceErrorText } from "./errors";
 
 /** One expanded row under an item: prices outside Steam, with each source credited and linked. */
-export function ComparePanel({ appid, result, loading, error, cols, onRefresh }: {
+export function ComparePanel({ appid, result, loading, error, cols, isDlc = false, onRefresh }: {
   appid: number; result: CompareResult | null; loading: boolean; error: string; cols: number;
+  /** Same as in OutsideShop: a key from elsewhere does not work with the Steam game. */
+  isDlc?: boolean;
   /** Refetches just this item, ignoring the caches. */
   onRefresh: () => void;
 }) {
@@ -60,7 +63,10 @@ export function ComparePanel({ appid, result, loading, error, cols, onRefresh }:
               <tbody>
                 {c.itad.deals.map((d) => (
                   <tr key={d.shopId}>
-                    <td>{d.shop}{d.voucher && <span className="badge">{t("compare.voucher", { code: d.voucher })}</span>}</td>
+                    <td>
+                      {d.shop}{d.voucher && <span className="badge">{t("compare.voucher", { code: d.voucher })}</span>}
+                      {keyInfo(d.drm).key !== null && <span className="help sub-line"><KeyWords info={keyInfo(d.drm)} isDlc={isDlc} /></span>}
+                    </td>
                     <td className="num">{money(d.price)}</td>
                     <td className="num">{d.cut > 0 ? `-${d.cut}%` : ""}</td>
                     <td className="num">{money(d.storeLow)}</td>

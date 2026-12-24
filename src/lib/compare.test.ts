@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestKeyshop, bestOfficial, fetchedAtOf, lowDetail, lowMark, outsidePrice, outsideSavings, savingVsSteam, withExtra, type CompareResult, type Comparison, type Deal } from "./compare";
+import { DEFAULT_FRESH_SECS, bestKeyshop, bestOfficial, fetchedAtOf, lowDetail, lowMark, outsideOffer, outsidePrice, outsideSavings, savingVsSteam, withExtra, type CompareResult, type Comparison, type Deal } from "./compare";
 import type { AppDetails } from "./api";
 
 const deal = (shop: string, amount: number, currency = "BRL"): Deal => ({
@@ -149,5 +149,72 @@ describe("extra cost outside Steam (item 79)", () => {
     const items = [app(1, 10000), app(2, 10000)];
     expect([...outsideSavings(items, results)]).toEqual([[1, 300], [2, 3000]]);
     expect([...outsideSavings(items, results, 4)]).toEqual([[2, 2720]]);
+  });
+});
+
+describe("outsideOffer", () => {
+  const offer = (shop: string, amount: number, over: Partial<Deal> = {}): Deal =>
+    ({ ...deal(shop, amount), url: `https://example.test/${shop}`, drm: ["Steam"], ...over });
+  const both = (retail: number | null, deals: Deal[]): Comparison => ({ gg: { ...gg(retail, null), url: "https://gg.deals/game/x/" }, itad: { deals, historyLow: null } });
+  const only = (...deals: Deal[]): Comparison => ({ gg: null, itad: { deals, historyLow: null } });
+
+  it("names the cheapest IsThereAnyDeal/Augmented offer, with its link and coupon", () => {
+    const c = only(offer("GOG", 900), offer("Nuuvem", 700, { voucher: "ABC10" }));
+    expect(outsideOffer(c)).toEqual({ shop: "Nuuvem", url: "https://example.test/Nuuvem", voucher: "ABC10", key: "steam", on: null });
+  });
+  it("on a price tie prefers the offer that activates on Steam, else the first one", () => {
+    const epic = offer("Epic Game Store", 700, { drm: ["Epic"] });
+    expect(outsideOffer(only(epic, offer("GameBillet", 700, { drm: ["STEAM"] })))).toMatchObject({ shop: "GameBillet", key: "steam" });
+    expect(outsideOffer(only(epic, offer("Microsoft Store", 700, { drm: ["Microsoft Store"] })))).toMatchObject({ shop: "Epic Game Store", key: "other", on: "Epic" });
+  });
+  it("says only GG.deals when its price is one no offer has", () => {
+    expect(outsideOffer(both(500, [offer("Nuuvem", 700)]))).toEqual({ gg: "https://gg.deals/game/x/" });
+    expect(outsideOffer({ gg: { ...gg(500, null), url: "https://gg.deals/a" }, itad: null })).toEqual({ gg: "https://gg.deals/a" });
+    expect(outsideOffer({ gg: { ...gg(500, null), url: "http://gg.deals/a" }, itad: null })).toEqual({ gg: null });
+    expect(outsideOffer({ gg: gg(500, null), itad: null })).toEqual({ gg: null });
+  });
+  it("names the shop when GG.deals ties with it, whichever answer is newer", () => {
+    const c: Comparison = { ...both(700, [offer("Nuuvem", 700)]), ggFetchedAt: 200, itadFetchedAt: 100 };
+    expect(outsideOffer(c)).toMatchObject({ shop: "Nuuvem" });
+  });
+  it("does not name the shop of an old copy that only ties with a new GG.deals answer", () => {
+    const now = 1_700_000_000;
+    const tie = (gg: number | null, itad: number | null) => outsideOffer({ ...both(700, [offer("Nuuvem", 700, { voucher: "OLD10" })]), ggFetchedAt: gg, itadFetchedAt: itad });
+    expect(tie(now, now - 30 * 86400)).toEqual({ gg: "https://gg.deals/game/x/" });
+    expect(tie(now, now - DEFAULT_FRESH_SECS - 1)).toEqual({ gg: "https://gg.deals/game/x/" });
+    expect(tie(now, now - DEFAULT_FRESH_SECS)).toMatchObject({ shop: "Nuuvem" });
+    // Its own price won (the row shows how old it is), or an age is unknown: the shop is named.
+    expect(tie(now - 30 * 86400, now)).toMatchObject({ shop: "Nuuvem" });
+    expect(tie(now, null)).toMatchObject({ shop: "Nuuvem" });
+    expect(tie(null, now)).toMatchObject({ shop: "Nuuvem" });
+    const wins: Comparison = { ...both(900, [offer("Nuuvem", 700)]), ggFetchedAt: now, itadFetchedAt: now - 30 * 86400 };
+    expect(outsideOffer(wins)).toMatchObject({ shop: "Nuuvem" });
+  });
+  it("ignores Steam's own offer and other currencies", () => {
+    const steam = offer("Steam", 700, { shopId: 61, drm: [] });
+    expect(outsideOffer(only(steam))).toBeNull();
+    expect(outsideOffer(both(700, [steam]))).toEqual({ gg: "https://gg.deals/game/x/" });
+    const usd = offer("Elsewhere", 700, { price: { amount: 700, currency: "USD" } });
+    expect(outsideOffer(both(700, [usd]))).toEqual({ gg: "https://gg.deals/game/x/" });
+  });
+  it("gives no link for a missing or non-https url", () => {
+    expect(outsideOffer(only(offer("A", 1, { url: "" })))).toMatchObject({ shop: "A", url: null });
+    expect(outsideOffer(only(offer("A", 1, { url: "javascript:alert(1)" })))).toMatchObject({ url: null });
+  });
+  it("tells where the key activates", () => {
+    const key = (drm: string[] | undefined) => outsideOffer(only(offer("A", 1, { drm })));
+    expect(key(["Drm Free"])).toMatchObject({ key: "none", on: null });
+    expect(key(["DRM FREE"])).toMatchObject({ key: "none", on: null });
+    expect(key([])).toMatchObject({ key: null, on: null });
+    expect(key(undefined)).toMatchObject({ key: null, on: null });
+    expect(key(["Ubisoft Store", "Epic"])).toMatchObject({ key: "other", on: "Ubisoft Store, Epic" });
+    expect(key(["Drm Free", "Epic"])).toMatchObject({ key: "other", on: "Epic" });
+    expect(key(["Ubisoft Store", "Steam"])).toMatchObject({ key: "steam", on: null });
+  });
+  it("is null without an official price", () => {
+    expect(outsideOffer(undefined)).toBeNull();
+    expect(outsideOffer({ gg: null, itad: null })).toBeNull();
+    expect(outsideOffer(only())).toBeNull();
+    expect(outsideOffer({ gg: gg(null, 100), itad: null })).toBeNull();
   });
 });

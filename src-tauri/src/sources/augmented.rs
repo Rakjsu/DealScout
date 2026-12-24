@@ -10,7 +10,7 @@
 //! server's 200 requests/hour per IP, and every failure is non-fatal (the compare just shows no
 //! data from it). The `itad.link` URLs are kept as returned and ITAD is credited in the UI.
 //! To remove it: delete this file, the `item 66` hooks (grep for "item 66") and the setting.
-use super::itad::{Deal, ItadPrices, Money};
+use super::itad::{Deal, ItadPrices, Money, drm_names};
 use crate::{
     db::Db,
     error::{AppError, AppResult, Code, Source, http_status_error},
@@ -64,6 +64,9 @@ pub struct AugBest {
     pub url: String,
     /// When the offer ends (Unix seconds), if known.
     pub expiry: Option<i64>,
+    /// Where the key activates (see `Deal::drm`); empty = unknown.
+    #[serde(default)]
+    pub drm: Vec<String>,
 }
 
 /// The lowest price ever in the country: price, store and when.
@@ -109,6 +112,7 @@ impl AugItem {
                     voucher: b.voucher.clone(),
                     store_low: None,
                     url: b.url.clone(),
+                    drm: b.drm.clone(),
                 })
                 .collect(),
             history_low: self.low.as_ref().map(|l| Money {
@@ -200,6 +204,7 @@ fn parse_item(e: &Value) -> Option<AugItem> {
                 voucher: c["voucher"].as_str().map(str::to_string),
                 url: https_only(&c["url"]),
                 expiry: c["expiry"].as_str().and_then(parse_iso),
+                drm: drm_names(&c["drm"]),
             })
         })
         .flatten();
@@ -620,6 +625,35 @@ mod tests {
         }
         .to_itad();
         assert!(only_low.deals.is_empty() && only_low.history_low.is_some());
+    }
+
+    #[test]
+    fn drm_names_are_parsed_and_passed_on() {
+        let j = r#"{"prices":{"app/1":{"current":{"shop":{"id":50,"name":"Nuuvem"},
+          "price":{"amountInt":100,"currency":"BRL"},"regular":{"amountInt":200,"currency":"BRL"},
+          "cut":50,"url":"https://itad.link/x/",
+          "drm":[{"id":1,"name":"Ubisoft Store"},{"id":2},{"name":7},"Epic",{"id":61,"name":"Steam"}]},
+          "lowest":null}}}"#;
+        let item = &parse_prices(j).unwrap()[&1];
+        assert_eq!(item.best.as_ref().unwrap().drm, ["Ubisoft Store", "Steam"]);
+        assert_eq!(item.to_itad().deals[0].drm, ["Ubisoft Store", "Steam"]);
+    }
+
+    #[tokio::test]
+    async fn a_cached_answer_from_before_drm_is_still_valid() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put(
+            "aug:1:BR",
+            r#"{"best":{"shopId":50,"shop":"Nuuvem","final":100,"regular":200,"currency":"BRL",
+              "cut":50,"voucher":null,"url":"https://itad.link/x/","expiry":null},
+              "low":null,"infoUrl":""}"#,
+        )
+        .unwrap();
+        let a = Augmented::new().prices(&db, &[1], "br", false).await;
+        assert!(a.error.is_none());
+        let best = a.items[&1].best.as_ref().unwrap();
+        assert_eq!(best.shop, "Nuuvem");
+        assert!(best.drm.is_empty());
     }
 
     #[test]

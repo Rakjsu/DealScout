@@ -305,6 +305,12 @@ td.num.price { padding-right: var(--space-4); }
 
 .item { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .item-name { min-width: 9em; overflow-wrap: anywhere; }
+/* Where the cheaper price is, under the name (item 117): wraps as text, the store link included. */
+.shop-line { display: block; margin-top: 2px; line-height: 1.45; }
+td button.shop-link { display: inline; padding: 0; white-space: normal; text-align: left; }
+/* The coupon moves to the next line whole, so the code is never apart from its word. */
+.shop-part { display: inline-block; }
+.key-warn { color: var(--warn-ink); font-weight: 600; }
 .cover { flex: none; width: var(--cover-w); height: var(--cover-h); border-radius: var(--radius-s); object-fit: cover; background: var(--surface-3); display: block; }
 .cover-empty { background: linear-gradient(135deg, var(--surface-3), var(--surface-2)); }
 

@@ -31,6 +31,15 @@ export function isExtraApp(d: AppDetails): boolean {
   return d.kind === "game" || d.kind === "demo" || d.kind === "edition";
 }
 
+/**
+ * Bought at a store that does not activate on Steam, is it useless for the game the user has there?
+ * Yes for a DLC and for what a scan lists among a game's DLCs (`fromScan`), unknown kinds and editions
+ * included; not for a game, demo or soundtrack, which work without that game.
+ */
+export function needsSteamGame(d: AppDetails, fromScan: boolean): boolean {
+  return d.kind === "dlc" || (fromScan && d.kind !== "game" && d.kind !== "demo" && d.kind !== "music");
+}
+
 export function discountOf(d: AppDetails): number {
   return d.price?.discountPercent ?? 0;
 }

@@ -7,6 +7,8 @@ export type Money = { amount: number; currency: string };
 export type Deal = {
   shopId: number; shop: string; price: Money; regular: Money; cut: number;
   voucher: string | null; storeLow: Money | null; url: string;
+  /** Where the key activates, as the source names it ("Steam", "Epic", "Drm Free"…). Absent in answers cached before it was kept. */
+  drm?: string[];
 };
 export type ItadPrices = {
   deals: Deal[]; historyLow: Money | null;
@@ -41,6 +43,9 @@ export type CompareResult = {
 
 /** `fresh`: ignore the caches of GG.deals and IsThereAnyDeal for these ids. */
 export const comparePrices = (ids: number[], fresh = false) => invoke<CompareResult>("compare_prices", { ids, fresh });
+
+/** Matches the backend's cache time (PRICE_TTL); used when an answer carries no number. */
+export const DEFAULT_FRESH_SECS = 6 * 3600;
 
 /** When the shown prices were fetched: the oldest of the sources that answered (null = unknown). */
 export function fetchedAtOf(c: Comparison | undefined): number | null {
@@ -98,6 +103,44 @@ function pickOfficial(c: Comparison | undefined): Offer | null {
 export function officialFetchedAt(c: Comparison | undefined): number | null | undefined {
   const o = pickOfficial(c);
   return o ? o.at : undefined;
+}
+
+/** Where a store's key activates: on Steam, somewhere else (`on`), or nowhere in particular (DRM free). */
+export type KeyInfo = { key: "steam" | "other" | "none" | null; on: string | null };
+
+/** Reads an offer's `drm` names; `key` null = the source did not say. */
+export function keyInfo(drm: readonly string[] | undefined): KeyInfo {
+  const names = drm ?? [];
+  if (names.length === 0) return { key: null, on: null };
+  if (names.some((n) => n.toLowerCase() === "steam")) return { key: "steam", on: null };
+  const other = names.filter((n) => n.toLowerCase() !== "drm free");
+  return other.length ? { key: "other", on: other.join(", ") } : { key: "none", on: null };
+}
+
+/** Who sells at the shown official price: a named store, or only GG.deals (which does not say which store). Links are https or null. */
+export type OutsideOffer = ({ shop: string; url: string | null; voucher: string | null } & KeyInfo) | { gg: string | null };
+
+const httpsUrl = (url: string | undefined) => (url && /^https:\/\//i.test(url) ? url : null);
+
+/**
+ * The offer behind the official price shown (the winner of `bestOfficial`, without the extra cost).
+ * Any non-Steam IsThereAnyDeal offer with that same price and currency names the store, preferring
+ * one that activates on Steam. Not when GG.deals has that price too and its answer is newer by more
+ * than the cache time: the offer is then an old copy (its source is failing), and its store and
+ * coupon may be gone while the row shows a fresh price. Null when there is no official price.
+ */
+export function outsideOffer(c: Comparison | undefined): OutsideOffer | null {
+  const best = pickOfficial(c)?.price;
+  if (!best) return null;
+  const same = (c!.itad?.deals ?? []).filter((d) =>
+    d.shopId !== ITAD_STEAM_SHOP_ID && d.price.currency === best.currency && d.price.amount === best.amount);
+  const d = same.find((x) => keyInfo(x.drm).key === "steam") ?? same[0];
+  const { gg, ggFetchedAt: ggAt, itadFetchedAt: itadAt } = c!;
+  const ggTies = gg?.currentRetail === best.amount && gg.currency === best.currency;
+  const oldCopy = ggTies && ggAt != null && itadAt != null && ggAt - itadAt > DEFAULT_FRESH_SECS;
+  // No offer has this price: the winner can only be GG.deals.
+  if (!d || oldCopy) return { gg: httpsUrl(gg?.url) };
+  return { shop: d.shop, url: httpsUrl(d.url), voucher: d.voucher, ...keyInfo(d.drm) };
 }
 
 // Augmented Steam (temporary, remove when the ITAD key exists — item 66)

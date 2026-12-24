@@ -16,7 +16,7 @@ export function steamLanguage(l: LangCode): string {
 
 export function translate(lang: LangCode, key: TranslationKey, params?: Record<string, string | number>): string {
   let s = dicts[lang][key] ?? en[key];
-  if (params) for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, String(v));
+  if (params) for (const [k, v] of Object.entries(params)) s = s.replaceAll(`{${k}}`, () => String(v)); // a function: in a text, "$$" and "$&" are special
   return s;
 }
 

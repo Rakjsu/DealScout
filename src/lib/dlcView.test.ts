@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { AppDetails, MissingDlc } from "./api";
-import { buildDlcView, DEFAULT_FILTERS, loadPref, parseAmount, passes, passesLimits, sanitizeCents, savePref, sortItems, type Filters } from "./dlcView";
+import { buildDlcView, DEFAULT_FILTERS, loadPref, needsSteamGame, parseAmount, passes, passesLimits, sanitizeCents, savePref, sortItems, type Filters } from "./dlcView";
 
 const item = (appid: number, name: string, o: Partial<AppDetails> = {}): AppDetails => ({
   appid, name, kind: "dlc", isFree: false, dlc: [], price: null, headerImage: null, ...o,
@@ -51,6 +51,16 @@ describe("passesLimits (shared by DLCs and the wishlist)", () => {
   });
   it("sanitizeCents turns invalid saved values into no limit", () => {
     expect([sanitizeCents(1500), sanitizeCents(0), sanitizeCents(-5), sanitizeCents(NaN), sanitizeCents("12"), sanitizeCents(null), sanitizeCents(10.4)]).toEqual([1500, 0, 0, 0, 0, 0, 10]);
+  });
+});
+
+describe("needsSteamGame", () => {
+  const kinds = ["dlc", "other", "edition", "game", "demo", "music"];
+  it("from the scan: all but what works without the game", () => {
+    expect(kinds.filter((kind) => needsSteamGame(item(1, "x", { kind }), true))).toEqual(["dlc", "other", "edition"]);
+  });
+  it("from the wishlist: only a DLC", () => {
+    expect(kinds.filter((kind) => needsSteamGame(item(1, "x", { kind }), false))).toEqual(["dlc"]);
   });
 });
 

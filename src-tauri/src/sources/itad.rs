@@ -45,6 +45,10 @@ pub struct Deal {
     pub store_low: Option<Money>,
     /// ITAD redirect link (kept as returned: it carries their affiliate tags, which must stay).
     pub url: String,
+    /// Where the key activates, as named by ITAD ("Steam", "Epic", "Drm Free"...). Empty =
+    /// unknown, which is also how answers cached before this field existed read.
+    #[serde(default)]
+    pub drm: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -74,6 +78,16 @@ fn money(v: &Value) -> Option<Money> {
         amount: v["amountInt"].as_i64()?,
         currency: v["currency"].as_str()?.to_string(),
     })
+}
+
+/// The names in a `drm: [{"id", "name"}]` list, in order; anything without a text name is skipped.
+pub(crate) fn drm_names(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["name"].as_str().filter(|n| !n.is_empty()))
+        .map(str::to_string)
+        .collect()
 }
 
 /// `POST /lookup/id/shop/61/v1` answer: `{"app/<id>": "<uuid>" | null}`.
@@ -123,6 +137,7 @@ pub fn parse_prices(json: &str) -> AppResult<HashMap<String, ItadPrices>> {
                                 voucher: d["voucher"].as_str().map(str::to_string),
                                 store_low: money(&d["storeLow"]),
                                 url: crate::sources::ggdeals::https_only(&d["url"]),
+                                drm: drm_names(&d["drm"]),
                             })
                         })
                         .collect()
@@ -340,6 +355,40 @@ mod tests {
         );
         assert_eq!(p.deals[1].voucher.as_deref(), Some("SAVE"));
         assert_eq!(p.history_low, None);
+    }
+
+    #[test]
+    fn drm_names_are_kept_in_order_and_odd_items_skipped() {
+        let j = r#"[{"id":"g","deals":[
+          {"shop":{"id":50,"name":"Nuuvem"},"price":{"amountInt":300,"currency":"BRL"},"regular":{"amountInt":1000,"currency":"BRL"},"url":"u",
+           "drm":[{"id":1,"name":"Ubisoft Store"},{"id":2},{"name":7},{"name":null},{"name":""},"Epic",null,{"id":61,"name":"Steam"}]},
+          {"shop":{"id":35,"name":"GOG"},"price":{"amountInt":400,"currency":"BRL"},"regular":{"amountInt":1000,"currency":"BRL"},"url":"u","drm":"Steam"},
+          {"shop":{"id":61,"name":"Steam"},"price":{"amountInt":500,"currency":"BRL"},"regular":{"amountInt":1000,"currency":"BRL"},"url":"u"}]}]"#;
+        let deals = &parse_prices(j).unwrap()["g"].deals;
+        assert_eq!(deals[0].drm, ["Ubisoft Store", "Steam"]);
+        assert!(deals[1].drm.is_empty(), "not a list = unknown");
+        assert!(deals[2].drm.is_empty(), "missing = unknown");
+        let out = serde_json::to_value(&deals[0]).unwrap();
+        assert_eq!(out["drm"], serde_json::json!(["Ubisoft Store", "Steam"]));
+    }
+
+    #[tokio::test]
+    async fn a_cached_answer_from_before_drm_is_still_valid() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("itad:id:220", "g1").unwrap();
+        db.cache_put(
+            "itad:p:g1:BR",
+            r#"{"deals":[{"shopId":50,"shop":"Nuuvem","price":{"amount":300,"currency":"BRL"},
+              "regular":{"amount":1000,"currency":"BRL"},"cut":70,"voucher":null,"storeLow":null,
+              "url":"https://itad.link/x/"}],"historyLow":null}"#,
+        )
+        .unwrap();
+        let out = Itad::new()
+            .prices(&db, "unused", &[220], "br", false)
+            .await
+            .unwrap();
+        assert_eq!(out[&220].deals[0].shop, "Nuuvem");
+        assert!(out[&220].deals[0].drm.is_empty());
     }
 
     #[tokio::test]

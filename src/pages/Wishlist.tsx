@@ -2,8 +2,9 @@ import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, type AppDetails, type WishBundle, type WishlistEntry } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
+import { OutsideShop } from "../lib/OutsideShop";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
-import { discountOf, loadPref, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
+import { discountOf, loadPref, needsSteamGame, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
 import { WISH_SORT_KEYS, entryMap, isWishSortKey, newerSavedList, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
 import { AlertModeSelect, AmountInput, CompareButton, DiscountSelect, FilterBar, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, OpenStoreButton, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
@@ -218,7 +219,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}</span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}<OutsideShop c={c} saving={s} name={d.name} isDlc={needsSteamGame(d, false)} /></span></div></td>
                         <PriceCells d={d} />
                         {compared && <CompareCells d={d} c={c} saving={s} freshSecs={cmp.result(d.appid)?.freshSecs} />}
                         <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} hides={view.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
@@ -228,7 +229,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                         </div></td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} isDlc={needsSteamGame(d, false)} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                     </Fragment>
                   );

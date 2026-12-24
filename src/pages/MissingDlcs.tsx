@@ -4,11 +4,12 @@ import { listen } from "@tauri-apps/api/event";
 import { LiveStatus } from "../lib/LiveStatus";
 import { api, errorText, type AlertMode, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
+import { OutsideShop } from "../lib/OutsideShop";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { formatPrice, formatWhen } from "../lib/format";
 import { withoutMuted } from "../lib/selection";
 import {
-  buildDlcView, DEFAULT_FILTERS, isComingSoon, loadPref, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
+  buildDlcView, DEFAULT_FILTERS, isComingSoon, loadPref, needsSteamGame, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
 import { AlertModeSelect, CompareButton, FilterBar, OnlyLowBadge, OpenStoreButton, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
@@ -491,6 +492,10 @@ function MissingDlcs() {
                               </div>
                             );
                           })()}
+                          {hasResults && (() => {
+                            const c = cmp.result(d.appid)?.items[d.appid];
+                            return <OutsideShop c={c} saving={savingVsSteam(d, bestOfficial(c, extra))} name={d.name} isDlc={needsSteamGame(d, true)} />;
+                          })()}
                           </div></div>
                         </td>
                         <PriceCells d={d} />
@@ -505,7 +510,7 @@ function MissingDlcs() {
                         </div></td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={hasResults ? 8 : 5} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={hasResults ? 8 : 5} isDlc={needsSteamGame(d, true)} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                       </Fragment>
                     ))}
