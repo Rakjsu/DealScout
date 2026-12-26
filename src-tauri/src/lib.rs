@@ -13,6 +13,7 @@ mod notify_open;
 mod owned_marks;
 pub mod ownership;
 mod ratelimit;
+mod recheck;
 mod restore;
 mod scan;
 mod secrets;
@@ -294,6 +295,7 @@ pub fn run() {
             // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
             app.manage(sources::augmented::Augmented::new());
             app.manage(scan::ScanState::default());
+            app.manage(recheck::RecheckState::default());
             app.manage(watch::WatchState::default());
             app.manage(notify_open::PendingOpen::default());
             app.manage(updater::UpdaterEnabled(updater_on));
@@ -349,6 +351,7 @@ pub fn run() {
             commands::is_scanning,
             commands::cancel_scan,
             commands::scan_progress,
+            commands::recheck_owned,
             commands::last_scan,
             commands::last_wishlist,
             commands::get_watch,

@@ -44,8 +44,9 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const extra = useExtraCost();
   const muted = useMuted();
   // "I have it" (item 120): the saved list keeps marked items, so this page leaves them out itself.
-  // The bundles come already without them and are read again.
-  const owned = useOwned(() => loadBundles());
+  // The bundles come already without them and are read again; so is the list itself, which loses
+  // the DLCs Steam confirmed as bought (item 121) without getting a newer date.
+  const owned = useOwned(() => Promise.all([loadBundles(), takeSaved(true)]));
   const markRow = useMarkRow(owned);
   const listed = useMemo(() => items?.filter((d) => !owned.ids.has(d.appid)) ?? null, [items, owned.ids]);
   const [compared, setCompared] = useState(false);
@@ -79,6 +80,11 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const [focusBundle, setFocusBundle] = useState<{ id: number; n: number } | null>(null);
   useEffect(() => savePref(BUNDLES_KEY, { open: bundlesOpen }), [bundlesOpen]);
   const loadBundles = () => api.wishlistBundles().then(setBundles).catch(() => {});
+  // Shows the saved list when it is newer than the one shown (`same`: or just as new) and nothing is loading.
+  const takeSaved = (same = false) => api.lastWishlist().then((r) => {
+    if (!newerSavedList(r, { ...live.current, savedAt: live.current.savedAt - (same ? 1 : 0) })) return;
+    setItems(r!.items); setEntries(r!.entries ?? []); setFailed(r!.failed); setSavedAt(r!.savedAt);
+  }).catch(() => {});
   useEffect(() => {
     loadBundles();
     // The price check keeps the saved list up to date (item 109): take it when it is newer than
@@ -86,10 +92,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     // "show more", scroll, the comparison and open panels stay as they are.
     const off = listen("watch-updated", () => {
       loadBundles();
-      api.lastWishlist().then((r) => {
-        if (!newerSavedList(r, live.current)) return;
-        setItems(r!.items); setEntries(r!.entries ?? []); setFailed(r!.failed); setSavedAt(r!.savedAt);
-      }).catch(() => {});
+      takeSaved();
     });
     return () => { off.then((f) => f()); };
   }, []);

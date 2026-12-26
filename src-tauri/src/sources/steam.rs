@@ -392,10 +392,29 @@ fn wishlist_age(fresh: bool) -> i64 {
     if fresh { 0 } else { 3600 }
 }
 
+/// Cache key of Steam's raw wishlist answer.
+pub(crate) fn wishlist_key(steamid: &str) -> String {
+    format!("wishlist:{steamid}")
+}
+
+/// A raw wishlist answer without the items in `gone`; None when it lists none of them.
+pub(crate) fn wishlist_without(raw: &str, gone: impl Fn(u32) -> bool) -> Option<String> {
+    let mut v: Value = serde_json::from_str(raw).ok()?;
+    let items = v.get_mut("response")?.get_mut("items")?.as_array_mut()?;
+    let before = items.len();
+    items.retain(|i| {
+        !i["appid"]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .is_some_and(&gone)
+    });
+    (items.len() != before).then(|| v.to_string())
+}
+
 /// Appids of the last wishlist kept in cache, however old (None: nothing usable). Only for
 /// classifying items when a fresh read failed.
 pub fn cached_wishlist_ids(db: &Db, steamid: &str) -> Option<Vec<u32>> {
-    let (c, _) = db.cache_get_aged(&format!("wishlist:{steamid}")).ok()??;
+    let (c, _) = db.cache_get_aged(&wishlist_key(steamid)).ok()??;
     parse_wishlist(&c)
         .ok()
         .map(|w| w.iter().map(|e| e.appid).collect())
@@ -828,7 +847,7 @@ impl Steam {
         steamid: &str,
         fresh: bool,
     ) -> AppResult<Vec<WishlistEntry>> {
-        let ck = format!("wishlist:{steamid}");
+        let ck = wishlist_key(steamid);
         if let Some(c) = cache_get_unless(db, &ck, wishlist_age(fresh))? {
             return parse_wishlist(&c);
         }

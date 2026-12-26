@@ -707,4 +707,12 @@ export const ptBR: Record<TranslationKey, string> = {
   "owned.allWish": "Tudo o que está na sua lista de desejos está marcado como “Já tenho”.",
   "owned.full": "A lista de “Já tenho” guarda no máximo {n} itens.",
   "owned.saveFailed": "Não consegui guardar a marca de “Já tenho”.",
+  "recheck.button": "Conferir compras",
+  "recheck.help": "Pergunta à Steam (aberta neste PC) quais DLCs da lista já são suas. Leva segundos, sem refazer o scan.",
+  "recheck.running": "Conferindo…",
+  "recheck.none": "A Steam confirmou: nenhuma DLC nova. Se você tem uma DLC que a Steam não registra, use “Já tenho” nela.",
+  "recheck.one": "1 DLC já é sua e saiu das listas: {names}.",
+  "recheck.some": "{n} DLCs já são suas e saíram das listas: {names}.",
+  "recheck.more": "{names} e mais {n}",
+  "recheck.nothing": "Não há DLCs para conferir. Verifique seus jogos primeiro.",
 };

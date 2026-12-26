@@ -2,7 +2,7 @@ import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { LiveStatus } from "../lib/LiveStatus";
-import { api, errorText, type AlertMode, type AppDetails, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
+import { api, errorText, type AlertMode, type AppDetails, type GameBundle, type MissingDlc, type RecheckResult, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { OutsideShop } from "../lib/OutsideShop";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
@@ -54,6 +54,17 @@ function initialSort(): SortKey {
 function initialHidden(): Set<number> {
   const ids = loadPref(HIDDEN_KEY, { ids: [] as number[] }).ids;
   return new Set(Array.isArray(ids) ? ids.filter((n) => Number.isInteger(n)) : []);
+}
+
+/** DLC names spelled out in the answer of "Check purchases"; the rest is a count. */
+const MAX_NAMES = 5;
+function recheckText(r: RecheckResult, t: ReturnType<typeof useI18n>["t"]): string {
+  if (r.asked === 0) return t("recheck.nothing");
+  const n = r.owned.length;
+  if (n === 0) return t("recheck.none");
+  const first = r.owned.slice(0, MAX_NAMES).map((d) => d.name.trim() || `DLC ${d.appid}`).join(", ");
+  const names = n > MAX_NAMES ? t("recheck.more", { names: first, n: n - MAX_NAMES }) : first;
+  return n === 1 ? t("recheck.one", { names }) : t("recheck.some", { n, names });
 }
 
 function MissingDlcs() {
@@ -140,7 +151,29 @@ function MissingDlcs() {
     return () => { unProgress.then((f) => f()); unDone.then((f) => f()); };
   }, []);
 
+  // "Check purchases" (item 121): the lists reload through "owned-changed"; here only its answer is kept.
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<RecheckResult | null>(null);
+  const [checkErr, setCheckErr] = useState("");
+  const checkBusy = useRef(false);
+  // A scan started meanwhile makes the answer old news.
+  const scans = useRef(0);
+  async function checkPurchases() {
+    if (checkBusy.current) return;
+    checkBusy.current = true;
+    const at = scans.current;
+    setChecking(true); setChecked(null); setCheckErr("");
+    try {
+      const r = await api.recheckOwned();
+      if (at === scans.current) setChecked(r);
+    } catch (e) {
+      if (at === scans.current) setCheckErr(errorText(e, t));
+    } finally { checkBusy.current = false; setChecking(false); }
+  }
+
   async function scan(fresh = false) {
+    scans.current++;
+    setChecked(null); setCheckErr("");
     setScanning(true); setErr(""); setFailed(0); setProgress(null); setCancelled(false);
     try { await api.scanMissingDlcs(steamLanguage(lang), fresh); }
     catch (e) {
@@ -338,12 +371,18 @@ function MissingDlcs() {
       <div className="status-strip">
         <button className="primary" onClick={() => scan()} disabled={scanning} title={t("dlc.scan.help")}>{t("dlc.scan")}</button>
         <button className="ghost small" onClick={() => scan(true)} disabled={scanning} title={t("dlc.scanFresh.help")}>{t("dlc.scanFresh")}</button>
+        {items && (
+          <button className="ghost small" onClick={(e) => { if (e.detail <= 1) checkPurchases(); }} onKeyDown={(e) => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
+            disabled={scanning || checking} aria-busy={checking} title={t("recheck.help")}>{t(checking ? "recheck.running" : "recheck.button")}</button>
+        )}
         {!scanning && items && scannedAt > 0 && <span className="help">{t("dlc.scannedAt", { when: formatWhen(scannedAt, lang) })}</span>}
         <LiveStatus phase={progress?.phase ?? ""} text={scanning && progress ? t(progress.phase === "dlcpage" ? "scan.progressDlcPage" : progress.phase === "dlcs" ? "scan.progressDlcs" : progress.phase === "passes" ? "scan.progressPasses" : progress.phase === "bundles" ? "scan.progressBundles" : "scan.progress", { done: progress.done, total: progress.total }) : ""} />
         {scanning && <button className="link" onClick={() => { api.cancelScan().catch(() => {}); }}>{t("scan.cancel")}</button>}
       </div>
       <ScanAgeNotice info={scanAge} hidden={scanning || ageSettling} />
       <LiveStatus block className="help" text={!scanning && cancelled && !err ? t("scan.cancelled") : ""} />
+      <LiveStatus block className="help" text={checked ? recheckText(checked, t) : ""} />
+      {checkErr && <p className="error" role="alert">{checkErr}</p>}
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
       {owned.error && <p className="error" role="alert">{owned.error}</p>}

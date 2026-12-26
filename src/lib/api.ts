@@ -44,6 +44,8 @@ export type LoggedAlert = Alert & { at: number };
 /** A Steam bundle holding at least two DLCs the game is missing. Prices in cents of the scan's currency. */
 export type GameBundle = { gameAppid: number; bundleid: number; name: string; missing: number[]; otherUnowned: number; finalPrice: number; bundleDiscountPct: number; mustPurchaseAsSet: boolean };
 export type ScanResult = { items: MissingDlc[]; failedGames: number; failedItems: number; scannedAt: number; bundles?: GameBundle[] };
+/** "Check purchases" (item 121). asked: 0 = no saved list to check. owned: the DLCs that just left the lists. */
+export type RecheckResult = { asked: number; owned: { appid: number; name: string; gameName: string | null }[] };
 /** The user's Steam order (1 = first, 0 = none) and when the item was added (Unix seconds, 0 = unknown). */
 export type WishlistEntry = { appid: number; priority: number; dateAdded: number };
 /** entries: absent in lists saved before the Steam order was kept. */
@@ -73,6 +75,8 @@ export const api = {
   isScanning: () => invoke<boolean>("is_scanning"),
   cancelScan: () => invoke<boolean>("cancel_scan"),
   scanMissingDlcs: (lang: string, fresh = false) => invoke<void>("scan_missing_dlcs", { lang, fresh }),
+  /** Asks Steam which DLCs of the saved lists are owned now (no full scan); emits "owned-changed" when a list changed. */
+  recheckOwned: () => invoke<RecheckResult>("recheck_owned"),
   lastScan: () => invoke<ScanResult | null>("last_scan"),
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
   /** Replaces the whole "I will buy" list in one write. */

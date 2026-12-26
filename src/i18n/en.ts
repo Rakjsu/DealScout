@@ -706,5 +706,13 @@ export const en = {
   "owned.allWish": "Everything on your wishlist is marked as “I have it”.",
   "owned.full": "The “I have it” list holds at most {n} items.",
   "owned.saveFailed": "Couldn't save the “I have it” mark.",
+  "recheck.button": "Check purchases",
+  "recheck.help": "Asks Steam (open on this PC) which DLCs on the list are already yours. Takes seconds, no full scan.",
+  "recheck.running": "Checking…",
+  "recheck.none": "Steam confirmed: no new DLCs. If you have a DLC that Steam does not register, use “I have it” on it.",
+  "recheck.one": "1 DLC is already yours and left the lists: {names}.",
+  "recheck.some": "{n} DLCs are already yours and left the lists: {names}.",
+  "recheck.more": "{names} and {n} more",
+  "recheck.nothing": "There are no DLCs to check. Scan your games first.",
 } as const;
 export type TranslationKey = keyof typeof en;

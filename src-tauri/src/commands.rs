@@ -2,7 +2,7 @@ use crate::{
     buying,
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
-    owned_marks, scan, secrets,
+    owned_marks, ownership, recheck, scan, secrets,
     sources::{
         augmented::{self, Augmented},
         ggdeals::{GgDeals, GgPrices},
@@ -374,18 +374,18 @@ fn steam_id(db: &Db) -> AppResult<String> {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WishlistResult {
-    items: Vec<AppDetails>,
+    pub(crate) items: Vec<AppDetails>,
     /// The user's Steam order and date added per item (item 82). Absent in lists saved before.
     #[serde(default)]
-    entries: Vec<crate::sources::steam::WishlistEntry>,
-    failed: u32,
+    pub(crate) entries: Vec<crate::sources::steam::WishlistEntry>,
+    pub(crate) failed: u32,
     /// Unix seconds when this list was fetched.
     #[serde(default)]
-    saved_at: i64,
+    pub(crate) saved_at: i64,
 }
 
 /// The last wishlist fetched, kept on disk so the page shows it at once after a restart.
-const LAST_WISHLIST_KEY: &str = "last:wishlist";
+pub(crate) const LAST_WISHLIST_KEY: &str = "last:wishlist";
 
 /// Builds the saved wishlist, the ONE place that does it (the screen's fetch and the price check
 /// both use it): the items in the wishlist's own order, an id listed twice once. An item without a
@@ -670,15 +670,17 @@ pub async fn get_wishlist(
     app: tauri::AppHandle,
     db: State<'_, Db>,
     steam: State<'_, Steam>,
+    rechecks: State<'_, recheck::RecheckState>,
     lang: String,
     fresh: Option<bool>,
 ) -> AppResult<WishlistResult> {
+    let read_at = rechecks.mark();
     let lang = valid_lang(&lang)?;
     db.set_setting(watch::LANG_SETTING, lang)?;
     let (id, cc) = (steam_id(&db)?, region(&db)?);
     // `fresh` (the "refresh now" button): ids and prices are read again, ignoring the caches.
     let fresh = fresh.unwrap_or(false);
-    let entries = steam.wishlist_entries(&db, &id, fresh).await?;
+    let mut entries = steam.wishlist_entries(&db, &id, fresh).await?;
     let ids: Vec<u32> = entries.iter().map(|e| e.appid).collect();
     let found = steam
         .items_details(
@@ -696,11 +698,16 @@ pub async fn get_wishlist(
         )
         .await?;
     crate::sources::steam::record_history(&db, found.items.values());
+    // DLCs "Check purchases" took out meanwhile stay out; locked until the list is saved.
+    let log = rechecks.confirmed();
+    let bought = recheck::confirmed_since(&log, read_at, &found.items);
+    entries.retain(|e| !bought.contains(&e.appid));
+    let failed = found.failed.iter().filter(|id| !bought.contains(id));
     // Keep the wishlist's own order; an id listed twice shows once.
     let r = build_wishlist(
         entries,
         found.items,
-        found.failed.len() as u32,
+        failed.count() as u32,
         None,
         now_secs(),
     );
@@ -789,6 +796,49 @@ pub async fn scan_missing_dlcs(
 #[derive(Serialize, Clone)]
 struct ScanDone {
     cancelled: bool,
+}
+
+/// "Check purchases" (item 121): asks Steam which DLCs of the saved lists are owned now and takes
+/// them out, with no full scan.
+#[tauri::command]
+pub async fn recheck_owned(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    scans: State<'_, scan::ScanState>,
+    rechecks: State<'_, recheck::RecheckState>,
+) -> AppResult<recheck::RecheckResult> {
+    if scans.is_running() {
+        return Err(AppError::ScanInProgress);
+    }
+    let _guard = rechecks.try_start().ok_or(AppError::ScanInProgress)?;
+    let before = recheck::account(&db)?;
+    let ids = recheck::ids_to_ask(&db, &scans)?;
+    if ids.is_empty() {
+        return Ok(recheck::RecheckResult::default());
+    }
+    let confirmed = ownership::owned_subset(&ids)
+        .await
+        .inspect_err(|e| log::warn!("purchase check failed: {e}"))?;
+    match rechecks.apply(&db, &scans, &before, &confirmed)? {
+        recheck::Applied::OtherAccount => {
+            log::info!("purchase check dropped: account or region changed meanwhile");
+            Ok(recheck::RecheckResult::default())
+        }
+        recheck::Applied::Done { changed, owned } => {
+            log::info!(
+                "purchase check: {} DLCs asked, {} owned",
+                ids.len(),
+                confirmed.len()
+            );
+            if changed {
+                let _ = app.emit("owned-changed", ());
+            }
+            Ok(recheck::RecheckResult {
+                asked: ids.len() as u32,
+                owned,
+            })
+        }
+    }
 }
 
 /// Stops the running scan; false when none runs.
@@ -1560,6 +1610,43 @@ mod tests {
     }
 
     #[test]
+    fn dlcs_confirmed_as_owned_leave_the_deals_and_their_buying_marks_are_gone() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        let mark = |appid: u32, dlc: bool| buying::Buying {
+            appid,
+            name: format!("Item {appid}"),
+            dlc,
+            auto: false,
+        };
+        // 2: wishlist only; 7: wishlist and scan, marked from each page; 8: scan only; 10: stays.
+        for seven_from_scan in [false, true] {
+            buying_fixture(&db);
+            buying::save_buying(
+                &db,
+                vec![
+                    mark(2, false),
+                    mark(7, seven_from_scan),
+                    mark(8, true),
+                    mark(10, true),
+                ],
+            )
+            .unwrap();
+            let who = recheck::account(&db).unwrap();
+            recheck::apply(&db, &scan::ScanState::default(), &who, &[2, 7, 8]).unwrap();
+            let r = best_deals_from(&db, "br").unwrap();
+            let mut deals: Vec<u32> = r.deals.iter().map(|d| d.item.appid).collect();
+            deals.sort_unstable();
+            assert_eq!(deals, vec![1, 3, 4, 5, 6, 10]);
+            use buying::BuyingState::{Gone, OnSale};
+            let states: Vec<_> = r.buying.iter().map(|b| b.state).collect();
+            assert_eq!(states, vec![Gone, Gone, Gone, OnSale]);
+            // The user's own list is not touched.
+            assert_eq!(buying::buying_list(&db).unwrap().len(), 4);
+        }
+    }
+
+    #[test]
     fn saved_copies_round_trip_and_tolerate_old_or_broken_data() {
         let db = Db::open_in_memory().unwrap();
         let none: Option<scan::ScanResult> = load_last(&db, scan::LAST_SCAN_KEY).unwrap();
@@ -1655,6 +1742,46 @@ mod tests {
         // Order of the wishlist, 2 keeps its old copy, 3 is listed twice but shown once, 9 is gone.
         assert_eq!(names, ["Three", "Old two", "One"]);
         assert_eq!((w.failed, w.saved_at, w.entries.len()), (1, 99, 4));
+    }
+
+    #[test]
+    fn a_check_already_running_does_not_save_a_dlc_confirmed_meanwhile() {
+        let db = Db::open_in_memory().unwrap();
+        account(&db);
+        let dlc = AppDetails {
+            kind: "dlc".into(),
+            ..plain(2, "Dlc")
+        };
+        let w = WishlistResult {
+            items: vec![plain(1, "One"), dlc.clone()],
+            entries: vec![entry(1, 1), entry(2, 2)],
+            failed: 0,
+            saved_at: 10,
+        };
+        save_last(&db, LAST_WISHLIST_KEY, &w);
+        let rechecks = recheck::RecheckState::default();
+        // The check reads the wishlist, then Steam confirms the DLC while it still runs.
+        let (read_at, mut entries) = (rechecks.mark(), w.entries);
+        let found: HashMap<u32, AppDetails> = [(1, plain(1, "New")), (2, dlc)].into();
+        let who = recheck::account(&db).unwrap();
+        rechecks
+            .apply(&db, &scan::ScanState::default(), &who, &[2])
+            .unwrap();
+        let bought = recheck::confirmed_since(&rechecks.confirmed(), read_at, &found);
+        entries.retain(|e| !bought.contains(&e.appid));
+        let none = std::collections::HashSet::new();
+        assert!(keep_wishlist_fresh(
+            &db,
+            &owner(),
+            entries,
+            found,
+            &none,
+            50,
+            99
+        ));
+        let w = saved(&db).unwrap();
+        let names: Vec<&str> = w.items.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!((names, w.entries.len()), (vec!["New"], 1));
     }
 
     #[test]

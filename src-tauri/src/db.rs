@@ -221,6 +221,23 @@ impl Db {
         )?;
         Ok(())
     }
+    /// Rewrites several values at once, each only if it still is `old`, keeping their ages. All or
+    /// nothing: false (and no change) when any was replaced or deleted since it was read.
+    pub fn cache_swap(&self, rows: &[(&str, String, String)]) -> AppResult<bool> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        for (key, old, new) in rows {
+            let n = tx.execute(
+                "UPDATE cache SET value = ?3 WHERE key = ?1 AND value = ?2",
+                params![key, old, new],
+            )?;
+            if n == 0 {
+                return Ok(false);
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
     pub fn cache_delete(&self, key: &str) -> AppResult<()> {
         self.lock_conn()
             .execute("DELETE FROM cache WHERE key = ?1", [key])?;
@@ -412,6 +429,34 @@ mod tests {
         db.cache_delete("a:2").unwrap();
         assert_eq!(db.cache_get_aged("a:2").unwrap(), None);
         db.vacuum().unwrap();
+    }
+    #[test]
+    fn swap_keeps_the_ages_and_is_all_or_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        db.cache_put("a", "1").unwrap();
+        db.cache_put("b", "2").unwrap();
+        db.lock_conn()
+            .execute("UPDATE cache SET stored_at = stored_at - 500", [])
+            .unwrap();
+        let row = |k, old: &str, new: &str| (k, old.to_string(), new.to_string());
+        assert!(
+            db.cache_swap(&[row("a", "1", "x"), row("b", "2", "y")])
+                .unwrap()
+        );
+        for (key, want) in [("a", "x"), ("b", "y")] {
+            let (v, age) = db.cache_get_aged(key).unwrap().unwrap();
+            assert_eq!(v, want);
+            assert!((500..510).contains(&age));
+        }
+        // One changed since it was read, or gone: the other is not written either.
+        for (key, old) in [("b", "2"), ("c", "")] {
+            assert!(
+                !db.cache_swap(&[row("a", "x", "z"), row(key, old, "w")])
+                    .unwrap()
+            );
+        }
+        assert_eq!(db.cache_get_aged("a").unwrap().unwrap().0, "x");
+        assert_eq!(db.cache_get_aged("c").unwrap(), None);
     }
     fn row(appid: u32, cur: &str, f: i64, d: u32) -> (u32, String, i64, u32) {
         (appid, cur.into(), f, d)

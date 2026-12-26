@@ -447,6 +447,12 @@ impl ScanState {
     pub fn store(&self, outcome: AppResult<ScanResult>) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
     }
+    /// Changes the latest outcome in place when it is a result (an error or nothing stays).
+    pub fn update_last(&self, change: impl FnOnce(&mut ScanResult)) {
+        if let Some(Ok(r)) = &mut *self.last.lock().unwrap_or_else(|e| e.into_inner()) {
+            change(r);
+        }
+    }
     /// Forgets the latest outcome (the account or region changed).
     pub fn clear_last(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;

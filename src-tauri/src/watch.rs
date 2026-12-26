@@ -6,6 +6,7 @@ use crate::{
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
     guard, owned_marks,
+    recheck::{RecheckState, confirmed_since},
     scan::{GameBundle, ScanResult, ScanState},
     secrets,
     sources::{
@@ -1909,6 +1910,9 @@ fn judged_items<'a>(
 
 async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool) -> AppResult<()> {
     let steam = app.state::<Steam>();
+    // Before the lists are read: "Check purchases" can take DLCs out of them during this check.
+    let rechecks = app.state::<RecheckState>();
+    let read_at = rechecks.mark();
     let cc = db.get_setting("region")?.unwrap_or_else(|| "us".into());
     let lang = saved_lang(db)?;
     let mut ids: Vec<u32> = db
@@ -1967,7 +1971,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let found = steam
         .items_details(db, &ids, &cc, &lang, price_age(fresh), |_, _| {})
         .await?;
-    let owned = owned_marks::ids(db)?;
+    let confirmed = || confirmed_since(&rechecks.confirmed(), read_at, &found.items);
+    let mut owned = owned_marks::ids(db)?;
+    owned.extend(confirmed());
     s.failed = found.failed.iter().filter(|id| !owned.contains(id)).count() as u32;
     // Steam said to stop (429): the batches it cost are in `failed` (they keep their last price,
     // item 68). One clear error says why and when it resumes, instead of "N items not checked".
@@ -2101,8 +2107,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             }
         }
     }
-    // The lookups above can take minutes: what was marked meanwhile leaves the check too.
-    let owned = owned_marks::ids(db)?;
+    // The lookups above can take minutes: what was marked or confirmed as owned meanwhile leaves
+    // the check too.
+    let mut owned = owned_marks::ids(db)?;
+    let bought = confirmed();
+    wishlist.retain(|id| !bought.contains(id));
+    owned.extend(bought);
     fresh.retain(|d| !owned.contains(&d.appid));
     if compare_wishes {
         let answered: HashSet<u32> = wish_answered.iter().copied().collect();
@@ -2261,7 +2271,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     }
     finish_errors(&mut errors, s.failed);
     // After the last network calls: a mark made during them raises no alert either.
-    drop_marked_alerts(&mut s.alerts, &owned_marks::ids(db).unwrap_or(owned));
+    let mut owned = owned_marks::ids(db).unwrap_or(owned);
+    owned.extend(confirmed());
+    drop_marked_alerts(&mut s.alerts, &owned);
     // Free now first, then lowest-ever, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
     let rank = |k: AlertKind| match k {
@@ -2293,6 +2305,11 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     store_seen(db, &ids);
     // Item 109: the saved wishlist follows the check (a failed save is only logged).
     if wishlist_read && !wishlist_entries.is_empty() {
+        // Locked until the list is saved: no confirmation can fall in between.
+        let log = rechecks.confirmed();
+        let bought = confirmed_since(&log, read_at, &found.items);
+        wishlist_entries.retain(|e| !bought.contains(&e.appid));
+        wishlist.retain(|id| !bought.contains(id));
         let listed: HashMap<u32, AppDetails> = found
             .items
             .iter()
