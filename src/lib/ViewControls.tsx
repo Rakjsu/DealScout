@@ -194,6 +194,33 @@ export function OpenStoreButton({ name, onClick }: { name: string; onClick: () =
   );
 }
 
+/**
+ * Enter still held after a press repeats on whatever has the focus next: swallow the repeats until
+ * the key is let go (or another press starts).
+ */
+function ignoreHeldKey() {
+  const stop = () => { window.removeEventListener("keydown", onDown, true); window.removeEventListener("keyup", stop, true); };
+  const onDown = (e: KeyboardEvent) => { if (e.repeat) e.preventDefault(); else stop(); };
+  window.addEventListener("keydown", onDown, true);
+  window.addEventListener("keyup", stop, true);
+}
+
+/**
+ * "I have it" button of a DLC row (item 120): words on screen, only the check mark where the row is
+ * tight. The row leaves at the click and the next one takes its place and the focus, so the second
+ * click of a double click and a held Enter are ignored: they would mark an item nobody chose.
+ */
+export function OwnedButton({ appid, name, onClick }: { appid: number; name: string; onClick: (button: HTMLElement) => void }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" className="ghost small own-btn" data-own={appid} title={t("owned.help")} aria-label={t("owned.buttonOf", { name })}
+      onClick={(e) => { if (e.detail <= 1) onClick(e.currentTarget); }}
+      onKeyDown={(e) => { if (e.key !== "Enter") return; if (e.repeat) e.preventDefault(); else ignoreHeldKey(); }}>
+      <span aria-hidden="true">✓</span><span className="own-txt"> {t("owned.button")}</span>
+    </button>
+  );
+}
+
 /** "Compare" button of a row, with the item's name for screen readers. */
 export function CompareButton({ name, open, onClick }: { name: string; open: boolean; onClick: () => void }) {
   const { t } = useI18n();

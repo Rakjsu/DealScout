@@ -77,31 +77,50 @@ export const ITAD_STEAM_SHOP_ID = 61;
 /**
  * Cheapest official-store price from both sources (same currency only: never mixes currencies),
  * with the extra cost of paying outside Steam applied (`extraPct`, default 0 = the store price).
+ * `steamOnly`: the item needs the Steam game (needsSteamGame), so a key for elsewhere is no price for it.
  */
-export function bestOfficial(c: Comparison | undefined, extraPct = 0): Money | null {
-  return withExtra(pickOfficial(c)?.price ?? null, extraPct);
+export function bestOfficial(c: Comparison | undefined, steamOnly: boolean, extraPct = 0): Money | null {
+  return withExtra(pickOfficial(c, steamOnly)?.price ?? null, extraPct);
 }
 
 /** An official price with when its source fetched it (Unix seconds; null = unknown). */
 type Offer = { price: Money; at: number | null };
 
+const samePrice = (a: Money, b: Money) => a.amount === b.amount && a.currency === b.currency;
+
+/**
+ * The official offers a price may come from: GG.deals' and the named stores'. Steam's own offer (ITAD
+ * lists it too) is not "outside": it never gets the extra cost nor wins the column. With `steamOnly`,
+ * named stores that do not activate on Steam are out, and so is a GG.deals price that is only theirs.
+ */
+function officialOffers(c: Comparison, steamOnly: boolean): { gg: Money | null; named: Deal[] } {
+  const gg = c.gg && c.gg.currentRetail != null ? { amount: c.gg.currentRetail, currency: c.gg.currency } : null;
+  const all = (c.itad?.deals ?? []).filter((d) => d.shopId !== ITAD_STEAM_SHOP_ID);
+  if (!steamOnly) return { gg, named: all };
+  const named = all.filter((d) => !missesSteam(d));
+  // GG.deals names no store: at exactly a left-out price, with no usable store there, it is that same offer.
+  const theirs = !!gg && !named.some((d) => samePrice(d.price, gg)) && all.some((d) => samePrice(d.price, gg));
+  return { gg: theirs ? null : gg, named };
+}
+
 /** The winning official offer (the ONE choice behind both the price shown and its age). On a tie the newer source wins. */
-function pickOfficial(c: Comparison | undefined): Offer | null {
+function pickOfficial(c: Comparison | undefined, steamOnly: boolean): Offer | null {
   if (!c) return null;
-  const all: Offer[] = [];
-  if (c.gg && c.gg.currentRetail != null) all.push({ price: { amount: c.gg.currentRetail, currency: c.gg.currency }, at: c.ggFetchedAt ?? null });
-  // Steam's own offer (ITAD lists it too) is not "outside": it never gets the extra cost nor wins this column.
-  for (const d of c.itad?.deals ?? []) if (d.shopId !== ITAD_STEAM_SHOP_ID) all.push({ price: d.price, at: c.itadFetchedAt ?? null });
-  if (all.length === 0) return null;
-  const cur = all[0].price.currency;
+  // The currency is settled before anything is left out, so leaving offers out never switches it.
+  const every = officialOffers(c, false);
+  const cur = every.gg?.currency ?? every.named[0]?.price.currency;
+  const { gg, named } = officialOffers(c, steamOnly);
+  const all: Offer[] = named.map((d) => ({ price: d.price, at: c.itadFetchedAt ?? null }));
+  if (gg) all.unshift({ price: gg, at: c.ggFetchedAt ?? null });
+  const same = all.filter((o) => o.price.currency === cur);
+  if (same.length === 0) return null;
   const newer = (a: Offer, b: Offer) => (b.at ?? -1) > (a.at ?? -1);
-  return all.filter((o) => o.price.currency === cur)
-    .reduce((a, b) => (b.price.amount < a.price.amount || (b.price.amount === a.price.amount && newer(a, b)) ? b : a));
+  return same.reduce((a, b) => (b.price.amount < a.price.amount || (b.price.amount === a.price.amount && newer(a, b)) ? b : a));
 }
 
 /** When the source of the shown official price fetched it: undefined = no official price, null = date unknown. */
-export function officialFetchedAt(c: Comparison | undefined): number | null | undefined {
-  const o = pickOfficial(c);
+export function officialFetchedAt(c: Comparison | undefined, steamOnly: boolean): number | null | undefined {
+  const o = pickOfficial(c, steamOnly);
   return o ? o.at : undefined;
 }
 
@@ -117,6 +136,25 @@ export function keyInfo(drm: readonly string[] | undefined): KeyInfo {
   return other.length ? { key: "other", on: other.join(", ") } : { key: "none", on: null };
 }
 
+/**
+ * First-party stores (IsThereAnyDeal shop ids) that only sell for their own platform but sometimes
+ * come with no `drm` names: Epic, GOG (DRM free), Microsoft, EA and Ubisoft.
+ */
+const FIRST_PARTY_DRM: Record<number, string> = { 16: "Epic", 35: "Drm Free", 48: "Microsoft Store", 52: "EA App", 62: "Ubisoft Store" };
+
+/** Where this offer's key activates: what the source names, else what its first-party store sells. Every reader of an offer goes through here. */
+export function offerKey(d: Pick<Deal, "shopId" | "drm">): KeyInfo {
+  if (d.drm?.length) return keyInfo(d.drm);
+  const own = FIRST_PARTY_DRM[d.shopId];
+  return keyInfo(own ? [own] : []);
+}
+
+/** A key from this store never reaches the game on Steam. Unknown still counts. */
+function missesSteam(d: Deal): boolean {
+  const { key } = offerKey(d);
+  return key === "other" || key === "none";
+}
+
 /** Who sells at the shown official price: a named store, or only GG.deals (which does not say which store). Links are https or null. */
 export type OutsideOffer = ({ shop: string; url: string | null; voucher: string | null } & KeyInfo) | { gg: string | null };
 
@@ -124,23 +162,37 @@ const httpsUrl = (url: string | undefined) => (url && /^https:\/\//i.test(url) ?
 
 /**
  * The offer behind the official price shown (the winner of `bestOfficial`, without the extra cost).
- * Any non-Steam IsThereAnyDeal offer with that same price and currency names the store, preferring
+ * Any usable non-Steam IsThereAnyDeal offer with that same price and currency names the store, preferring
  * one that activates on Steam. Not when GG.deals has that price too and its answer is newer by more
  * than the cache time: the offer is then an old copy (its source is failing), and its store and
  * coupon may be gone while the row shows a fresh price. Null when there is no official price.
  */
-export function outsideOffer(c: Comparison | undefined): OutsideOffer | null {
-  const best = pickOfficial(c)?.price;
+export function outsideOffer(c: Comparison | undefined, steamOnly: boolean): OutsideOffer | null {
+  const best = pickOfficial(c, steamOnly)?.price;
   if (!best) return null;
-  const same = (c!.itad?.deals ?? []).filter((d) =>
-    d.shopId !== ITAD_STEAM_SHOP_ID && d.price.currency === best.currency && d.price.amount === best.amount);
-  const d = same.find((x) => keyInfo(x.drm).key === "steam") ?? same[0];
+  const same = officialOffers(c!, steamOnly).named.filter((d) => samePrice(d.price, best));
+  const d = same.find((x) => offerKey(x).key === "steam") ?? same[0];
   const { gg, ggFetchedAt: ggAt, itadFetchedAt: itadAt } = c!;
   const ggTies = gg?.currentRetail === best.amount && gg.currency === best.currency;
   const oldCopy = ggTies && ggAt != null && itadAt != null && ggAt - itadAt > DEFAULT_FRESH_SECS;
   // No offer has this price: the winner can only be GG.deals.
   if (!d || oldCopy) return { gg: httpsUrl(gg?.url) };
-  return { shop: d.shop, url: httpsUrl(d.url), voucher: d.voucher, ...keyInfo(d.drm) };
+  return { shop: d.shop, url: httpsUrl(d.url), voucher: d.voucher, ...offerKey(d) };
+}
+
+/** A store whose price does not count for this item, named so the row can say why there is no saving. */
+export type LeftOutOffer = { shop: string; url: string | null; voucher: string | null; price: Money } & KeyInfo;
+
+/**
+ * For an item that needs the Steam game: the cheapest offer left out of the price that would have
+ * beaten Steam (extra cost counted); null when there is none. The price is the store's own.
+ */
+export function leftOutOffer(c: Comparison | undefined, item: AppDetails, extraPct: number): LeftOutOffer | null {
+  const cheaper = (c?.itad?.deals ?? []).filter((d) =>
+    d.shopId !== ITAD_STEAM_SHOP_ID && missesSteam(d) && savingVsSteam(item, withExtra(d.price, extraPct)));
+  if (cheaper.length === 0) return null;
+  const d = cheaper.reduce((a, b) => (b.price.amount < a.price.amount ? b : a));
+  return { shop: d.shop, url: httpsUrl(d.url), voucher: d.voucher, price: d.price, ...offerKey(d) };
 }
 
 // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
@@ -188,11 +240,12 @@ export function savingVsSteam(d: AppDetails, best: Money | null): { amount: numb
 /**
  * Saving (cents) of the best official store over Steam, by item, for the items whose comparison
  * is known and beats Steam. Items not compared, or with no cheaper store, are left out.
+ * `steamOnly` says which items need the Steam game (see bestOfficial).
  */
-export function outsideSavings(items: Iterable<AppDetails>, results: ReadonlyMap<number, CompareResult>, extraPct = 0): Map<number, number> {
+export function outsideSavings<T extends AppDetails>(items: Iterable<T>, results: ReadonlyMap<number, CompareResult>, steamOnly: (d: T) => boolean, extraPct = 0): Map<number, number> {
   const out = new Map<number, number>();
   for (const d of items) {
-    const s = savingVsSteam(d, bestOfficial(results.get(d.appid)?.items[d.appid], extraPct));
+    const s = savingVsSteam(d, bestOfficial(results.get(d.appid)?.items[d.appid], steamOnly(d), extraPct));
     if (s) out.set(d.appid, s.amount);
   }
   return out;

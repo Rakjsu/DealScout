@@ -5,11 +5,13 @@
 use crate::{
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
-    guard,
+    guard, owned_marks,
     scan::{GameBundle, ScanResult, ScanState},
     secrets,
     sources::{
+        augmented,
         ggdeals::{GgDeals, GgPrices},
+        itad::{self, Deal},
         steam::{AppDetails, Price, Steam, SteamBundle},
     },
 };
@@ -466,6 +468,117 @@ pub fn judge_cheaper(
     (None, Some(old))
 }
 
+/// IsThereAnyDeal ids of the stores selling for their own launcher, for offers that do not say
+/// where they activate: Epic, Microsoft Store, EA Store, Ubisoft Store and GOG.
+const OWN_LAUNCHER_SHOPS: [u32; 5] = [16, 48, 52, 62, 35];
+/// IsThereAnyDeal's id of Steam itself.
+const STEAM_SHOP: u32 = 61;
+
+/// Whether the offer is known not to activate on Steam (DRM free does not either); unknown means
+/// it may.
+fn not_on_steam(d: &Deal) -> bool {
+    if d.shop_id == STEAM_SHOP {
+        false
+    } else if d.drm.is_empty() {
+        OWN_LAUNCHER_SHOPS.contains(&d.shop_id)
+    } else {
+        !d.drm.iter().any(|n| n.eq_ignore_ascii_case("steam"))
+    }
+}
+
+/// Whether every stored offer at exactly this price is one that does not reach the game on Steam
+/// (item 119). False with no offer at that price: nothing is known about it.
+pub fn only_other_launchers(offers: &[Deal], retail: i64, currency: &str) -> bool {
+    let mut same = offers
+        .iter()
+        .filter(|d| d.price.amount == retail && d.price.currency == currency)
+        .peekable();
+    same.peek().is_some() && same.all(not_on_steam)
+}
+
+/// The GG.deals answer a DLC is judged on. GG.deals names no store, so when the price it shows is
+/// only another launcher's, Steam's own price takes its place: `judge_cheaper` then stores "no
+/// store is cheaper", and a Steam key offered later still alerts.
+pub fn gg_for_steam(gg: &GgPrices, steam_final: i64, offers: &[Deal]) -> GgPrices {
+    let mut seen = gg.clone();
+    if gg
+        .current_retail
+        .is_some_and(|r| only_other_launchers(offers, r, &gg.currency))
+    {
+        seen.current_retail = Some(steam_final);
+    }
+    seen
+}
+
+/// Setting holding what was held back (item 119): JSON map appid -> the real percent of a GG.deals
+/// price judged as only another launcher's. The item's own state says 0 meanwhile, so without this
+/// losing the proof (the store moved its price, the source was changed) would look like a new drop.
+const CHEAPER_HELD_SETTING: &str = "cheaper_held";
+
+fn load_held(db: &Db) -> HashMap<u32, u32> {
+    db.get_setting(CHEAPER_HELD_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+/// `judge_cheaper` for a DLC, which needs a price that reaches the game on Steam. `held` is the
+/// item's entry of `CHEAPER_HELD_SETTING`. While the stored offers prove the price is another
+/// launcher's it counts as no saving; when they name a usable store at that price it is judged as
+/// new; when they say nothing about it, the percent held back is the baseline, so only a real
+/// growth alerts. No usable GG.deals price (or the alert off) changes nothing.
+pub fn judge_dlc_cheaper(
+    prev: Option<u32>,
+    held: &mut Option<u32>,
+    steam: &Price,
+    gg: Option<&GgPrices>,
+    offers: &[Deal],
+    threshold: u32,
+    extra_pct: f64,
+) -> (Option<u32>, Option<u32>) {
+    let real = cheaper_percent(steam, gg, extra_pct);
+    let (Some(g), Some(real), true) = (gg, real, threshold > 0) else {
+        return (None, prev);
+    };
+    let retail = g.current_retail.unwrap_or_default();
+    let known = offers
+        .iter()
+        .any(|d| d.price.amount == retail && d.price.currency == g.currency);
+    let was = held.take();
+    let prev = if only_other_launchers(offers, retail, &g.currency) {
+        *held = Some(real);
+        prev
+    } else if known {
+        prev
+    } else {
+        // Never judged stays never judged: that only records a baseline.
+        prev.map(|p| p.max(was.unwrap_or(0)))
+    };
+    let seen = gg_for_steam(g, steam.final_, offers);
+    judge_cheaper(prev, steam, Some(&seen), threshold, extra_pct)
+}
+
+/// Drops the alerts of items marked "I already have it" while the check was running (item 120). A
+/// bundle alert carries the game's id (or its dearest item's) and is judged by its own step.
+fn drop_marked_alerts(alerts: &mut Vec<Alert>, owned: &HashSet<u32>) {
+    alerts.retain(|a| a.kind == AlertKind::Bundle || !owned.contains(&a.appid));
+}
+
+/// The per-store offers already saved for a DLC (no network, any age), from the source the app
+/// uses: IsThereAnyDeal with a key, else Augmented Steam when turned on.
+fn stored_offers(db: &Db, appid: u32, cc: &str, itad_key: &Option<String>) -> Vec<Deal> {
+    let stored = if itad_key.is_some() {
+        itad::stored(db, appid, cc)
+    } else if crate::commands::augmented_active(db, itad_key) {
+        // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
+        augmented::stored(db, appid, cc)
+    } else {
+        None
+    };
+    stored.map(|p| p.deals).unwrap_or_default()
+}
+
 /// Setting holding the rotation cursor: JSON map appid -> unix seconds of the last lowest-price lookup.
 const LOOKUP_AT_SETTING: &str = "low_lookup_at";
 /// Cursor entries older than this are dropped (the item is treated as never looked up).
@@ -920,6 +1033,21 @@ pub fn clear_bundle_state(db: &Db) -> AppResult<()> {
     Ok(())
 }
 
+/// The saved scan the bundle alerts work on: still fresh at `at`, and without the DLCs marked as
+/// owned (item 120).
+fn bundle_scan(db: &Db, at: i64) -> AppResult<Option<ScanResult>> {
+    let scan: Option<ScanResult> = db
+        .cache_get_aged(crate::scan::LAST_SCAN_KEY)?
+        .and_then(|(v, _)| serde_json::from_str(&v).ok());
+    let Some(scan) = scan.filter(|r| scan_fresh_for_bundles(r.scanned_at, at)) else {
+        return Ok(None);
+    };
+    Ok(Some(owned_marks::without_marked(
+        scan,
+        &owned_marks::ids(db)?,
+    )))
+}
+
 /// Bundle alerts for the bundles of the last saved scan (no new discovery: only their prices are
 /// refreshed, at most a day old, in batches). Does nothing when the threshold is off.
 async fn bundle_step(
@@ -933,10 +1061,7 @@ async fn bundle_step(
     if threshold == 0 {
         return Ok(Vec::new());
     }
-    let scan: Option<ScanResult> = db
-        .cache_get_aged(crate::scan::LAST_SCAN_KEY)?
-        .and_then(|(v, _)| serde_json::from_str(&v).ok());
-    let Some(scan) = scan.filter(|r| scan_fresh_for_bundles(r.scanned_at, now())) else {
+    let Some(scan) = bundle_scan(db, now())? else {
         return Ok(Vec::new());
     };
     let prev = load_bundle_state(db)?;
@@ -1769,6 +1894,19 @@ pub fn saved_lang(db: &Db) -> AppResult<String> {
         .unwrap_or_else(|| "english".into()))
 }
 
+/// The items a check judges: not those whose price batch failed (never judged on an old price),
+/// nor those the user says they already have (item 120: no alert, count, lookup or stored state).
+/// Unlike muting, that hides only the id itself.
+fn judged_items<'a>(
+    items: impl Iterator<Item = &'a AppDetails>,
+    failed: &HashSet<u32>,
+    owned: &HashSet<u32>,
+) -> Vec<&'a AppDetails> {
+    items
+        .filter(|d| !failed.contains(&d.appid) && !owned.contains(&d.appid))
+        .collect()
+}
+
 async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool) -> AppResult<()> {
     let steam = app.state::<Steam>();
     let cc = db.get_setting("region")?.unwrap_or_else(|| "us".into());
@@ -1829,18 +1967,19 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let found = steam
         .items_details(db, &ids, &cc, &lang, price_age(fresh), |_, _| {})
         .await?;
-    s.failed = found.failed.len() as u32;
+    let owned = owned_marks::ids(db)?;
+    s.failed = found.failed.iter().filter(|id| !owned.contains(id)).count() as u32;
     // Steam said to stop (429): the batches it cost are in `failed` (they keep their last price,
     // item 68). One clear error says why and when it resumes, instead of "N items not checked".
     errors.extend(throttle_error(s.failed, steam.paused_until()));
     // A failed batch keeps its last known price: never judge an item on it.
     let failed: HashSet<u32> = found.failed.iter().copied().collect();
-    let fresh: Vec<&AppDetails> = found
-        .items
-        .values()
-        .filter(|d| !failed.contains(&d.appid))
-        .collect();
-    crate::sources::steam::record_history(db, fresh.iter().copied());
+    // The price history is kept for marked items too, so undoing a mark leaves no gap.
+    crate::sources::steam::record_history(
+        db,
+        found.items.values().filter(|d| !failed.contains(&d.appid)),
+    );
+    let mut fresh = judged_items(found.items.values(), &failed, &owned);
     let prev = load_prev(db)?;
     let release_prev = load_release_state(db)?;
     // Muted items are still judged and stored (unmuting must not fire stale alerts) but raise no
@@ -1871,6 +2010,12 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     // priority, but WISH_RESERVE places are theirs while some wait, so the queue always advances.
     let compare_wishes = threshold > 0 && gg_key.is_some();
     let cheaper_at = load_stamps(db, CHEAPER_AT_SETTING);
+    // Which per-store source the stored offers come from (item 119).
+    let itad_key = if compare_wishes {
+        secrets::get(secrets::ITAD_KEY)?
+    } else {
+        None
+    };
     let (mut wish_free, wish_waiting): (Vec<u32>, Vec<u32>) = if compare_wishes {
         let skip: HashSet<u32> = cands.iter().map(|c| c.appid).collect();
         let items: Vec<(u32, i64)> = audible(&fresh, &muted)
@@ -1956,11 +2101,14 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
             }
         }
     }
+    // The lookups above can take minutes: what was marked meanwhile leaves the check too.
+    let owned = owned_marks::ids(db)?;
+    fresh.retain(|d| !owned.contains(&d.appid));
     if compare_wishes {
         let answered: HashSet<u32> = wish_answered.iter().copied().collect();
         let left = wish_waiting
             .iter()
-            .filter(|id| !answered.contains(id))
+            .filter(|id| !answered.contains(id) && !owned.contains(id))
             .count();
         s.unchecked_wishes = Some(u32::try_from(left).unwrap_or(u32::MAX));
         if left > 0 {
@@ -1971,7 +2119,10 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     }
     if gg_key.is_some() {
         // What really went unchecked: candidates whose lookup did not come back (cap or failure).
-        let missing = cands.iter().filter(|c| !looked.contains(&c.appid)).count();
+        let missing = cands
+            .iter()
+            .filter(|c| !looked.contains(&c.appid) && !owned.contains(&c.appid))
+            .count();
         s.unchecked_lows = u32::try_from(missing).unwrap_or(u32::MAX);
     }
     let priced: HashMap<u32, &AppDetails> = fresh.iter().map(|d| (d.appid, *d)).collect();
@@ -1982,7 +2133,6 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     let mut states = Vec::new();
     let mut new_budget = NewBudget::new(baseline, MAX_NEW_ALERTS);
     let mut no_new_alerts = NewBudget::new(false, 0);
-    let mut fresh = fresh;
     fresh.sort_by(|a, b| new_alert_order(a, b));
     (s.on_sale, s.at_low, s.low_unknown) = (Some(0), Some(0), Some(0));
     s.wishlist_on_sale = wishlist_read.then_some(0);
@@ -1990,6 +2140,8 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
     s.wishlist_low_unknown = wishlist_read.then_some(0);
     // The stored lowest prices, read once per check (item 99): what the lists' tag shows.
     let (cached, consulted_ids) = stored_lows(db, &cc);
+    let held_before = load_held(db);
+    let mut held = held_before.clone();
     for d in fresh {
         let Some(p) = &d.price else { continue };
         s.checked += 1;
@@ -2045,7 +2197,24 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         if silent {
             next = silence_state(next, p.discount_percent);
         } else if wishlist.contains(&d.appid) {
-            let (cheaper, state) = judge_cheaper(next.cheaper, p, gg, threshold, extra_cost);
+            // A DLC bought for another launcher cannot be added to the game on Steam (item 119).
+            let (cheaper, state) = if d.kind == "dlc" && compare_wishes {
+                let offers = stored_offers(db, d.appid, &cc, &itad_key);
+                let mut back = held.remove(&d.appid);
+                let judged = judge_dlc_cheaper(
+                    next.cheaper,
+                    &mut back,
+                    p,
+                    gg,
+                    &offers,
+                    threshold,
+                    extra_cost,
+                );
+                held.extend(back.map(|pct| (d.appid, pct)));
+                judged
+            } else {
+                judge_cheaper(next.cheaper, p, gg, threshold, extra_cost)
+            };
             next.cheaper = state;
             cheaper_alert = cheaper.zip(gg);
         }
@@ -2091,6 +2260,8 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         );
     }
     finish_errors(&mut errors, s.failed);
+    // After the last network calls: a mark made during them raises no alert either.
+    drop_marked_alerts(&mut s.alerts, &owned_marks::ids(db).unwrap_or(owned));
     // Free now first, then lowest-ever, then cheaper-outside-Steam, then sales; bigger discounts first inside a
     // kind, appid last so the order is the same on every run.
     let rank = |k: AlertKind| match k {
@@ -2114,6 +2285,9 @@ async fn check_into(app: &AppHandle, db: &Db, s: &mut CheckSummary, fresh: bool)
         let n = s.alerts.len();
         s.alerts.clear();
         log::info!("first check after a restore: {n} alerts recorded without notifying");
+    }
+    if held != held_before {
+        db.set_setting(CHEAPER_HELD_SETTING, &serde_json::to_string(&held)?)?;
     }
     store_prev(db, &states)?;
     store_seen(db, &ids);

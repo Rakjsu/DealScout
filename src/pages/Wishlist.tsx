@@ -6,12 +6,14 @@ import { OutsideShop } from "../lib/OutsideShop";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
 import { discountOf, loadPref, needsSteamGame, parseAmount, passesLimits, sanitizeCents, savePref } from "../lib/dlcView";
 import { WISH_SORT_KEYS, entryMap, isWishSortKey, newerSavedList, sortWishlist, type WishSortKey } from "../lib/wishlistOrder";
-import { AlertModeSelect, AmountInput, CompareButton, DiscountSelect, FilterBar, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, OpenStoreButton, SearchBox, SortSelect, plural } from "../lib/ViewControls";
+import { AlertModeSelect, AmountInput, CompareButton, DiscountSelect, FilterBar, HideMutedToggle, MutedHiddenNote, OnlyLowBadge, OpenStoreButton, OwnedButton, SearchBox, SortSelect, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { useMarkRow, useOwned } from "../lib/useOwned";
+import { OwnedBar, OwnedSummary } from "../lib/Owned";
 import { searchByName, splitMuted } from "../lib/listFilter";
 import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, savingVsSteam } from "../lib/compare";
@@ -28,6 +30,8 @@ const VIEW_KEY = "dealscout_wishlist_view";
 /** Rows drawn at once; the rest is one click away (a wishlist of hundreds makes the tab slow). */
 const PAGE = 100;
 const BUNDLES_KEY = "dealscout_wishlist_bundles";
+/** A DLC on the wishlist needs the Steam game: stores that do not activate there are no saving. */
+const steamOnly = (d: AppDetails) => needsSteamGame(d, false);
 
 /** autoLoad: load at once even with nothing saved (right after the first SteamID is saved). */
 function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
@@ -39,6 +43,11 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const cmp = useCompare();
   const extra = useExtraCost();
   const muted = useMuted();
+  // "I have it" (item 120): the saved list keeps marked items, so this page leaves them out itself.
+  // The bundles come already without them and are read again.
+  const owned = useOwned(() => loadBundles());
+  const markRow = useMarkRow(owned);
+  const listed = useMemo(() => items?.filter((d) => !owned.ids.has(d.appid)) ?? null, [items, owned.ids]);
   const [compared, setCompared] = useState(false);
   // Typed name filter: local and not saved between visits.
   const [query, setQuery] = useState("");
@@ -46,10 +55,10 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   const deferredQuery = useDeferredValue(query);
   const [limit, setLimit] = useState(PAGE);
   async function compareAll() {
-    if (!items?.length) return;
+    if (!listed?.length) return;
     setCompared(true);
     // The backend caps one call at 1000 ids; a wishlist rarely gets near it.
-    await cmp.fetchChunked(items.slice(0, MAX_COMPARE_ALL).map((d) => d.appid));
+    await cmp.fetchChunked(listed.slice(0, MAX_COMPARE_ALL).map((d) => d.appid));
   }
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
@@ -127,13 +136,13 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
   // Computed once per new comparison answer, not on every render (the sort and the column use it).
   const savings = useMemo(() => {
     const m = new Map<number, ReturnType<typeof savingVsSteam>>();
-    if (compared) for (const d of items ?? []) m.set(d.appid, savingVsSteam(d, bestOfficial(cmp.results.get(d.appid)?.items[d.appid], extra)));
+    if (compared) for (const d of listed ?? []) m.set(d.appid, savingVsSteam(d, bestOfficial(cmp.results.get(d.appid)?.items[d.appid], steamOnly(d), extra)));
     return m;
-  }, [items, compared, cmp.results, extra]);
+  }, [listed, compared, cmp.results, extra]);
   const saving = (d: AppDetails) => savings.get(d.appid) ?? null;
   const filtered = useMemo(() => {
     const list = sortWishlist(
-      (items ?? []).filter((d) =>
+      (listed ?? []).filter((d) =>
         (view.minDiscount === 0 || discountOf(d) >= view.minDiscount) &&
         passesLimits(d, view) &&
         (!view.onlyLow || lowMark(d, lows.get(d.appid)) !== null)),
@@ -142,7 +151,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
     if (!(compared && view.byOutside)) return list;
     // Biggest saving outside Steam first; items with none keep their order after them (stable sort).
     return [...list].sort((a, b) => (saving(b)?.amount ?? -1) - (saving(a)?.amount ?? -1));
-  }, [items, view, lang, lows, compared, savings, entryById]);
+  }, [listed, view, lang, lows, compared, savings, entryById]);
   const viewed = useMemo(() => searchByName(filtered, deferredQuery, (d) => d.name), [filtered, deferredQuery]);
   // Muted items leave last so "N hidden" counts only what would otherwise show.
   const { kept: shown, hidden: mutedHidden } = useMemo(
@@ -152,6 +161,9 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
 
   // Rare switches live under "More filters"; the count says how many differ from the default.
   const moreActive = [view.hideComingSoon, view.onlyLow, compared && view.byOutside, !view.hideMuted].filter(Boolean).length;
+
+  const empty = listed !== null && listed.length === 0;
+  const marked = (items?.length ?? 0) - (listed?.length ?? 0);
 
   return (
     <section>
@@ -166,15 +178,15 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
       {!loading && !items && !err && <p className="help">{t("wishlist.firstHelp")}</p>}
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
+      {owned.error && <p className="error" role="alert">{owned.error}</p>}
       {!loading && failed > 0 && (
         <p className="error" role="alert">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
           <button className="link" onClick={() => load()}>{t("action.retry")}</button>
         </p>
       )}
-      {items && items.length === 0 && <p>{t("wishlist.empty")}</p>}
-      {items && items.length > 0 && (
-        <>
+      {empty && <p>{t(marked > 0 ? "owned.allWish" : "wishlist.empty")}</p>}
+      {listed && !empty && (
           <FilterBar end={<CompareAllButton cmp={cmp} onClick={compareAll} />} more={{
             count: moreActive,
             children: (
@@ -191,19 +203,27 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
             <DiscountSelect value={view.minDiscount} onChange={(minDiscount) => setView((v) => ({ ...v, minDiscount }))} />
             <AmountInput label={t("filter.maxPrice")} cents={view.maxPrice} parse={parseAmount} onChange={(maxPrice) => setView((v) => ({ ...v, maxPrice }))} />
           </FilterBar>
-          <div className="summary">
-            {(items.length > filtered.length || mutedHidden > 0) && (
+      )}
+      <div className="summary">
+        {listed && !empty && (
+          <>
+            {(listed.length > filtered.length || mutedHidden > 0) && (
               <p className="help">
-                {items.length > filtered.length && plural(t, items.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}
-                {items.length > filtered.length && mutedHidden > 0 && " · "}
+                {listed.length > filtered.length && plural(t, listed.length - filtered.length, "dlc.filteredOutOne", "dlc.filteredOut")}
+                {listed.length > filtered.length && mutedHidden > 0 && " · "}
                 <MutedHiddenNote n={mutedHidden} />
               </p>
             )}
-            {shown.length > 0 && <CompleteCostLine scope="list" items={shown} results={cmp.results} compared={compared} sourceNote={hasSourceKey(cmp) ? <CompareSourceNote cmp={cmp} legend={false} /> : undefined} />}
-          </div>
+            {shown.length > 0 && <CompleteCostLine scope="list" items={shown} steamOnly={steamOnly} results={cmp.results} compared={compared} sourceNote={hasSourceKey(cmp) ? <CompareSourceNote cmp={cmp} legend={false} /> : undefined} />}
+          </>
+        )}
+        <OwnedSummary owned={owned} extra={marked > 0 ? plural(t, marked, "owned.wishOne", "owned.wish") : null} />
+      </div>
+      {listed && !empty && (
+        <>
           <WishBundles bundles={bundles} open={bundlesOpen} onToggle={() => { setFocusBundle(null); setBundlesOpen((o) => !o); }} nameOf={(id) => nameById.get(id) ?? "#" + id} focus={focusBundle} />
           {shown.length === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
-          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={items.map((d) => d.appid)} hideSource />}
+          {(compared || cmp.stopMessage) && <CompareNotices cmp={cmp} ids={listed.map((d) => d.appid)} hideSource />}
           {shown.length > 0 && (
             <div className="table-wrap">
             <table className={compared ? "compared" : undefined}>
@@ -216,20 +236,24 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
                 {shown.slice(0, limit).map((d) => {
                   const c = cmp.result(d.appid)?.items[d.appid];
                   const s = compared ? saving(d) : null;
+                  const only = steamOnly(d);
                   return (
                     <Fragment key={d.appid}>
                       <tr>
-                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}<OutsideShop c={c} saving={s} name={d.name} isDlc={needsSteamGame(d, false)} /></span></div></td>
+                        <td><div className="item"><Cover appid={d.appid} src={d.headerImage} /><span className="item-name">{d.name}<LowBadge mark={lowMark(d, lows.get(d.appid))} /><ReleaseBadge d={d} />{inBundle.has(d.appid) && <button type="button" className="badge wb-badge" title={t("wishBundles.badgeHelp")} onClick={() => { setFocusBundle((f) => ({ id: inBundle.get(d.appid)!, n: (f?.n ?? 0) + 1 })); setBundlesOpen(true); }}>{t("wishBundles.badge")}</button>}{muted.isMuted(d.appid, d.parent) && <span className="badge">{t("mute.badge")}</span>}<OnlyLowBadge show={muted.modeOf(d.appid, d.parent) === "onlyLow"} />{(entryById.get(d.appid)?.dateAdded ?? 0) > 0 && <span className="help sub-line">{t("wishlist.addedOn", { date: new Date(entryById.get(d.appid)!.dateAdded * 1000).toLocaleDateString(lang, { dateStyle: "short" }) })}</span>}<OutsideShop c={compared ? c : undefined} d={d} saving={s} name={d.name} steamOnly={only} /></span></div></td>
                         <PriceCells d={d} />
-                        {compared && <CompareCells d={d} c={c} saving={s} freshSecs={cmp.result(d.appid)?.freshSecs} />}
+                        {compared && <CompareCells d={d} c={c} steamOnly={only} saving={s} freshSecs={cmp.result(d.appid)?.freshSecs} />}
                         <td className="alerts"><AlertModeSelect mode={muted.modeOf(d.appid, d.parent)} name={d.name} hides={view.hideMuted} onChange={(m) => muted.setMode(d.appid, d.name, m)} /></td>
                         <td className="actions"><div className="row-actions">
-                          <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                          <div className="row-stack">
+                            <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                            {d.kind === "dlc" && <OwnedButton appid={d.appid} name={d.name} onClick={(el) => markRow(el, { appid: d.appid, name: d.name, game: null })} />}
+                          </div>
                           <CompareButton name={d.name} open={cmp.isOpen(d.appid)} onClick={() => cmp.toggle(d.appid)} />
                         </div></td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} isDlc={needsSteamGame(d, false)} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={compared ? 8 : 5} isDlc={only} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                     </Fragment>
                   );
@@ -243,6 +267,7 @@ function Wishlist({ autoLoad = false }: { autoLoad?: boolean }) {
           )}
         </>
       )}
+      <OwnedBar owned={owned} />
     </section>
   );
 }

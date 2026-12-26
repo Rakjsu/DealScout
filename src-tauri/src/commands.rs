@@ -2,7 +2,7 @@ use crate::{
     buying,
     db::Db,
     error::{AppError, AppResult, Code, ErrorInfo, Source},
-    scan, secrets,
+    owned_marks, scan, secrets,
     sources::{
         augmented::{self, Augmented},
         ggdeals::{GgDeals, GgPrices},
@@ -49,7 +49,7 @@ pub fn set_augmented_steam(db: State<'_, Db>, enabled: bool) -> AppResult<()> {
 // Augmented Steam (temporary, remove when the ITAD key exists — item 66)
 /// Whether Compare and the lows use Augmented Steam: turned on, and no ITAD key (the official
 /// IsThereAnyDeal source wins when there is one).
-fn augmented_active(db: &Db, itad_key: &Option<String>) -> bool {
+pub(crate) fn augmented_active(db: &Db, itad_key: &Option<String>) -> bool {
     itad_key.is_none() && augmented::enabled(db)
 }
 
@@ -524,8 +524,14 @@ fn is_zero(n: &u32) -> bool {
 /// Skips passes already covered, DLCs not sold in the region and items listed twice. Also the
 /// "I will buy" marks with their state, judged against the same saved lists.
 fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
-    let wishlist: Option<WishlistResult> = load_last(db, LAST_WISHLIST_KEY)?;
-    let scan: Option<scan::ScanResult> = load_last(db, scan::LAST_SCAN_KEY)?;
+    // Items marked as owned (item 120) leave both lists here; the saved copies stay whole.
+    let owned = owned_marks::ids(db)?;
+    let mut wishlist: Option<WishlistResult> = load_last(db, LAST_WISHLIST_KEY)?;
+    if let Some(w) = wishlist.as_mut() {
+        w.items.retain(|d| !owned.contains(&d.appid));
+    }
+    let scan = load_last::<scan::ScanResult>(db, scan::LAST_SCAN_KEY)?
+        .map(|s| owned_marks::without_marked(s, &owned));
     let has_lists = wishlist.is_some() || scan.is_some();
     // What the scan knows about each id, and what the wishlist ranks, before the lists are consumed.
     let scan_info: HashMap<u32, (Vec<u32>, bool)> = scan
@@ -588,7 +594,11 @@ fn best_deals_from(db: &Db, cc: &str) -> AppResult<BestDeals> {
     // empty one here would wipe the marks at the next click.
     let marks = buying::buying_list(db)?;
     let on_sale: HashSet<u32> = out.iter().map(|d| d.item.appid).collect();
-    let buying = buying::views(&marks, wish_ids.as_ref(), scan_ids.as_ref(), &on_sale);
+    let mut buying = buying::views(&marks, wish_ids.as_ref(), scan_ids.as_ref(), &on_sale);
+    // Already owned = nothing left to buy, whichever list the mark came from.
+    for b in buying.iter_mut().filter(|b| owned.contains(&b.appid)) {
+        b.state = buying::BuyingState::Gone;
+    }
     Ok(BestDeals {
         deals: out,
         has_lists,
@@ -629,7 +639,9 @@ fn wishlist_bundles_from(db: &Db, cc: &str) -> AppResult<Vec<wishbundle::BundleV
         .into_iter()
         .map(|m| m.appid)
         .collect();
-    let is_mut = |d: &AppDetails| watch::is_muted(&muted, d);
+    // An item marked as owned is not wanted either; only itself, never its DLCs.
+    let owned = owned_marks::ids(db)?;
+    let is_mut = |d: &AppDetails| watch::is_muted(&muted, d) || owned.contains(&d.appid);
     Ok(wishbundle::screen_values(
         &saved.bundles,
         &map,
@@ -919,6 +931,27 @@ pub fn save_buying(db: State<'_, Db>, items: Vec<buying::Buying>) -> AppResult<(
 }
 
 #[tauri::command]
+pub fn get_owned_marks(db: State<'_, Db>) -> AppResult<Vec<owned_marks::OwnedMark>> {
+    owned_marks::list(&db)
+}
+
+/// "I already have it" (item 120): marks a DLC as owned, or takes the mark back.
+#[tauri::command]
+pub fn set_owned_mark(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    appid: u32,
+    name: String,
+    game: Option<String>,
+    owned: bool,
+) -> AppResult<Vec<owned_marks::OwnedMark>> {
+    let mark = owned_marks::OwnedMark { appid, name, game };
+    let list = owned_marks::set(&db, mark, owned)?;
+    let _ = app.emit("owned-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
 pub fn get_muted(db: State<'_, Db>) -> AppResult<Vec<watch::Muted>> {
     watch::muted_list(&db)
 }
@@ -1009,11 +1042,26 @@ pub fn last_scan(
     db: State<'_, Db>,
     state: State<'_, scan::ScanState>,
 ) -> AppResult<Option<scan::ScanResult>> {
-    match state.last() {
-        Some(r) => r.map(Some),
-        // Nothing scanned since the app started: the last scan kept on disk.
-        None => load_last(&db, scan::LAST_SCAN_KEY),
-    }
+    shown_scan(&db, state.last())
+}
+
+/// The scan as the screens get it: this session's outcome, else the last one kept on disk, without
+/// the DLCs marked as owned (item 120).
+fn shown_scan(
+    db: &Db,
+    session: Option<AppResult<scan::ScanResult>>,
+) -> AppResult<Option<scan::ScanResult>> {
+    let scan = match session {
+        Some(r) => Some(r?),
+        None => load_last(db, scan::LAST_SCAN_KEY)?,
+    };
+    let Some(scan) = scan else {
+        return Ok(None);
+    };
+    Ok(Some(owned_marks::without_marked(
+        scan,
+        &owned_marks::ids(db)?,
+    )))
 }
 
 #[tauri::command]
@@ -1420,6 +1468,95 @@ mod tests {
         )
         .unwrap();
         assert!(wishlist_bundles_from(&db, "br").unwrap().is_empty());
+        // A wishlist item marked as owned is not wanted any more (like a muted one).
+        db.cache_delete("price:1:br").unwrap();
+        assert_eq!(wishlist_bundles_from(&db, "br").unwrap().len(), 1);
+        own(&db, 2, true);
+        assert!(wishlist_bundles_from(&db, "br").unwrap().is_empty());
+        own(&db, 2, false);
+        assert_eq!(wishlist_bundles_from(&db, "br").unwrap()[0].saving, 2000);
+    }
+
+    fn own(db: &Db, appid: u32, owned: bool) {
+        let mark = owned_marks::OwnedMark {
+            appid,
+            name: format!("Item {appid}"),
+            game: None,
+        };
+        owned_marks::set(db, mark, owned).unwrap();
+    }
+
+    #[test]
+    fn the_shown_scan_hides_marked_dlcs_and_the_saved_one_stays_whole() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(shown_scan(&db, None).unwrap().is_none());
+        buying_fixture(&db);
+        let saved = db.cache_get_aged(scan::LAST_SCAN_KEY).unwrap().unwrap().0;
+        let session: scan::ScanResult = serde_json::from_str(&saved).unwrap();
+        let ids = |r: Option<scan::ScanResult>| -> Vec<u32> {
+            r.unwrap().items.iter().map(|m| m.dlc.appid).collect()
+        };
+        own(&db, 8, true);
+        // From the disk and from this session's memory alike.
+        assert_eq!(ids(shown_scan(&db, None).unwrap()), vec![7, 10]);
+        let from_memory = shown_scan(&db, Some(Ok(session.clone()))).unwrap();
+        assert_eq!(from_memory.as_ref().unwrap().items[0].includes, vec![9]);
+        assert_eq!(ids(from_memory), vec![7, 10]);
+        assert_eq!(
+            db.cache_get_aged(scan::LAST_SCAN_KEY).unwrap().unwrap().0,
+            saved
+        );
+        // A scan that failed still reports its error.
+        assert!(shown_scan(&db, Some(Err(AppError::MissingKey))).is_err());
+        // Undo: it is back, with no new scan.
+        own(&db, 8, false);
+        assert_eq!(
+            ids(shown_scan(&db, Some(Ok(session))).unwrap()),
+            vec![7, 8, 10]
+        );
+    }
+
+    #[test]
+    fn marked_items_leave_the_deals_and_their_buying_marks_are_gone() {
+        let db = Db::open_in_memory().unwrap();
+        buying_fixture(&db);
+        let mark = |appid: u32, dlc: bool| buying::Buying {
+            appid,
+            name: format!("Item {appid}"),
+            dlc,
+            auto: false,
+        };
+        // 1: wishlist only; 7: wishlist and scan; 8: scan only.
+        buying::save_buying(&db, vec![mark(1, false), mark(7, false), mark(8, true)]).unwrap();
+        let shown = || {
+            let r = best_deals_from(&db, "br").unwrap();
+            let mut deals: Vec<u32> = r.deals.iter().map(|d| d.item.appid).collect();
+            deals.sort_unstable();
+            let states: Vec<buying::BuyingState> = r.buying.iter().map(|b| b.state).collect();
+            (r, deals, states)
+        };
+        let all = vec![1, 2, 3, 4, 5, 6, 7, 8, 10];
+        assert_eq!(shown().1, all);
+        for id in [1, 7, 8] {
+            own(&db, id, true);
+        }
+        let (_, deals, states) = shown();
+        assert_eq!(deals, vec![2, 3, 4, 5, 6, 10]);
+        assert_eq!(states, vec![buying::BuyingState::Gone; 3]);
+        // Includes lose the marked ids too.
+        own(&db, 7, false);
+        let (r, _, _) = shown();
+        let pass = r.deals.iter().find(|d| d.item.appid == 7).unwrap();
+        assert_eq!(pass.includes, vec![9]);
+        own(&db, 1, false);
+        own(&db, 8, false);
+        let (_, deals, states) = shown();
+        assert_eq!(deals, all);
+        assert_eq!(states, vec![buying::BuyingState::OnSale; 3]);
+        // Both saved lists stayed whole, and so did the buying list.
+        let w: WishlistResult = load_last(&db, LAST_WISHLIST_KEY).unwrap().unwrap();
+        assert_eq!(w.items.len(), 7);
+        assert_eq!(buying::buying_list(&db).unwrap().len(), 3);
     }
 
     #[test]

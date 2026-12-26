@@ -24,6 +24,8 @@ export type BackupNow = { made: boolean; cleaning: boolean; status: BackupStatus
 export type CacheStatus = { dbBytes: number; lastCleaned: number | null; lastRemoved: number };
 export type CleanNow = { ran: boolean; removed: number; status: CacheStatus };
 export type Muted = { appid: number; name: string };
+/** A DLC the user says they have (item 120); `game` is its base game when the screen knew it. */
+export type OwnedMark = { appid: number; name: string; game: string | null };
 /** An item the user marked "I will buy". dlc: marked from the missing DLCs (false = wishlist). auto: picked by the budget (false = by hand). */
 export type Buying = { appid: number; name: string; dlc: boolean; auto: boolean };
 /** onSale: priced and on sale now; offSale: still on the user's list but not on sale; gone: no longer on the list it came from (bought or removed). */
@@ -75,6 +77,9 @@ export const api = {
   getAlertLog: () => invoke<LoggedAlert[]>("get_alert_log"),
   /** Replaces the whole "I will buy" list in one write. */
   saveBuying: (items: Buying[]) => invoke<void>("save_buying", { items }),
+  getOwnedMarks: () => invoke<OwnedMark[]>("get_owned_marks"),
+  /** Marks a DLC as owned, or takes the mark back; answers the new list and emits "owned-changed". */
+  setOwnedMark: (appid: number, name: string, game: string | null, owned: boolean) => invoke<OwnedMark[]>("set_owned_mark", { appid, name, game, owned }),
   getMuted: () => invoke<Muted[]>("get_muted"),
   setMuted: (appid: number, name: string, muted: boolean) => invoke<Muted[]>("set_muted", { appid, name, muted }),
   getOnlyLow: () => invoke<number[]>("get_only_low"),

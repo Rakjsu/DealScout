@@ -84,13 +84,13 @@ export function CompareNotices({ cmp, ids, hideSource = false }: { cmp: Cmp; ids
 }
 
 /** The three outside-Steam cells of a row (best official price, saving vs Steam, best keyshop). */
-/** `saving` must come from bestOfficial(c, extra), i.e. already on the effective price. */
+/** `saving` must come from bestOfficial(c, steamOnly, extra), i.e. already on the effective price. */
 /** `freshSecs` (from the answer): a shown price older than that says how old it is, under the price it belongs to. */
-export function CompareCells({ d, c, saving, freshSecs }: { d: AppDetails; c: Comparison | undefined; saving: ReturnType<typeof savingVsSteam>; freshSecs?: number }) {
+export function CompareCells({ d, c, steamOnly, saving, freshSecs }: { d: AppDetails; c: Comparison | undefined; steamOnly: boolean; saving: ReturnType<typeof savingVsSteam>; freshSecs?: number }) {
   const { t, lang } = useI18n();
   const extra = useExtraCost();
   const now = useClock();
-  const age = rowAge(c, freshSecs ?? freshSecsOf(null), now);
+  const age = rowAge(c, steamOnly, freshSecs ?? freshSecsOf(null), now);
   // Short text in the column ("2 d ago"), the exact moment and the way to renew it in the tooltip.
   const ageLine = (cell: "official" | "keyshop") => age?.cell === cell
     ? <span className="help sub-line price-age" title={t("compare.ageTitle", { when: formatWhen(age.at, lang) })}>{agoText(age.at, now, t)}</span> : null;
@@ -101,18 +101,18 @@ export function CompareCells({ d, c, saving, freshSecs }: { d: AppDetails; c: Co
     const title = t("compare.extraTitle", { pct: extra });
     return <span title={title}>{money(raw)} <span className="help sub-line">{t("compare.extraEffective", { amount: money(eff) })}</span></span>;
   };
-  const official = bestOfficial(c);
+  const official = bestOfficial(c, steamOnly);
   const keyshop = bestKeyshop(c);
   const savingText = saving ? t("compare.saving", { amount: formatPrice(saving.amount, d.price!.currency, lang), percent: saving.percent }) : "";
   // Below 1080 px the three columns fold into one ("out-n"); both forms stay in the DOM and CSS shows one,
   // so a screen reader only reads the visible one.
   return (
     <>
-      <td className="num out-w">{withCost(official, bestOfficial(c, extra))}{ageLine("official")}</td>
+      <td className="num out-w">{withCost(official, bestOfficial(c, steamOnly, extra))}{ageLine("official")}</td>
       <td className={saving ? "num saving out-w" : "num out-w"}>{savingText || "—"}</td>
       <td className="num out-w">{withCost(keyshop, bestKeyshop(c, extra))}{ageLine("keyshop")}</td>
       <td className="num out-n">
-        <span className="out-line">{withCost(official, bestOfficial(c, extra))}</span>
+        <span className="out-line">{withCost(official, bestOfficial(c, steamOnly, extra))}</span>
         {ageLine("official")}
         {saving && <span className="out-line saving" title={savingText}>{`-${saving.percent}%`}</span>}
         {keyshop && <span className="out-line out-key">{t("compare.colKeyshop")} {withCost(keyshop, bestKeyshop(c, extra))}</span>}

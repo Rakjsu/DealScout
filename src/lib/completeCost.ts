@@ -1,5 +1,5 @@
 import type { AppDetails } from "./api";
-import { bestKeyshop, bestOfficial, type CompareResult } from "./compare";
+import { bestKeyshop, bestOfficial, leftOutOffer, type CompareResult } from "./compare";
 
 /** The most ids one comparison call accepts (the backend's MAX_COMPARE). */
 export const MAX_COMPARE_IDS = 1000;
@@ -24,6 +24,11 @@ export type CompleteCost = {
   skipped: number;
   /** Counted items with no comparison data: they count at the Steam price. */
   noData: number;
+  /**
+   * Counted items whose only official store cheaper than Steam does not activate there (and they
+   * need it): at the Steam price. A key reseller may still sell them for less (see keyshopTotal).
+   */
+  elsewhereOnly: number;
   /** Counted items never sent to the comparison (no entry in the results): counted at the Steam price. */
   notCompared: number;
 };
@@ -36,12 +41,12 @@ export function comparedItems<T>(items: T[]): T[] {
 /**
  * What it costs to complete a list of DLCs: the Steam total, the total buying each one where it is
  * cheapest (official stores only), and, separately, with key resellers. Amounts of different
- * currencies are never mixed.
+ * currencies are never mixed. `steamOnly` says which items need the Steam game (see bestOfficial).
  */
-export function completeCost(items: AppDetails[], results: Map<number, CompareResult>, extraPct = 0): CompleteCost {
+export function completeCost<T extends AppDetails>(items: T[], results: Map<number, CompareResult>, steamOnly: (d: T) => boolean, extraPct = 0): CompleteCost {
   const out: CompleteCost = {
     currency: null, counted: 0, steamTotal: 0, bestTotal: 0, saving: 0,
-    cheaperElsewhere: 0, keyshopTotal: null, noPrice: 0, skipped: 0, noData: 0, notCompared: 0,
+    cheaperElsewhere: 0, keyshopTotal: null, noPrice: 0, skipped: 0, noData: 0, elsewhereOnly: 0, notCompared: 0,
   };
   let keyTotal = 0;
   for (const d of items) {
@@ -50,13 +55,16 @@ export function completeCost(items: AppDetails[], results: Map<number, CompareRe
     if (d.price.currency !== out.currency) { out.skipped++; continue; }
     const steam = d.price.final;
     const c = results.get(d.appid)?.items[String(d.appid)];
-    const official = bestOfficial(c, extraPct);
+    const only = steamOnly(d);
+    const official = bestOfficial(c, only, extraPct);
     const key = bestKeyshop(c, extraPct);
     const offAmount = official && official.currency === out.currency ? official.amount : null;
     const keyAmount = key && key.currency === out.currency ? key.amount : null;
-    if (!results.has(d.appid)) out.notCompared++;
-    else if (offAmount == null && keyAmount == null) out.noData++;
     const best = Math.min(steam, offAmount ?? steam);
+    if (!results.has(d.appid)) out.notCompared++;
+    else if (only && best === steam && leftOutOffer(c, d, extraPct)) out.elsewhereOnly++;
+    // "No data" means no store at all has a price: a left-out one that is not cheaper is still data.
+    else if (keyAmount == null && bestOfficial(c, false)?.currency !== out.currency) out.noData++;
     if (best < steam) out.cheaperElsewhere++;
     out.counted++;
     out.steamTotal += steam;

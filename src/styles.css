@@ -245,6 +245,9 @@ td.actions { width: 1%; white-space: nowrap; }
 th.alerts, td.alerts { width: 1%; white-space: nowrap; }
 .alert-mode.in-column { width: 12.6em; max-width: none; min-height: 28px; padding: 3px 4px; }
 .row-actions [data-dlc-mode] { display: inline-flex; }
+/* Steam over "I have it" (item 120): a third button beside the others would take the width of the names. */
+.row-stack { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+.row-stack > button:not(:only-child) { min-height: 24px; padding: 1px 6px; font-size: 0.86em; line-height: 1.3; }
 td.alerts [data-dlc-mode] { display: inline-flex; }
 td.when { white-space: nowrap; width: 1%; }
 td.check-cell { width: 1%; }
@@ -253,7 +256,7 @@ td.from { color: var(--text-dim); font-size: 0.92em; }
 /* With the three outside-Steam columns the row is tight: "Where from" goes under the name and the Steam button keeps only its arrow. */
 table.compared th.from, table.compared td.from { display: none; }
 table.compared .from-inline { display: block; }
-table.compared .open-txt { display: none; }
+table.compared .open-txt, table.compared .own-txt { display: none; }
 /* The cost note ("with 4% extra") may wrap under its price instead of stretching the column. */
 table.compared td.num:not(.price) { white-space: normal; }
 table.compared td.actions { padding-left: var(--space-2); }
@@ -362,6 +365,24 @@ td button.shop-link { display: inline; padding: 0; white-space: normal; text-ali
 .group > table > thead > tr > th.c-out { width: 9rem; }
 .group td.alerts .alert-mode.in-column { width: 100%; }
 .group > table td.num:nth-child(3) { padding-right: var(--space-4); }
+
+/* ---- "I have it" (item 120) ------------------------------------------------- */
+/* The marked ones in a page's summary; open, the list takes a whole line. */
+.owned-box:empty { display: none; }
+.summary > .owned-box.open { flex: 1 0 100%; }
+.owned-box > p { margin: 0; }
+.owned-list { margin-top: var(--space-1); padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); max-height: min(50vh, 440px); overflow-y: auto; }
+.owned-list > p { margin: 0 0 var(--space-1); }
+.owned-list ul { list-style: none; margin: 0; padding: 0; }
+.owned-list li { display: flex; align-items: center; gap: var(--space-3); padding: 5px 0; border-top: 1px solid var(--border); }
+.owned-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.owned-list li button { flex: none; }
+/* The bar after a mark: over the page, above the bottom edge; the spacer lets the last row scroll clear of it. */
+.owned-bar { position: fixed; left: var(--space-3); right: var(--space-3); bottom: var(--space-3); z-index: 30; margin: 0 auto; width: fit-content; max-width: 640px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-3); border: 1px solid var(--field-border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.owned-bar-text { min-width: 0; overflow-wrap: anywhere; }
+.owned-bar button { flex: none; white-space: nowrap; }
+.owned-space { height: 72px; }
+html:has(.owned-bar) { scroll-padding-bottom: 72px; }
 
 /* ---- compare panel -------------------------------------------------------------- */
 tr.compare-row > td { background: var(--bg-deep); padding: var(--space-3); }
@@ -475,7 +496,7 @@ tr.row-flash > td { background: rgba(102, 192, 244, 0.18); box-shadow: inset 0 1
   .row-actions button.small { padding-left: 6px; padding-right: 6px; }
   /* "-80% vs Steam" may wrap; the type column (badges, never wrapped) and the price keep their line. */
   table.offers td.num:not(.price) { white-space: normal; }
-  .open-txt { display: none; }
+  .open-txt, .own-txt { display: none; }
   table.compared .cover, table.offers .cover { display: none; }
   /* DLC tables: columns the size of what they hold (the name takes the rest); no fixed widths wider than the window. */
   .group > table, .group > table.with-compare { table-layout: auto; }
@@ -489,6 +510,8 @@ tr.row-flash > td { background: rgba(102, 192, 244, 0.18); box-shadow: inset 0 1
   .tabs button.tab { padding: 0 var(--space-2); }
   .app-header-inner { gap: var(--space-3); }
 }
+/* The narrowest windows: a slightly smaller cover, or the "I'll buy" box makes this table scroll sideways. */
+@media (max-width: 760px) { .table-wrap .cover { --cover-w: 62px; --cover-h: 29px; } }
 .compare-title { margin: 0 0 var(--space-1); font-size: 0.9rem; }
 .price-history { display: block; background: var(--bg-deep); border-radius: var(--radius); }
 

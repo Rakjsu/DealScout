@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { I18nProvider } from "../i18n";
 import type { AppDetails } from "./api";
+import type { CompareResult } from "./compare";
 import { CompleteCostLine } from "./CompleteCostLine";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
@@ -19,7 +20,7 @@ let host: HTMLElement;
 
 function render(items: AppDetails[], compared: boolean, sourceNote?: string) {
   return act(async () => {
-    root.render(createElement(I18nProvider, null, createElement(CompleteCostLine, { scope: "list", items, results: new Map(), compared, sourceNote })));
+    root.render(createElement(I18nProvider, null, createElement(CompleteCostLine<AppDetails>, { scope: "list", items, steamOnly: () => false, results: new Map(), compared, sourceNote })));
   });
 }
 
@@ -60,5 +61,28 @@ describe("credit of the data source", () => {
     expect(host.querySelector(".cost-details")?.textContent).toContain("CREDIT-LINE");
     await render(list(3), true);
     expect(host.querySelector(".cost-details p:empty")).toBeNull();
+  });
+});
+
+describe("items only cheaper where they do not activate on Steam (item 119)", () => {
+  const epicOnly = (ids: number[]): Map<number, CompareResult> => new Map(ids.map((id) => [id, {
+    items: { [id]: { gg: null, itad: { historyLow: null, deals: [{ shopId: 16, shop: "Epic Game Store", price: { amount: 100, currency: "USD" }, regular: { amount: 900, currency: "USD" }, cut: 0, voucher: null, storeLow: null, url: "", drm: ["Epic"] }] } } },
+    hasGgdealsKey: false, hasItadKey: true, ggdealsError: null, itadError: null,
+  }]));
+  const draw = (n: number, scope: "list" | "dlc") => act(async () => {
+    const items = list(n);
+    root.render(createElement(I18nProvider, null, createElement(CompleteCostLine<AppDetails>, { scope, items, steamOnly: () => true, results: epicOnly(items.map((d) => d.appid)) })));
+  });
+
+  it("says it inside the details of a list, in singular and plural", async () => {
+    await draw(1, "list");
+    expect(host.querySelector(".cost-details")?.textContent).toContain("1 item is cheaper, among official stores, only in one that does not activate on Steam");
+    await draw(2, "list");
+    expect(host.querySelector(".cost-details")?.textContent).toContain("2 items are cheaper, among official stores, only in ones that do not activate on Steam");
+    expect(host.textContent).not.toContain("No price outside Steam");
+  });
+  it("is a line of its own for a game", async () => {
+    await draw(2, "dlc");
+    expect([...host.querySelectorAll("p")].map((p) => p.textContent)).toContain("2 items are cheaper, among official stores, only in ones that do not activate on Steam, counted at the Steam price.");
   });
 });

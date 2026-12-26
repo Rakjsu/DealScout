@@ -10,6 +10,7 @@ mod guard;
 mod migrate;
 mod mirror;
 mod notify_open;
+mod owned_marks;
 pub mod ownership;
 mod ratelimit;
 mod restore;
@@ -362,6 +363,8 @@ pub fn run() {
             commands::get_muted,
             commands::set_muted,
             commands::set_muted_many,
+            commands::get_owned_marks,
+            commands::set_owned_mark,
             commands::set_tray_labels,
             commands::set_tray_tooltip,
             commands::take_pending_open,

@@ -175,6 +175,17 @@ pub fn fetched_at(db: &Db, appid: u32, country: &str) -> AppResult<Option<i64>> 
     db.cache_stored_at(&format!("itad:p:{gid}:{}", country.to_uppercase()))
 }
 
+/// The saved prices of a Steam app, however old; None when nothing is stored. No network.
+pub fn stored(db: &Db, appid: u32, country: &str) -> Option<ItadPrices> {
+    let (gid, _) = db.cache_get_aged(&format!("itad:id:{appid}")).ok()??;
+    if gid == NONE {
+        return None;
+    }
+    let key = format!("itad:p:{gid}:{}", country.to_uppercase());
+    let (raw, _) = db.cache_get_aged(&key).ok()??;
+    serde_json::from_str(&raw).ok()
+}
+
 pub struct Itad {
     http: reqwest::Client,
     limit: RateLimiter,

@@ -450,6 +450,14 @@ pub fn fetched_at(db: &Db, appid: u32, country: &str) -> AppResult<Option<i64>> 
     db.cache_stored_at(&format!("aug:{appid}:{}", country.to_uppercase()))
 }
 
+/// The saved answer for an app, however old, in IsThereAnyDeal's shape; None when nothing (or only
+/// the "no data" marker) is stored. No network.
+pub fn stored(db: &Db, appid: u32, country: &str) -> Option<ItadPrices> {
+    let key = format!("aug:{appid}:{}", country.to_uppercase());
+    let (raw, _) = db.cache_get_aged(&key).ok()??;
+    Some(serde_json::from_str::<AugItem>(&raw).ok()?.to_itad())
+}
+
 /// All-time lows already cached for `country` (no network, any age: a historical low only moves down).
 pub fn cached_lows(db: &Db, country: &str) -> AppResult<HashMap<u32, HistoryLow>> {
     Ok(cached_known(db, country)?.0)

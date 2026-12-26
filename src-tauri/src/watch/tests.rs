@@ -1,6 +1,7 @@
 //! Tests of the background price check (`watch.rs`), kept apart because they are as long as the code.
 
 use super::*;
+use crate::sources::itad::{ItadPrices, Money};
 
 #[test]
 fn the_quiet_marker_is_read_from_the_setting() {
@@ -2318,4 +2319,295 @@ fn an_old_summary_loads_without_the_wishlist_count() {
     })
     .unwrap();
     assert!(json.contains("\"wishlistOnSale\":2"));
+}
+
+fn offer(shop_id: u32, amount: i64, currency: &str, drm: &[&str]) -> Deal {
+    let money = |amount: i64| Money {
+        amount,
+        currency: currency.into(),
+    };
+    Deal {
+        shop_id,
+        shop: format!("Shop {shop_id}"),
+        price: money(amount),
+        regular: money(amount),
+        cut: 0,
+        voucher: None,
+        store_low: None,
+        url: String::new(),
+        drm: drm.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+#[test]
+fn a_price_only_other_launchers_take_is_recognised() {
+    let only = |o: &[Deal]| only_other_launchers(o, 3000, "BRL");
+    // What the source says, including DRM free (it does not reach the game on Steam either).
+    assert!(only(&[offer(900, 3000, "BRL", &["Epic"])]));
+    assert!(only(&[offer(900, 3000, "BRL", &["Drm Free"])]));
+    // No `drm`: the first-party stores are known by their id, others are not.
+    for shop in [16, 48, 52, 62, 35] {
+        assert!(only(&[offer(shop, 3000, "BRL", &[])]), "shop {shop}");
+    }
+    assert!(!only(&[offer(900, 3000, "BRL", &[])]));
+    // A Steam key, an unknown one or Steam itself at that price keeps the alert.
+    let epic = offer(16, 3000, "BRL", &["Epic"]);
+    for other in [
+        offer(900, 3000, "BRL", &["Ubisoft Store", "steam"]),
+        offer(900, 3000, "BRL", &[]),
+        offer(61, 3000, "BRL", &[]),
+    ] {
+        assert!(!only(&[epic.clone(), other]));
+    }
+    // A drm that names Steam wins over the shop.
+    assert!(!only(&[offer(62, 3000, "BRL", &["Steam"])]));
+    // Only offers at exactly that price and currency speak.
+    assert!(!only(&[offer(16, 2999, "BRL", &["Epic"])]));
+    assert!(!only(&[offer(16, 3000, "USD", &["Epic"])]));
+    assert!(!only(&[]));
+    assert!(only(&[epic, offer(900, 3500, "BRL", &["Steam"])]));
+}
+
+#[test]
+fn another_launchers_price_counts_as_no_saving_and_a_later_steam_key_alerts() {
+    let steam = price(0, 5000);
+    let epic = [offer(16, 3000, "BRL", &["Epic"])];
+    let judge = |prev: Option<u32>, retail: i64, offers: &[Deal], extra: f64| {
+        let seen = gg_for_steam(&gg("BRL", Some(retail)), steam.final_, offers);
+        judge_cheaper(prev, &steam, Some(&seen), 20, extra)
+    };
+    // Never judged, above or below the threshold before: all stored as "not cheaper".
+    for prev in [None, Some(0), Some(50)] {
+        assert_eq!(judge(prev, 3000, &epic, 0.0), (None, Some(0)));
+        assert_eq!(judge(prev, 3000, &epic, 5.0), (None, Some(0)));
+    }
+    // A Steam key shows up: it alerts, though the price is the same.
+    let key = [offer(900, 3000, "BRL", &["Steam"])];
+    assert_eq!(judge(Some(0), 3000, &key, 0.0), (Some(40), Some(40)));
+    // No stored answer (or none at this price): as before.
+    assert_eq!(judge(Some(0), 3000, &[], 0.0), (Some(40), Some(40)));
+    assert_eq!(judge(Some(0), 2500, &epic, 0.0), (Some(50), Some(50)));
+}
+
+/// One DLC through several checks, Steam at 50.00 and the limit at 20 %: the alert and what is kept.
+struct HeldDlc {
+    state: Option<u32>,
+    held: Option<u32>,
+}
+
+impl HeldDlc {
+    fn check(&mut self, retail: Option<i64>, offers: &[Deal]) -> Option<u32> {
+        let g = gg("BRL", retail);
+        let (alert, state) = judge_dlc_cheaper(
+            self.state,
+            &mut self.held,
+            &price(0, 5000),
+            Some(&g),
+            offers,
+            20,
+            0.0,
+        );
+        self.state = state;
+        alert
+    }
+}
+
+#[test]
+fn a_held_back_dlc_does_not_alert_when_the_proof_is_lost() {
+    let epic = [offer(16, 3000, "BRL", &["Epic"])];
+    let start = || {
+        let mut d = HeldDlc {
+            state: Some(0),
+            held: None,
+        };
+        assert_eq!(d.check(Some(3000), &epic), None);
+        assert_eq!((d.state, d.held), (Some(0), Some(40)));
+        d
+    };
+    // The stored answer is gone (another source, turned off, cleaned): as before item 119.
+    let mut d = start();
+    assert_eq!(d.check(Some(3000), &[]), None);
+    assert_eq!((d.state, d.held), (Some(40), None));
+    // The store moved its price a little and the saved offer is still the old one.
+    let mut d = start();
+    assert_eq!(d.check(Some(2950), &epic), None);
+    assert_eq!(d.state, Some(40));
+    // A real growth still alerts.
+    let mut d = start();
+    assert_eq!(d.check(Some(2500), &[]), Some(50));
+    // No GG.deals price this time: what was held back waits for the next answer.
+    let mut d = start();
+    assert_eq!(d.check(None, &[]), None);
+    assert_eq!((d.state, d.held), (Some(0), Some(40)));
+    assert_eq!(d.check(Some(3000), &[]), None);
+}
+
+#[test]
+fn a_held_back_dlc_alerts_for_a_usable_store_at_the_same_price() {
+    let epic = [offer(16, 3000, "BRL", &["Epic"])];
+    for usable in [
+        offer(900, 3000, "BRL", &["Steam"]),
+        offer(900, 3000, "BRL", &[]),
+    ] {
+        let mut d = HeldDlc {
+            state: Some(0),
+            held: None,
+        };
+        d.check(Some(3000), &epic);
+        assert_eq!(d.check(Some(3000), &[usable]), Some(40));
+        assert_eq!((d.state, d.held), (Some(40), None));
+    }
+    // Never judged and never held back: only a baseline, as for any item.
+    let mut d = HeldDlc {
+        state: None,
+        held: None,
+    };
+    assert_eq!(d.check(Some(3000), &[]), None);
+    assert_eq!(d.state, Some(40));
+}
+
+#[test]
+fn the_held_back_percents_are_read_from_the_setting() {
+    let db = Db::open_in_memory().unwrap();
+    assert!(load_held(&db).is_empty());
+    let held: HashMap<u32, u32> = [(7, 40)].into();
+    db.set_setting(CHEAPER_HELD_SETTING, &serde_json::to_string(&held).unwrap())
+        .unwrap();
+    assert_eq!(load_held(&db), held);
+    db.set_setting(CHEAPER_HELD_SETTING, "[broken").unwrap();
+    assert!(load_held(&db).is_empty());
+}
+
+#[test]
+fn a_mark_made_during_the_check_drops_its_alerts_but_not_a_bundle() {
+    let a = |appid: u32, kind| Alert {
+        appid,
+        name: format!("Item {appid}"),
+        kind,
+        discount: 50,
+        price: 1990,
+        currency: "BRL".into(),
+        steam_price: None,
+        url: None,
+        bundle_name: None,
+        low_price: None,
+        bundle_items: None,
+        outside_at: None,
+    };
+    let mut alerts = vec![
+        a(1, AlertKind::Low),
+        a(2, AlertKind::Sale),
+        a(2, AlertKind::Cheaper),
+        a(2, AlertKind::Bundle),
+    ];
+    drop_marked_alerts(&mut alerts, &[2].into());
+    let left: Vec<_> = alerts.iter().map(|x| (x.appid, x.kind)).collect();
+    assert_eq!(left, vec![(1, AlertKind::Low), (2, AlertKind::Bundle)]);
+}
+
+#[test]
+fn stored_offers_follow_the_source_the_app_uses() {
+    let db = Db::open_in_memory().unwrap();
+    let key = Some("k".to_string());
+    assert!(stored_offers(&db, 7, "br", &None).is_empty());
+    let aug = r#"{"best":{"shopId":16,"shop":"Epic Game Store","final":3000,"regular":6000,
+        "currency":"BRL","cut":50,"voucher":null,"url":"","expiry":null,"drm":["Epic"]},
+        "low":null,"infoUrl":""}"#;
+    db.cache_put("aug:7:BR", aug).unwrap();
+    let itad = ItadPrices {
+        deals: vec![offer(48, 2000, "BRL", &[])],
+        ..Default::default()
+    };
+    db.cache_put("itad:id:7", "gid-7").unwrap();
+    db.cache_put("itad:p:gid-7:BR", &serde_json::to_string(&itad).unwrap())
+        .unwrap();
+    // Augmented Steam only when turned on; with an ITAD key its cache is the one read.
+    assert!(stored_offers(&db, 7, "br", &None).is_empty());
+    assert_eq!(stored_offers(&db, 7, "br", &key), itad.deals);
+    db.set_setting(crate::sources::augmented::SETTING, "1")
+        .unwrap();
+    let got = stored_offers(&db, 7, "br", &None);
+    assert_eq!(
+        got.iter()
+            .map(|d| (d.shop_id, d.price.amount))
+            .collect::<Vec<_>>(),
+        vec![(16, 3000)]
+    );
+    assert_eq!(stored_offers(&db, 7, "br", &key), itad.deals);
+    // Another country, a "no data" marker or an unknown id: nothing stored.
+    assert!(stored_offers(&db, 7, "us", &None).is_empty());
+    db.cache_put("aug:8:BR", "null").unwrap();
+    db.cache_put("itad:id:8", "null").unwrap();
+    assert!(stored_offers(&db, 8, "br", &None).is_empty());
+    assert!(stored_offers(&db, 8, "br", &key).is_empty());
+}
+
+#[test]
+fn marked_items_are_not_judged() {
+    let all = [soon(1, false), soon(2, false), soon(3, false)];
+    let failed: HashSet<u32> = [3].into_iter().collect();
+    let owned: HashSet<u32> = [2].into_iter().collect();
+    let judged = judged_items(all.iter(), &failed, &owned);
+    assert_eq!(judged.iter().map(|d| d.appid).collect::<Vec<_>>(), vec![1]);
+    // So a release it waited for raises nothing and its state is not rewritten.
+    let prev: HashMap<u32, bool> = [(1, true), (2, true)].into_iter().collect();
+    let (alerts, states) = release_step(&judged, &prev, &HashSet::new());
+    assert_eq!(alerts.iter().map(|a| a.appid).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(states, vec![(1, false)]);
+}
+
+#[test]
+fn bundle_alerts_read_the_scan_without_the_marked_items() {
+    let db = Db::open_in_memory().unwrap();
+    assert!(bundle_scan(&db, 100).unwrap().is_none());
+    let scan = ScanResult {
+        items: [11, 12, 13]
+            .iter()
+            .map(|&id| crate::scan::MissingDlc {
+                game_appid: 10,
+                game_name: "Game".into(),
+                dlc: dlc(id, 1000, false),
+                covered_by: vec![],
+                includes: vec![],
+            })
+            .collect(),
+        bundles: vec![game_bundle(&[11, 12, 13], 2000, 20, false, 0)],
+        scanned_at: 100,
+        ..Default::default()
+    };
+    let saved = serde_json::to_string(&scan).unwrap();
+    db.cache_put(crate::scan::LAST_SCAN_KEY, &saved).unwrap();
+    crate::owned_marks::set(
+        &db,
+        crate::owned_marks::OwnedMark {
+            appid: 12,
+            name: "Item".into(),
+            game: None,
+        },
+        true,
+    )
+    .unwrap();
+    let got = bundle_scan(&db, 100).unwrap().unwrap();
+    assert_eq!(got.items.len(), 2);
+    assert_eq!(got.bundles[0].missing, vec![11, 13]);
+    // Still sold with the marked one, so the saving cannot be promised.
+    assert!(
+        bundle_cost(
+            &got.bundles[0],
+            &bundle_price_map(&got.items, &HashMap::new())
+        )
+        .is_some_and(|c| c.incomplete)
+    );
+    // The saved copy stays whole.
+    let (kept, _) = db
+        .cache_get_aged(crate::scan::LAST_SCAN_KEY)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept, saved);
+    // An old scan is still not trusted.
+    assert!(
+        bundle_scan(&db, 101 + BUNDLE_SCAN_MAX_AGE)
+            .unwrap()
+            .is_none()
+    );
 }

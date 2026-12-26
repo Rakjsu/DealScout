@@ -26,33 +26,39 @@ describe("freshSecsOf", () => {
 describe("rowAge: the age of the price that is SHOWN", () => {
   const fresh = 6 * H;
   it("is nothing while the price is within the window or its date is unknown", () => {
-    expect(rowAge({ gg: gg(1000), itad: null, ggFetchedAt: at(H), itadFetchedAt: null }, fresh, now)).toBeNull();
-    expect(rowAge({ gg: gg(1000), itad: null, ggFetchedAt: at(6 * H), itadFetchedAt: null }, fresh, now)).toBeNull();
-    expect(rowAge({ gg: gg(1000), itad: null }, fresh, now)).toBeNull();
-    expect(rowAge(undefined, fresh, now)).toBeNull();
+    expect(rowAge({ gg: gg(1000), itad: null, ggFetchedAt: at(H), itadFetchedAt: null }, false, fresh, now)).toBeNull();
+    expect(rowAge({ gg: gg(1000), itad: null, ggFetchedAt: at(6 * H), itadFetchedAt: null }, false, fresh, now)).toBeNull();
+    expect(rowAge({ gg: gg(1000), itad: null }, false, fresh, now)).toBeNull();
+    expect(rowAge(undefined, false, fresh, now)).toBeNull();
   });
   it("takes the age of the source the shown price came from, not the oldest of all", () => {
     // ITAD is cheaper and old; GG.deals is newer: the shown (ITAD) price is the old one.
     const c: Comparison = { gg: gg(2000), itad: itad(1500), ggFetchedAt: at(H), itadFetchedAt: at(3 * 86400) };
-    expect(rowAge(c, fresh, now)).toEqual({ cell: "official", at: at(3 * 86400) });
+    expect(rowAge(c, false, fresh, now)).toEqual({ cell: "official", at: at(3 * 86400) });
     // GG.deals is cheaper and fresh although ITAD is old: nothing to say.
     const d: Comparison = { gg: gg(1000), itad: itad(1500), ggFetchedAt: at(H), itadFetchedAt: at(3 * 86400) };
-    expect(rowAge(d, fresh, now)).toBeNull();
+    expect(rowAge(d, false, fresh, now)).toBeNull();
   });
   it("on a price tie takes the newer source", () => {
     const c: Comparison = { gg: gg(1500), itad: itad(1500), ggFetchedAt: at(H), itadFetchedAt: at(3 * 86400) };
-    expect(rowAge(c, fresh, now)).toBeNull();
+    expect(rowAge(c, false, fresh, now)).toBeNull();
     const e: Comparison = { gg: gg(1500), itad: itad(1500), ggFetchedAt: at(3 * 86400), itadFetchedAt: at(H) };
-    expect(rowAge(e, fresh, now)).toBeNull();
+    expect(rowAge(e, false, fresh, now)).toBeNull();
   });
   it("goes under the keyshop only when there is no official price, never both", () => {
     const k: Comparison = { gg: gg(null, 900), itad: null, ggFetchedAt: at(2 * 86400), itadFetchedAt: null };
-    expect(rowAge(k, fresh, now)).toEqual({ cell: "keyshop", at: at(2 * 86400) });
+    expect(rowAge(k, false, fresh, now)).toEqual({ cell: "keyshop", at: at(2 * 86400) });
     const both: Comparison = { gg: gg(1200, 900), itad: null, ggFetchedAt: at(2 * 86400), itadFetchedAt: null };
-    expect(rowAge(both, fresh, now)).toEqual({ cell: "official", at: at(2 * 86400) });
+    expect(rowAge(both, false, fresh, now)).toEqual({ cell: "official", at: at(2 * 86400) });
+  });
+  it("follows the price shown for an item that needs the Steam game (item 119)", () => {
+    const epic = { deals: [{ ...itad(1500).deals[0], shopId: 16 }], historyLow: null };
+    const c: Comparison = { gg: gg(2000), itad: epic, ggFetchedAt: at(H), itadFetchedAt: at(3 * 86400) };
+    expect(rowAge(c, false, fresh, now)).toEqual({ cell: "official", at: at(3 * 86400) });
+    expect(rowAge(c, true, fresh, now)).toBeNull();
   });
   it("has nothing to age without any price", () => {
-    expect(rowAge({ gg: gg(null, null), itad: null, ggFetchedAt: at(9 * 86400) }, fresh, now)).toBeNull();
+    expect(rowAge({ gg: gg(null, null), itad: null, ggFetchedAt: at(9 * 86400) }, false, fresh, now)).toBeNull();
   });
 });
 

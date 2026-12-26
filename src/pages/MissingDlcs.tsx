@@ -2,7 +2,7 @@ import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState 
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { LiveStatus } from "../lib/LiveStatus";
-import { api, errorText, type AlertMode, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
+import { api, errorText, type AlertMode, type AppDetails, type GameBundle, type MissingDlc, type ScanProgress } from "../lib/api";
 import { PriceCells } from "../lib/PriceCell";
 import { OutsideShop } from "../lib/OutsideShop";
 import { ReleaseBadge } from "../lib/ReleaseBadge";
@@ -11,12 +11,14 @@ import { withoutMuted } from "../lib/selection";
 import {
   buildDlcView, DEFAULT_FILTERS, isComingSoon, loadPref, needsSteamGame, parseAmount, savePref, type Filters, type GameGroup, type SortKey,
 } from "../lib/dlcView";
-import { AlertModeSelect, CompareButton, FilterBar, OnlyLowBadge, OpenStoreButton, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
+import { AlertModeSelect, CompareButton, FilterBar, OnlyLowBadge, OpenStoreButton, OwnedButton, AmountInput, DiscountSelect, HideMutedToggle, MutedHiddenNote, SearchBox, SortSelect, isSortKey, plural } from "../lib/ViewControls";
 import { steamLanguage, useI18n } from "../i18n";
 import { ComparePanel } from "../lib/ComparePanel";
 import { Cover } from "../lib/Cover";
 import { useCompare } from "../lib/useCompare";
 import { useMuted } from "../lib/useMuted";
+import { useOwned } from "../lib/useOwned";
+import { OwnedBar, OwnedSummary } from "../lib/Owned";
 import { mutedHiddenCount, searchMissing, splitMuted } from "../lib/listFilter";
 import { useExtraCost } from "../lib/extraCost";
 import { bestOfficial, lowMark, outsideSavings, savingVsSteam } from "../lib/compare";
@@ -42,6 +44,8 @@ const HIDDEN_KEY = "dealscout_hidden_games";
 const ONLY_LOW_KEY = "dealscout_dlc_only_low";
 const ONLY_OUTSIDE_KEY = "dealscout_dlc_only_outside";
 const HIDE_MUTED_KEY = "dealscout_dlc_hide_muted";
+/** Everything a scan lists but games, demos and soundtracks needs the Steam game: other stores' keys are no saving. */
+const steamOnly = (d: AppDetails) => needsSteamGame(d, true);
 
 function initialSort(): SortKey {
   const s = loadPref(SORT_KEY, { sort: "discount" as SortKey }).sort;
@@ -102,6 +106,14 @@ function MissingDlcs() {
   // Reloaded when a comparison ends: it may have cached new historical lows.
   const lows = useLows(cmp.anyLoading);
 
+  // After a mark changes (item 120) only the lists are read again: a running scan keeps its progress
+  // and messages, and the open games, search and comparisons stay.
+  const reloadItems = () => api.lastScan().then((r) => { if (r) { setItems(r.items); setBundles(r.bundles ?? []); } }).catch(() => {});
+  const owned = useOwned(reloadItems);
+  // Marked DLCs leave at the click, before the reload answers.
+  const listed = useMemo(() => items?.filter((m) => !owned.ids.has(m.dlc.appid)) ?? null, [items, owned.ids]);
+  const page = useRef<HTMLElement>(null);
+
   // The backend owns the outcome: load the last stored result (also after a remount).
   async function loadLast() {
     setScanning(false); setProgress(null);
@@ -140,15 +152,15 @@ function MissingDlcs() {
 
   // Saving outside Steam per DLC, from the same results map as the columns and the game cost line.
   const outside = useMemo(
-    () => (hasResults ? outsideSavings((items ?? []).map((m) => m.dlc), cmp.results, extra) : new Map<number, number>()),
-    [items, hasResults, cmp.results, extra],
+    () => (hasResults ? outsideSavings((listed ?? []).map((m) => m.dlc), cmp.results, steamOnly, extra) : new Map<number, number>()),
+    [listed, hasResults, cmp.results, extra],
   );
   // Same criterion as "only lows": the name search and the muted filter narrow the list the view is built from,
   // so the totals, "Compare all" and the cost lines follow what is on screen.
   const searched = useMemo(() => {
-    const all = searchMissing(items ?? [], deferredQuery);
+    const all = searchMissing(listed ?? [], deferredQuery);
     return onlyLow ? all.filter((m) => lowMark(m.dlc, lows.get(m.dlc.appid)) !== null) : all;
-  }, [items, deferredQuery, onlyLow, lows]);
+  }, [listed, deferredQuery, onlyLow, lows]);
   // A DLC is muted by its own id or through its base game.
   const base = useMemo(
     () => splitMuted(searched, (m) => muted.isMuted(m.dlc.appid, m.gameAppid), hideMuted).kept,
@@ -193,11 +205,11 @@ function MissingDlcs() {
   const bundleLines = useMemo(() => {
     const out = new Map<number, ReturnType<typeof gameBundleValues>>();
     for (const g of shownGroups) {
-      const v = gameBundleValues(g.appid, bundles, items ?? []);
+      const v = gameBundleValues(g.appid, bundles, listed ?? []);
       if (v.length > 0) out.set(g.appid, v);
     }
     return out;
-  }, [shownGroups, bundles, items]);
+  }, [shownGroups, bundles, listed]);
   const set = (p: Partial<Filters>) => setFilters((f) => ({ ...f, ...p }));
   // Rare switches live under "More filters"; the count says how many differ from the default.
   const moreActive = [onlyLow, hasResults && onlyOutside, filters.showMusic, filters.showNoPrice, filters.hideComingSoon, filters.showApps, filters.showCovered, !hideMuted].filter(Boolean).length;
@@ -239,7 +251,7 @@ function MissingDlcs() {
   // Mutes (or unmutes) every DLC scanned for a game in one backend write, not only the ones the filters show.
   const gameDlcs = (gameAppid: number) => {
     const seen = new Map<number, string>();
-    for (const m of items ?? []) if (m.gameAppid === gameAppid) seen.set(m.dlc.appid, m.dlc.name.trim() || `DLC ${m.dlc.appid}`);
+    for (const m of listed ?? []) if (m.gameAppid === gameAppid) seen.set(m.dlc.appid, m.dlc.name.trim() || `DLC ${m.dlc.appid}`);
     return [...seen].map(([appid, name]) => ({ appid, name }));
   };
   const allDlcsMuted = (gameAppid: number) => {
@@ -253,24 +265,32 @@ function MissingDlcs() {
     setHidden((h) => new Set(h).add(g.appid));
     setFocusReq((r) => ({ dlc: null, game: g.appid, next: nextGame, n: (r?.n ?? 0) + 1 }));
   };
-  // Keyboard focus after a DLC leaves the list because it was muted: the next row's menu, else the
+  // Keyboard focus after a DLC leaves the list because it was muted or marked as owned: the same
+  // control (`own`: the "I have it" button, else the alerts menu) of the next row, else of the
   // previous one, else its game's header, else the header of the neighbouring game (the game itself
   // leaves when that was its last DLC), else the first control (a native select per row, no per-row
   // state). `next` is that neighbour, taken from the list as it was before the change.
-  const [focusReq, setFocusReq] = useState<{ dlc: number | null; game: number; next: number | null; n: number } | null>(null);
+  const [focusReq, setFocusReq] = useState<{ dlc: number | null; game: number; next: number | null; n: number; own?: boolean } | null>(null);
   const focusDone = useRef(0);
   const [announce, setAnnounce] = useState("");
-  async function changeDlcMode(g: GameGroup, d: MissingDlc["dlc"], m: AlertMode) {
+  // Where the focus can go when `d` leaves, taken from the list as it is now.
+  const around = (g: GameGroup, d: MissingDlc["dlc"]) => {
     const i = g.items.findIndex((x) => x.appid === d.appid);
-    const near = g.items[i + 1] ?? g.items[i - 1] ?? null;
     const gi = view.groups.findIndex((x) => x.appid === g.appid);
-    const nextGame = (view.groups[gi + 1] ?? view.groups[gi - 1])?.appid ?? null;
+    return { dlc: (g.items[i + 1] ?? g.items[i - 1])?.appid ?? null, game: g.appid, next: (view.groups[gi + 1] ?? view.groups[gi - 1])?.appid ?? null };
+  };
+  async function markOwned(g: GameGroup, d: MissingDlc["dlc"]) {
+    const to = around(g, d);
+    if (await owned.mark({ appid: d.appid, name: d.name, game: g.name })) setFocusReq((r) => ({ ...to, own: true, n: (r?.n ?? 0) + 1 }));
+  }
+  async function changeDlcMode(g: GameGroup, d: MissingDlc["dlc"], m: AlertMode) {
+    const to = around(g, d);
     const ok = await muted.setMode(d.appid, d.name, m);
     if (ok && m === "muted" && hideMuted) {
       // Cleared first so announcing the same DLC again is a change the live region speaks.
       setAnnounce("");
       setTimeout(() => setAnnounce(t("mute.dlcSilenced", { name: d.name })), 60);
-      setFocusReq((r) => ({ dlc: near?.appid ?? null, game: g.appid, next: nextGame, n: (r?.n ?? 0) + 1 }));
+      setFocusReq((r) => ({ ...to, n: (r?.n ?? 0) + 1 }));
     }
   }
   // "Show more games" can remove its own button (last batch) while it has focus: the focus moves to the
@@ -294,9 +314,11 @@ function MissingDlcs() {
   }, [moreReq, view, gamesLimit]);
   useEffect(() => {
     if (!focusReq || focusDone.current === focusReq.n) return;
-    const q = (sel: string) => document.querySelector<HTMLElement>(sel);
+    // Inside this page only: the other tabs stay mounted and have controls of their own.
+    const q = (sel: string) => page.current?.querySelector<HTMLElement>(sel) ?? null;
     const stillListed = (game: number) => view.groups.some((x) => x.appid === game);
-    let el: HTMLElement | null = focusReq.dlc != null ? q(`[data-dlc-mode="${focusReq.dlc}"] select`) : null;
+    const { dlc, game, own } = focusReq;
+    let el: HTMLElement | null = dlc == null ? null : q(own ? `[data-group="${game}"] [data-own="${dlc}"]` : `[data-dlc-mode="${dlc}"] select`);
     if (!el && stillListed(focusReq.game)) el = q(`[data-group-head="${focusReq.game}"]`);
     if (!el && focusReq.next != null) {
       const at = view.groups.findIndex((x) => x.appid === focusReq.next);
@@ -304,13 +326,15 @@ function MissingDlcs() {
       if (at >= gamesLimit) { setGamesLimit(at + 1); return; }
       el = q(`[data-group-head="${focusReq.next}"]`);
     }
-    el ??= q(".controls input, .controls select");
+    el ??= q(".controls input, .controls select") ?? q("[data-owned-toggle]");
     focusDone.current = focusReq.n;
     el?.focus();
   }, [focusReq, view, gamesLimit]);
 
+  const empty = listed !== null && listed.length === 0;
+
   return (
-    <section>
+    <section ref={page}>
       <div className="status-strip">
         <button className="primary" onClick={() => scan()} disabled={scanning} title={t("dlc.scan.help")}>{t("dlc.scan")}</button>
         <button className="ghost small" onClick={() => scan(true)} disabled={scanning} title={t("dlc.scanFresh.help")}>{t("dlc.scanFresh")}</button>
@@ -322,6 +346,7 @@ function MissingDlcs() {
       <LiveStatus block className="help" text={!scanning && cancelled && !err ? t("scan.cancelled") : ""} />
       {err && <p className="error" role="alert">{err}</p>}
       {muted.error && <p className="error" role="alert">{muted.error}</p>}
+      {owned.error && <p className="error" role="alert">{owned.error}</p>}
       {!scanning && failed > 0 && (
         <p className="error" role="alert">
           {plural(t, failed, "scan.failedOne", "scan.failed")}{" "}
@@ -329,10 +354,9 @@ function MissingDlcs() {
         </p>
       )}
       {!scanning && !items && !err && <p className="help">{t("dlc.firstHelp")}</p>}
-      {items && items.length === 0 && <p>{t("dlc.empty")}</p>}
+      {empty && <p>{t("dlc.empty")}</p>}
 
-      {items && items.length > 0 && (
-        <>
+      {listed && !empty && (
           <FilterBar end={<CompareAllButton cmp={cmp} onClick={compareAll} disabled={runIds.length === 0} />} more={{
             count: moreActive,
             children: (
@@ -354,7 +378,12 @@ function MissingDlcs() {
             <AmountInput label={t("filter.maxPrice")} cents={filters.maxPrice} parse={parseAmount} onChange={(maxPrice) => set({ maxPrice })} />
           </FilterBar>
 
-          <div className="summary">
+      )}
+
+      {/* Always here, so the marked list keeps its place (and focus) when the last DLC is marked or comes back. */}
+      <div className="summary">
+        {listed && !empty && (
+          <>
             <p className="help">
               {t("dlc.summary", {
                 dlcs: plural(t, view.shown, "count.dlcOne", "count.dlcs"),
@@ -377,7 +406,13 @@ function MissingDlcs() {
               {" · "}
               <button className="link" onClick={() => setAll(false)}>{t("dlc.collapseAll")}</button>
             </p>
-          </div>
+          </>
+        )}
+        <OwnedSummary owned={owned} />
+      </div>
+
+      {listed && !empty && (
+        <>
           <LiveStatus silent text={announce} phase="dlc-muted" />
           {view.shown === 0 && <p>{deferredQuery.trim() !== "" ? t("search.noMatch", { q: deferredQuery.trim() }) : t("filter.noMatch")}</p>}
           <LiveStatus block className="help" text={allDone && !cmp.progress && pendingIds(runIds, cmp.results, now).length === 0 ? t("compare.allDone") : ""} />
@@ -389,7 +424,7 @@ function MissingDlcs() {
             const showActions = gOpen || actionsOpen.has(g.appid);
             const bundleSaves = bundleLines.get(g.appid)?.some((x) => x.value.saving > 0) ?? false;
             return (
-            <div key={g.appid} className={gOpen ? "group" : "group closed"}>
+            <div key={g.appid} data-group={g.appid} className={gOpen ? "group" : "group closed"}>
               {/* A click on free space of the row toggles it; buttons, selects and links inside keep their own job.
                   The title button stays the keyboard and screen reader control. */}
               <div className="group-head" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, select, a, input, label")) toggle(g); }}>
@@ -446,7 +481,7 @@ function MissingDlcs() {
               })()}
               {costOpen.has(g.appid) && (
                 <CompleteCostLine
-                  items={costItems(g)} results={cmp.results}
+                  items={costItems(g)} steamOnly={steamOnly} results={cmp.results}
                   loading={costIds(g).some((id) => cmp.isLoading(id))}
                   error={costIds(g).map((id) => cmp.error(id)).find((e) => e) ?? ""}
                   onRefresh={() => askCost(g, true)}
@@ -494,23 +529,26 @@ function MissingDlcs() {
                           })()}
                           {hasResults && (() => {
                             const c = cmp.result(d.appid)?.items[d.appid];
-                            return <OutsideShop c={c} saving={savingVsSteam(d, bestOfficial(c, extra))} name={d.name} isDlc={needsSteamGame(d, true)} />;
+                            return <OutsideShop c={c} d={d} saving={savingVsSteam(d, bestOfficial(c, steamOnly(d), extra))} name={d.name} steamOnly={steamOnly(d)} />;
                           })()}
                           </div></div>
                         </td>
                         <PriceCells d={d} />
                         {hasResults && (() => {
                           const c = cmp.result(d.appid)?.items[d.appid];
-                          return <CompareCells d={d} c={c} saving={savingVsSteam(d, bestOfficial(c, extra))} freshSecs={cmp.result(d.appid)?.freshSecs} />;
+                          return <CompareCells d={d} c={c} steamOnly={steamOnly(d)} saving={savingVsSteam(d, bestOfficial(c, steamOnly(d), extra))} freshSecs={cmp.result(d.appid)?.freshSecs} />;
                         })()}
                         <td className="alerts"><span data-dlc-mode={d.appid}><AlertModeSelect mode={muted.modeOf(d.appid, g.appid)} name={d.name} hides={hideMuted} inherited={muted.modeOf(g.appid) !== "any" && muted.modeOf(d.appid, g.appid) === muted.modeOf(g.appid)} locked={muted.modeOf(g.appid) === "muted"} onChange={(m) => changeDlcMode(g, d, m)} /></span></td>
                         <td className="actions"><div className="row-actions">
-                          <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                          <div className="row-stack">
+                            <OpenStoreButton name={d.name} onClick={() => openUrl("https://store.steampowered.com/app/" + d.appid)} />
+                            <OwnedButton appid={d.appid} name={d.name} onClick={() => markOwned(g, d)} />
+                          </div>
                           <CompareButton name={d.name} open={cmp.isOpen(d.appid)} onClick={() => cmp.toggle(d.appid)} />
                         </div></td>
                       </tr>
                       {cmp.isOpen(d.appid) && (
-                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={hasResults ? 8 : 5} isDlc={needsSteamGame(d, true)} onRefresh={() => cmp.refresh(d.appid)} />
+                        <ComparePanel appid={d.appid} result={cmp.result(d.appid)} loading={cmp.isLoading(d.appid)} error={cmp.error(d.appid)} cols={hasResults ? 8 : 5} isDlc={steamOnly(d)} onRefresh={() => cmp.refresh(d.appid)} />
                       )}
                       </Fragment>
                     ))}
@@ -525,6 +563,7 @@ function MissingDlcs() {
           )}
         </>
       )}
+      <OwnedBar owned={owned} />
     </section>
   );
 }

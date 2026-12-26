@@ -32,8 +32,8 @@ export function staleCount(ids: number[], results: ReadonlyMap<number, CompareRe
  * Which cell of a row carries the age, and of what moment: only when the price SHOWN passed the
  * window. The official price wins; with none, the keyshop price; never both.
  */
-export function rowAge(c: Comparison | undefined, freshSecs: number, nowMs: number): { cell: "official" | "keyshop"; at: number } | null {
-  const official = officialFetchedAt(c);
+export function rowAge(c: Comparison | undefined, steamOnly: boolean, freshSecs: number, nowMs: number): { cell: "official" | "keyshop"; at: number } | null {
+  const official = officialFetchedAt(c, steamOnly);
   if (official !== undefined) return isOld(official, freshSecs, nowMs) ? { cell: "official", at: official } : null;
   if (bestKeyshop(c) === null) return null;
   const at = c?.ggFetchedAt;

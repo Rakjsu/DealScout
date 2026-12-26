@@ -106,7 +106,7 @@ describe("Store line under the name (item 117)", () => {
     await click(button(/^Comparar todos$/));
     expect(line("Alpha")).toBe("Nuuvem ↗ · chave Steam · cupom ABC10");
     expect(line("Beta")).toBe("Epic Game Store ↗ · ativa em: Epic");
-    expect(line("Gamma Pack")).toBe("Microsoft Store ↗ · ativa em: Microsoft Store, não serve no jogo da Steam");
+    expect(line("Gamma Pack")).toBe("Microsoft Store ↗ · R$ 15,00 · ativa em: Microsoft Store, não serve no jogo da Steam");
     expect(line("Delta")).toBe("GOG ↗ · sem chave Steam");
     expect(line("Epsilon")).toBe("Ver a loja no GG.deals ↗");
     expect(line("Zeta")).toBeNull();
@@ -131,7 +131,7 @@ describe("Store line under the name (item 117)", () => {
   it("is on the missing DLCs, which are all DLCs", async () => {
     await mount(MissingDlcs);
     await click(button(/^Comparar todos$/));
-    expect(line("Gamma Pack")).toBe("Microsoft Store ↗ · ativa em: Microsoft Store, não serve no jogo da Steam");
+    expect(line("Gamma Pack")).toBe("Microsoft Store ↗ · R$ 15,00 · ativa em: Microsoft Store, não serve no jogo da Steam");
   });
 
   it("the compare panel says the same about each store", async () => {
@@ -144,11 +144,11 @@ describe("Store line under the name (item 117)", () => {
   it("says a DLC does not work with the Steam game, whichever list it came from", async () => {
     await mount(Deals, { onGoTo: () => {} });
     await click(button(/^Comparar todos$/));
-    expect(line("Eta Pack")).toBe("Epic Game Store ↗ · ativa em: Epic, não serve no jogo da Steam");
-    expect(line("Scan other")).toBe("GOG ↗ · sem chave Steam, não serve no jogo da Steam");
+    expect(line("Eta Pack")).toBe("Epic Game Store ↗ · R$ 15,00 · ativa em: Epic, não serve no jogo da Steam");
+    expect(line("Scan other")).toBe("GOG ↗ · R$ 15,00 · sem chave Steam, não serve no jogo da Steam");
     await mount(Wishlist);
     await click(button(/^Comparar todos$/));
-    expect(line("Eta Pack")).toBe("Epic Game Store ↗ · ativa em: Epic, não serve no jogo da Steam");
+    expect(line("Eta Pack")).toBe("Epic Game Store ↗ · R$ 15,00 · ativa em: Epic, não serve no jogo da Steam");
   });
 
   it("does not say it of a game, demo or soundtrack the scan lists: they work without the game", async () => {
@@ -158,7 +158,7 @@ describe("Store line under the name (item 117)", () => {
       await mount(page, { onGoTo: () => {} });
       await click(button(/^Comparar todos$/));
       for (const kind of ["game", "demo", "music"]) expect(line(`Scan ${kind}`), kind).toBe("GOG ↗ · sem chave Steam");
-      for (const kind of ["other", "edition"]) expect(line(`Scan ${kind}`), kind).toBe("GOG ↗ · sem chave Steam, não serve no jogo da Steam");
+      for (const kind of ["other", "edition"]) expect(line(`Scan ${kind}`), kind).toBe("GOG ↗ · R$ 15,00 · sem chave Steam, não serve no jogo da Steam");
     }
   });
 
@@ -193,5 +193,53 @@ describe("Store line under the name (item 117)", () => {
     for (const name of ["Theta", "Iota"]) expect(rowOf(name).querySelector(".shop-line button"), name).toBeNull();
     expect(rowOf("Beta").querySelector(".shop-line strong.key-warn")?.textContent).toBe("ativa em: Epic");
     expect(rowOf("Alpha").querySelector(".shop-line strong")).toBeNull();
+  });
+});
+
+describe("A store that does not activate on Steam is no saving for a DLC (item 119)", () => {
+  // The official price and the saving cells of a row, in the wide layout.
+  const cells = (name: string) => [...rowOf(name).querySelectorAll("td.out-w")].slice(0, 2).map((td) => plain(td.textContent));
+  const compare = async (page: FunctionComponent<any>) => {
+    await mount(page, { onGoTo: () => {} });
+    await click(button(/^Comparar todos$/));
+  };
+
+  it("leaves the columns and the saving empty for a DLC, not for a full game, on every list", async () => {
+    localStorage.setItem("dealscout_dlc_filters", JSON.stringify({ showApps: true })); // the scan's "game" entry
+    for (const [page, dlc, game] of [[Deals, "Eta Pack", "Beta"], [Wishlist, "Eta Pack", "Beta"], [MissingDlcs, "Gamma Pack", "Scan game"]] as const) {
+      await compare(page as FunctionComponent<any>);
+      expect(cells(dlc), dlc).toEqual(["—", "—"]);
+      expect(cells(game), game).toEqual(["R$ 15,00", "R$ 5,00 a menos (-25%)"]);
+      expect(rowOf(dlc).querySelector(".shop-line")?.getAttribute("title")).toBe("Não entra na economia nem nos totais.");
+      expect(rowOf(game).querySelector(".shop-line")?.getAttribute("title")).toBeNull();
+    }
+  });
+
+  it("GG.deals at the price of the left-out store is that same offer", async () => {
+    const before = ANSWERS[3];
+    ANSWERS[3] = answer([offer("Microsoft Store", 1500, ["Microsoft Store"])], 1500);
+    await compare(Deals);
+    expect(cells("Gamma Pack")).toEqual(["—", "—"]);
+    expect(line("Gamma Pack")).toBe("Microsoft Store ↗ · R$ 15,00 · ativa em: Microsoft Store, não serve no jogo da Steam");
+    ANSWERS[3] = before;
+  });
+
+  it("the cheaper outside Steam filter drops those DLCs", async () => {
+    localStorage.setItem("dealscout_dlc_only_outside", JSON.stringify({ on: true }));
+    await compare(MissingDlcs);
+    expect(rowOf("Gamma Pack")).toBeUndefined();
+    expect(rowOf("Kappa Pack")).toBeTruthy();
+  });
+
+  it("says nothing about a left-out store before Compare all, even with that row compared", async () => {
+    await mount(Wishlist);
+    await click(rowOf("Eta Pack").querySelector('.actions button[aria-expanded="false"]'));
+    expect(line("Eta Pack")).toBeNull();
+  });
+
+  it("the cost to complete a game says how many are only cheaper there", async () => {
+    await mount(MissingDlcs);
+    await click(button(/^Quanto custa completar$/));
+    expect(plain(host.querySelector(".group")?.textContent)).toMatch(/\d+ itens só estão mais baratos, entre as lojas oficiais, em lojas que não ativam na Steam/);
   });
 });

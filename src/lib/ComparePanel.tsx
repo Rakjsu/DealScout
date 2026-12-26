@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { fetchedAtOf, keyInfo, lowDetail, type CompareResult, type Money } from "./compare";
+import { fetchedAtOf, lowDetail, offerKey, type CompareResult, type Money } from "./compare";
 import { KeyWords } from "./OutsideShop";
 import { formatPrice, formatWhen, lowAtText } from "./format";
 import { PriceHistoryChart } from "./PriceHistoryChart";
@@ -65,7 +65,7 @@ export function ComparePanel({ appid, result, loading, error, cols, isDlc = fals
                   <tr key={d.shopId}>
                     <td>
                       {d.shop}{d.voucher && <span className="badge">{t("compare.voucher", { code: d.voucher })}</span>}
-                      {keyInfo(d.drm).key !== null && <span className="help sub-line"><KeyWords info={keyInfo(d.drm)} isDlc={isDlc} /></span>}
+                      {offerKey(d).key !== null && <span className="help sub-line"><KeyWords info={offerKey(d)} isDlc={isDlc} /></span>}
                     </td>
                     <td className="num">{money(d.price)}</td>
                     <td className="num">{d.cut > 0 ? `-${d.cut}%` : ""}</td>
